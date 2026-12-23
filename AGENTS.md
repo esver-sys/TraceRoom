@@ -12,9 +12,10 @@
   - 工程架构基线：`docs/architecture.md`
 - **关键源码入口**：
   - 唯一契约源：`packages/schema/src/index.ts`（Zod Schema + 类型推导）
-  - 参数化白描家具与主题：`packages/catalog/src/index.ts`
-  - 无头空间内核：`packages/core/src/{engine,topology,validator,digest,svg,math,templates}.ts`
-  - 2D/3D 白描渲染器：`packages/renderer/src/{viewport,materials}.ts`
+  - 参数化素材库公共入口 `packages/catalog/src/index.ts`，素材定义与注册见 `src/items/`，主题见 `src/themes/`，查询与尺寸限制见 `src/registry.ts` 和 `src/constraints.ts`（以上均在 catalog 包内）
+  - 无头空间内核入口为 `packages/core/src/engine.ts`，内部命令与历史见 `packages/core/src/engine/`。拓扑、墙体和门窗计算分别见同级的 `topology.ts`、`walls.ts`、`openings.ts`。
+  - 校验、摘要、导出、数学与场景模板见 `packages/core/src/{validator,digest,svg,math,templates}.ts`。
+  - 2D/3D 白描渲染器：`packages/renderer/src/{viewport,plan-interaction,wall-layer,opening-symbols,materials}.ts`
   - 外部 MCP 与本地桥接：`packages/mcp/src/{server,bridge,cli}.ts`
   - Web 工作台：`apps/web/src/store/use-studio-store.ts`、`apps/web/src/lib/ai-client.ts`、`apps/web/src/components/`
 
@@ -29,7 +30,8 @@
    - `packages/core` 与 `packages/catalog`：100% 平台无关纯 TS，严禁引入 `three`、`react`、`ws`、DOM 或 `node:*` API。
    - `packages/renderer`：纯 Three.js 双相机（2D 正交 + 3D 透视）白描视口引擎，严禁引入 `react` / `react-dom` / `mcp`。
 2. **严禁绕过 `TraceRoomEngine` 修改状态**：
-   - 一切画布与场景变更必须经由 `TraceRoomEngine` 命令方法（多步操作用 `runBatch()`）提交，确保 `revision` 递增、Undo/Redo 撤销栈、台面宿主联动与 MCP WebSocket 同步一致。
+   - Web、MCP 和模板通过 `TraceRoomEngine` 提交场景变更。多步操作使用同步 `runBatch()`。禁止直接修改命令返回的家具对象，后续编辑使用 `modifyItem()`。
+   - `packages/core/src/engine/` 是包内实现。禁止跨包直接引用或从 `core/src/index.ts` 重新导出内部命令、`CommandResult` 和 `EngineHistory`。
 3. **严禁破坏 Schema-First 契约**：
    - 新增字段或工具参数必须先改 `packages/schema/src/index.ts` 的 Zod Schema，工具入参类型使用 `z.input`，严禁在多处手写漂移类型。
 4. **MCP 协议与安全红线**：
@@ -56,28 +58,55 @@
 
 ## 4. 高频扩展标准流程（SOP）
 
-- **新增参数化家具**：仅在 `packages/catalog/src/index.ts` 的 `CATALOG_ITEMS` 新增 `CatalogItemDef`（含弹性 `constraints`、`clearance`、`aiHint` 与相对尺寸纯函数 `buildParts`），渲染器、Web 面板与 MCP 会自动生效。
-- **新增 AI / MCP 语义工具**：按顺序同步 ① `packages/schema`（Zod Input Schema）→ ② `packages/core/src/engine.ts`（原子方法）→ ③ `packages/mcp/src/server.ts`（注册工具并补单测）→ ④ `apps/web/src/lib/ai-client.ts`（内置 AI 声明与执行器）。
-- **新增空间校验规则**：先在 `packages/schema` 扩展 `ValidationCodeSchema`，再在 `packages/core/src/validator.ts` 实现并附带可读 `message` 与可执行 `suggestion`，最后在 `packages/core/src/core.test.ts` 补齐正反例测试。
+- **新增参数化素材**（以下路径相对 `packages/catalog/`）
+  1. 在 `src/items/<分类>/<素材 ID>.ts` 新建一个 `CatalogItemDef`。路径将下划线换成短横线，例如 `kitchen_bath` 下的 `kitchen_base` 对应 `src/items/kitchen-bath/kitchen-base.ts`。已发布的 ID 用于保存和加载场景，保持稳定。
+  2. 填写默认尺寸、约束、配色、附着方式、净空与 AI 提示。用纯函数 `buildParts` 生成部件，每个部件的尺寸须为有限正数，颜色槽须有默认值。跨素材复用的几何逻辑放在 `src/geometry/`。
+  3. 在 `src/items/index.ts` 显式导入并按展示顺序加入 `CATALOG_ITEMS`，同步更新 `tests/unit/registry.test.ts` 的顺序预期。保留包入口 `src/index.ts` 仅作公共导出，其他包通过 `@traceroom/catalog` 访问。
+  4. 运行 `pnpm --filter @traceroom/catalog test`。现有用例自动检查文件注册、默认值、边界与随机尺寸。涉及特有的几何规则时补充相应断言。
+- **新增主题**。先更新 `packages/schema` 的 `ThemeIdSchema`，再向 `packages/catalog/src/themes/` 添加主题文件，并在该目录的 `index.ts` 按契约顺序登记。
+- **新增内核命令**（以下路径相对 `packages/core/`）
+  1. 在 schema 包定义输入契约。按职责在 `src/engine/` 的 `floorplan.ts`、`openings.ts`、`items.ts` 或 `document.ts` 实现命令。复用 `src/walls.ts`、`src/openings.ts` 等模块的预览与约束逻辑。
+  2. 只修改草稿。需要提交时返回 `{ next, label, value }`，无需提交时仅返回 `{ value }`。通过 `src/engine.ts` 公开方法调用 `this.apply(...)`。命令模块不操作历史栈、版本号或订阅者。
+  3. 在 `tests/integration/` 通过公开 API 验证命令结果、拒绝路径、撤销重做与通知。修改事务规则时还要检查嵌套批次、失败回滚及日光设置的特殊行为，详见 `docs/architecture.md` 第 3.1 节。运行 `pnpm --filter @traceroom/core test`。
+- **新增 AI / MCP 语义工具**。先按上述流程实现 schema 契约与内核命令，再到 `packages/mcp/src/server.ts` 注册工具并补协议测试，最后同步 `apps/web/src/lib/ai-client.ts` 中的工具声明与执行器。
+- **新增空间校验规则**：先在 `packages/schema` 扩展 `ValidationCodeSchema`，再在 `packages/core/src/validator.ts` 实现并附带可读 `message` 与可执行 `suggestion`，最后在 `packages/core/tests/integration/validator.test.ts` 补齐正反例测试。
 
 ---
 
-## 5. 代码约定与交付前必跑门禁
+## 5. 测试目录与编写规范
+
+新增功能或修复缺陷时，在所属包的 `tests/` 下补充回归用例。测试与 `src/` 同级，按测试类型分组，再按模块命名，使用 `*.test.ts` 或 `*.test.tsx`。例如工作台状态测试放在 `apps/web/tests/integration/store/use-studio-store.test.ts`。
+
+| 包内目录 | 适用场景 | 全仓分类命令 |
+| --- | --- | --- |
+| `tests/unit/` | 单个函数或模块，如墙角几何、拾取投影 | `pnpm test:unit` |
+| `tests/integration/` | 多模块协作，如引擎编辑、工作台联动、MCP 工具调用 | `pnpm test:integration` |
+| `tests/property/` | fast-check 随机输入验证不变量，如撤销与重做 | `pnpm test:property` |
+| `tests/security/` | 鉴权、来源校验等安全边界 | `pnpm test:security` |
+
+- **依赖方向**。包内测试通过相对路径引用本包源码，跨包只使用公开入口。生产代码禁止引用测试、测试数据、模拟实现和测试框架。复用数据、辅助函数和模拟实现按需放入本包 `tests/fixtures/`、`tests/helpers/`、`tests/mocks/`。
+- **新包接入**。首次添加测试时，参考 `packages/core` 声明 Vitest 开发依赖与 `test` 脚本，复用根 `vitest.config.ts`。将 `tests/` 纳入严格类型检查与 Biome，库的 `tsconfig.build.json` 只编译 `src/`。禁止用空测试或 `--passWithNoTests` 掩盖漏跑。
+- **范围**。涉及整个产品的端到端、视觉回归和性能测试将来分别放在根目录 `tests/e2e/`、`tests/visual/`、`tests/performance/`，落地时同步接入运行器和门禁。按需创建目录。
+- **本地调试**。用 `pnpm --filter @traceroom/core test` 运行单包，`pnpm test:watch` 监听变更，`pnpm test:coverage` 生成全仓源码覆盖率报告 `coverage/index.html`。分类运行不能替代交付前的全量检查。
+
+---
+
+## 6. 代码约定与交付前必跑门禁
 
 - **编译与导入规范**：全仓启用 `strict`、`noUncheckedIndexedAccess`、`exactOptionalPropertyTypes`、`verbatimModuleSyntax`；ESM 相对导入统一带 `.js` 后缀，纯类型导入统一用 `import type`。
-- **交付前必须全部以退出码 `0` 通过**：
+- **交付前执行 `pnpm check`**，以下步骤必须全部以退出码 `0` 通过。可用 `pnpm check:tests` 单独检查测试位置、命名和包脚本。
 
 ```bash
-pnpm typecheck    # 全仓严格 TypeScript 类型检查
-pnpm test         # 核心单测 + fast-check 属性测试 + MCP 协议与桥接安全测试
-pnpm check:arch   # dependency-cruiser 架构分层边界检查
+pnpm test         # 测试目录检查和各包全量测试
+pnpm typecheck    # 源码、测试、工程脚本与 Vitest 配置的严格类型检查
+pnpm check:arch   # 测试目录、生产代码与测试隔离、架构分层检查
 pnpm lint         # Biome 静态分析与代码格式校验
 pnpm build        # 全仓编译与 Web 生产构建
 ```
 
 ---
 
-## 6. 后续迭代衔接优先级（v0.1 之后）
+## 7. 后续迭代衔接优先级（v0.1 之后）
 
 1. **2D 画布精编**：拖拽角点变形墙体、点击墙面滑动门窗与切换开门方向。
 2. **多方案分支（Variants）**：共享户型底座派生多套装修分支，支持按 `roomId` 局部合并。

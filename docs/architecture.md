@@ -58,9 +58,9 @@ flowchart TD
   - 维护 `Corner → Wall → HalfEdge` 平面图。
   - 采用最小内角右转（Minimal Cycle）平面图找环算法，自动识别所有闭合房间多边形并剔除最外围负面积外边界。
   - 计算每面内墙的朝向、净长，并结合门窗洞口与靠墙家具自动派生**可用空白墙段（Free Wall Segments）**。
-- **命令总线与事务栈（`commands.ts` / `engine.ts`）**：
-  - 一切修改经由 `TraceRoomEngine` 暴露的语义命令执行，支持原子快照 Undo / Redo 以及 `runBatch()` 复合事务（AI 一轮多步操作折叠为单个撤回点）。
-  - 所有文档变更发出版本递增值 `revision` 与事件通知，供渲染层和 MCP Bridge 订阅。
+- **门窗编辑（`openings.ts`）**：视口预览与 `TraceRoomEngine.addOpening`、`modifyOpening` 复用 `resolveOpening`。根据墙角退让、墙厚、洞口尺寸、墙高和同墙占用区间判定是否可放置。拖动仅更新渲染层预览，松手时提交一次，保留原门窗 ID 和所属墙。精确输入超界时拒绝修改。
+- **墙体编辑（`walls.ts`）**。视口预览和 `TraceRoomEngine.modifyWall` 共用 `previewWallEdit`。拖动角点时保留洞口到固定端的距离，整墙平移时保持沿墙偏移。靠墙家具按墙体局部坐标移动，台面物品跟随宿主。拓扑重算后复核所有洞口，失败时不提交。T 型分割按原墙上的区间重新绑定门窗，原始起点所在段保留墙 ID，其他段生成不冲突的 ID。
+- **场景命令（`engine.ts`）**。Web、MCP 和模板通过 `TraceRoomEngine` 修改场景。引擎持有当前文档、版本号和订阅者，负责提交命令和协调同步批次。
 - **确定性空间校验器（`validator.ts`）**：
   - `ERR_OVERLAP`：3D 包围盒冲突检查（自动豁免 `floor_mat` 地面层，及 `zMin/zMax` 垂直不交叠的 `wall_mounted` / `surface`）。
   - `ERR_OUT_OF_BOUNDS`：物品外廓 4 个角点必须在对应房间闭合多边形内。
@@ -72,9 +72,41 @@ flowchart TD
   - 精确核算房间地面净面积、扣除门窗洞口后的墙面净面积及家具采购清单（BOM）。
 - **无头矢量投影（`svg.ts`）**：无浏览器环境下也能输出干净的 2D 白描蓝图 SVG，供无头 MCP 预览与导出。
 
+#### 命令执行与历史记录
+
+以移动书桌为例，`TraceRoomEngine.modifyItem()` 调用 `engine/items.ts`，校验参数、锁定状态和尺寸，在草稿上调整书桌并同步台面物品。引擎收到草稿后一次提交，撤销时书桌和台灯一起还原。命令返回的家具对象可能指向当前文档内的物品，调用方应通过命令继续编辑。需要独立快照时调用 `getDocument()`。
+
+| 内部模块（相对 `packages/core/src/`） | 职责 |
+| --- | --- |
+| `engine/command.ts` | 定义 `CommandResult<T>` 和短 ID 分配规则。返回 `{ next, label, value }` 表示有草稿要提交，只有 `{ value }` 时直接返回结果 |
+| `engine/document.ts` | 创建文档、导入校验、房间识别、房间样式、标题、主题和日光设置 |
+| `engine/floorplan.ts` | 创建矩形房间、绘制和编辑墙体、删除墙体及处理附着关系，复用 `walls.ts` 和 `topology.ts` |
+| `engine/openings.ts` | 增删改门窗，复用上一级 `openings.ts` 的洞口约束和吸附规则 |
+| `engine/items.ts` | 靠墙、相对与定点摆放，合并颜色和尺寸，处理锁定、房间归属及台面联动 |
+| `engine/history.ts` | 维护撤销与重做栈、历史标签和家具差异。最多保留 100 条撤销记录 |
+
+**事务行为**
+
+- 普通命令每次提交将 `revision` 加一，记录前后快照，清空重做栈并通知订阅者。无需提交的结果保留版本、历史和重做栈。成功撤销或重做同样递增版本并通知。
+- `runBatch(label, fn)` 同步执行。批内普通提交逐次递增版本，各层按各自起止快照返回家具新增、修改、删除 ID。仅最外层成功结束时记录一条历史并发出批次通知。空批次也会记录历史和通知，版本不变。
+- 异常传出最外层批次时恢复批前文档，保留已分配的版本号，不写批次历史或发送成功通知。内部批次没有独立的回滚点。
+- `setSunSettings()` 保持即时预览行为。即使在批次内也立即更新版本并通知，不单独写入历史。批次快照仍包含日光设置。
+
 ### 3.2 参数化白描家具库（`@traceroom/catalog`）
-- 每个原型以声明式 `CatalogItemDef` 描述：基础尺寸、合法伸缩区间 `[min, max]`、8 类附着类型、净空区（`clearance`）、配色槽位以及纯函数 `buildParts(dimensions)`。
-- `buildParts` 输出标准化图元列表（`box` / `cylinder` + 槽位色 + 描边层级），从而实现按厘米弹性拉伸时板材厚度、扶手宽度与柜门分格保持真实比例。
+
+其他包统一从 `@traceroom/catalog` 导入。`src/index.ts` 只负责公共导出。库内模块直接引用所需文件，避免通过入口反向引入整个素材库。
+
+| 模块（相对 `packages/catalog/src/`） | 职责 |
+| --- | --- |
+| `types.ts` | 定义 `CatalogItemDef`、`GeometryPart`、`ThemePalette` 等类型，复用 schema 的尺寸、附着方式与主题 ID |
+| `items/<分类>/<素材>.ts` | 每个文件定义一种素材，包含持久化 ID、默认尺寸、约束、配色、净空、AI 提示和 `buildParts` |
+| `items/index.ts` | 按侧栏展示顺序显式汇总 `CATALOG_ITEMS`，分类与文件名中的下划线换成短横线 |
+| `registry.ts` | `getCatalogItem` 按 ID 查询，`listCatalogItems` 按分类和可用空间筛选并保留原顺序 |
+| `constraints.ts` | `clampDimensions` 为省略的轴使用默认值，逐轴将尺寸限制在合法范围内 |
+| `geometry/` | 复用生成部件的纯函数，例如 `cornerLegs` 从后到前、从左到右生成四角支脚 |
+| `themes/` | 每个主题独立定义，`index.ts` 汇总 `THEME_PALETTES` 并提供 `getThemePalette` |
+
+例如，餐椅的默认宽度为 46 cm，最小宽度为 40 cm。查询 `listCatalogItems({ category: 'dining', maxWidth: 40 })` 时仍可找到餐椅，因为筛选依据是可缩放到的最小尺寸。调用方确定实际尺寸后，`buildParts(dimensions)` 生成以厘米为单位的长方体或圆柱体，附带颜色槽和描边层级。Three.js 网格由 renderer 创建。
 
 ### 3.3 2D/3D 白描渲染引擎（`@traceroom/renderer`）
 - **双相机视口（`TraceRoomViewport`）**：
@@ -102,10 +134,35 @@ flowchart TD
 
 ## 4. 工程化质量与测试门禁
 
-1. **静态检查**：`pnpm typecheck`（全仓严格 TS）+ `pnpm lint`（Biome）+ `pnpm check:arch`（dependency-cruiser）。
-2. **核心单测与属性测试（Vitest + fast-check）**：
-   - 半边拓扑自动识房、非正交墙体、T 型打断与重复角点合并。
-   - 随机命令序列执行 + 全量 Undo 后文档状态字节等价性验证。
-   - 8 类附着求解、碰撞豁免规则、门扇开启干涉与通道过窄检测。
-   - MCP 工具契约与无头端到端调用回归测试。
-3. **构建校验**：`pnpm build` 验证全部包与 Web 生产包零警告通过。
+`pnpm check` 依次运行全量测试、严格类型检查、架构检查、Biome 和生产构建。任何一步失败都会停止。
+
+- `pnpm test` 先执行 `pnpm check:tests`，再由 Turbo 调用各包的 Vitest。目录检查会拦截放错位置或命名不符的测试，以及包含测试却未声明 `test` 脚本的包。
+- 单包与全仓分类测试复用根 `vitest.config.ts`，直接解析工作区源码。Turbo 将根 `tsconfig.base.json` 纳入全局缓存依赖，测试任务还跟踪 Vitest 配置。
+- 各包 `tsconfig.json` 和 Biome 同时检查源码与测试。含测试的库使用 `tsconfig.build.json` 仅编译 `src/`，Web 由 Vite 从应用入口构建。
+- `pnpm test:coverage` 使用 V8 统计各包和应用的生产源码，包含未被测试加载的文件。报告位于 `coverage/index.html`，目前仅用于定位覆盖空白。
+
+### 4.1 模块职责和回归入口
+
+| 改动区域 | 实现位置 | 验证位置 |
+| --- | --- | --- |
+| 素材登记、查询和尺寸约束 | catalog 的 `items/`、`registry.ts`、`constraints.ts` | `tests/unit/{registry,constraints}.test.ts` |
+| 主题契约、素材文件与几何生成 | catalog 的 `themes/`、`items/`、`geometry/` | `tests/integration/catalog.test.ts`、`tests/property/geometry.test.ts` |
+| 墙体几何、分段和房间识别 | core 的 `walls.ts`、`topology.ts` | `tests/unit/wall-joints.test.ts`、`tests/integration/{walls,engine}.test.ts` |
+| 洞口约束与开门干涉 | core 的 `openings.ts`、`validator.ts` | `tests/integration/{openings,validator}.test.ts` |
+| 提交、嵌套批次、历史与通知 | core 的 `engine.ts`、`engine/history.ts` | `tests/integration/history.test.ts`、`tests/property/undo-redo.test.ts` |
+| 导入、样式与日光设置 | core 的 `engine/document.ts` | `tests/integration/document.test.ts` |
+| 家具摆放、锁定和台面联动 | core 的 `engine/items.ts`、`walls.ts` | `tests/integration/{items,engine}.test.ts` |
+| 2D 拾取和拖动投影 | renderer 的 `plan-interaction.ts` | `tests/unit/plan-interaction.test.ts` |
+| 墙体材质与资源释放 | renderer 的 `wall-layer.ts` | `tests/integration/wall-layer.test.ts` |
+| 工具状态与互斥选择 | Web 的 `use-studio-store.ts` | `tests/integration/store/use-studio-store.test.ts` |
+| 外部协议与本地桥接 | mcp 的 `server.ts`、`bridge.ts` | `tests/integration/server.test.ts`、`tests/security/bridge.test.ts` |
+
+渲染器测试创建几何体，不需要 WebGL 上下文。它不能验证最终像素或浏览器事件。发布前在示范户型选墙、拖动端点、撤销、添加窗户、画 T 型隔墙，再切到 3D 核对洞口和墙面。
+
+`pnpm check:arch` 检查测试目录，并使用 `tsconfig.arch.json` 将仓内导入直接指向源码。生产代码不得依赖测试、测试数据、模拟实现或测试框架。排除构建产物时只匹配工作区输出目录，保留第三方依赖的 `dist/` 入口供依赖分析。
+
+### 4.2 加载和维护
+
+Vite 将 React、Three.js 基础模块和 WebGL 渲染模块独立缓存。这三部分随工作台启动加载。首次访问本地项目或保存时加载存储模块，使用远程 AI 时加载客户端。评估体积时应合计入口和 HTML 中预加载的 JS，并单独记录按需加载文件。
+
+后续优先补充浏览器自动化回归，覆盖墙体拖动取消、选择优先级与 2D/3D 截图。之后按编辑工具拆分视口事件处理，并将左侧栏的项目、体检与素材目录分离。每次拆分先补对应行为测试，再比较构建体积和交互结果。
