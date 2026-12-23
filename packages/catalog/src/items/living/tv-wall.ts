@@ -1,0 +1,45 @@
+import type { CatalogItemDef } from '../../types.js'
+
+export const tvWall: CatalogItemDef = {
+  id: 'tv_wall',
+  name: '壁挂电视',
+  category: 'living',
+  placementType: 'wall_mounted',
+  defaultDimensions: { width: 145, depth: 8, height: 84 },
+  constraints: {
+    minWidth: 90,
+    maxWidth: 220,
+    minDepth: 5,
+    maxDepth: 15,
+    minHeight: 55,
+    maxHeight: 130,
+  },
+  defaultElevation: 95,
+  defaultColors: { primary: '#494E54', frame: '#2E3236' },
+  clearance: { front: 180 },
+  aiHint: '壁挂在电视柜正上方离地 90~100cm，与电视柜垂向不冲突。',
+  buildParts: ({ width, depth, height }) => [
+    {
+      kind: 'box',
+      x: 0,
+      y: -depth / 2 + 2,
+      z: height * 0.25,
+      width: width * 0.4,
+      depth: 4,
+      height: height * 0.4,
+      colorSlot: 'frame',
+      edgeLevel: 'detail',
+    },
+    {
+      kind: 'box',
+      x: 0,
+      y: 1,
+      z: 0,
+      width,
+      depth: Math.max(4, depth - 3),
+      height,
+      colorSlot: 'primary',
+      edgeLevel: 'primary',
+    },
+  ],
+}

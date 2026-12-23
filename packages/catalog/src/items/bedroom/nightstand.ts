@@ -1,0 +1,57 @@
+import { cornerLegs } from '../../geometry/legs.js'
+import type { CatalogItemDef } from '../../types.js'
+
+export const nightstand: CatalogItemDef = {
+  id: 'nightstand',
+  name: '床头柜',
+  category: 'bedroom',
+  placementType: 'wall_floor',
+  defaultDimensions: { width: 48, depth: 40, height: 52 },
+  constraints: {
+    minWidth: 35,
+    maxWidth: 68,
+    minDepth: 32,
+    maxDepth: 50,
+    minHeight: 40,
+    maxHeight: 65,
+  },
+  defaultColors: { primary: '#E8D9C3', secondary: '#DFCBB0', frame: '#B99F7E' },
+  clearance: { front: 40 },
+  aiHint: '紧贴双人床左右两侧靠墙摆放，台面可放台灯。',
+  buildParts: ({ width, depth, height }) => [
+    {
+      kind: 'box',
+      x: 0,
+      y: 0,
+      z: 10,
+      width,
+      depth,
+      height: height - 10,
+      colorSlot: 'primary',
+      edgeLevel: 'primary',
+    },
+    {
+      kind: 'box',
+      x: 0,
+      y: depth / 2 + 0.8,
+      z: 14,
+      width: width - 8,
+      depth: 1.6,
+      height: (height - 20) / 2,
+      colorSlot: 'secondary',
+      edgeLevel: 'detail',
+    },
+    {
+      kind: 'box',
+      x: 0,
+      y: depth / 2 + 0.8,
+      z: 16 + (height - 20) / 2,
+      width: width - 8,
+      depth: 1.6,
+      height: (height - 20) / 2,
+      colorSlot: 'secondary',
+      edgeLevel: 'detail',
+    },
+    ...cornerLegs({ kind: 'box', x: width / 2 - 5, y: depth / 2 - 5, size: 4, height: 10 }),
+  ],
+}

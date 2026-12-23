@@ -1,0 +1,45 @@
+import type { CatalogItemDef } from '../../types.js'
+
+export const wallArt: CatalogItemDef = {
+  id: 'wall_art',
+  name: '装饰挂画',
+  category: 'decor',
+  placementType: 'wall_mounted',
+  defaultDimensions: { width: 90, depth: 4, height: 65 },
+  constraints: {
+    minWidth: 40,
+    maxWidth: 180,
+    minDepth: 2,
+    maxDepth: 8,
+    minHeight: 40,
+    maxHeight: 130,
+  },
+  defaultElevation: 135,
+  defaultColors: { primary: '#E9DFCE', accent: '#C6D4C2', frame: '#6A6258' },
+  clearance: {},
+  aiHint: '悬挂于沙发或床头上方离地约 135cm 处。',
+  buildParts: ({ width, depth, height }) => [
+    {
+      kind: 'box',
+      x: 0,
+      y: 0,
+      z: 0,
+      width,
+      depth,
+      height,
+      colorSlot: 'frame',
+      edgeLevel: 'primary',
+    },
+    {
+      kind: 'box',
+      x: 0,
+      y: depth * 0.35,
+      z: 4,
+      width: width - 8,
+      depth: 1.5,
+      height: height - 8,
+      colorSlot: 'primary',
+      edgeLevel: 'detail',
+    },
+  ],
+}
