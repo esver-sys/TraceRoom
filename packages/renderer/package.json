@@ -12,8 +12,9 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --config ../../vitest.config.ts"
   },
   "dependencies": {
     "@traceroom/catalog": "workspace:*",
@@ -22,6 +23,7 @@
     "three": "^0.188.0"
   },
   "devDependencies": {
-    "@types/three": "^0.188.0"
+    "@types/three": "^0.188.0",
+    "vitest": "^3.1.0"
   }
 }

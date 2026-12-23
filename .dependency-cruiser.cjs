@@ -9,6 +9,22 @@ module.exports = {
       to: { circular: true }
     },
     {
+      name: 'no-node-in-headless',
+      severity: 'error',
+      comment: 'Platform-neutral packages cannot call Node built-ins.',
+      from: { path: '^packages/(schema|catalog|core)/src/' },
+      to: { dependencyTypes: ['core'] }
+    },
+    {
+      name: 'no-production-imports-from-tests',
+      severity: 'error',
+      comment: 'Production code cannot import tests, fixtures, mocks or test frameworks.',
+      from: { path: '^(packages|apps)/[^/]+/src/' },
+      to: {
+        path: '(^|/)(tests?|__tests__|fixtures|mocks|__mocks__|vitest|@vitest|fast-check)(/|$)|\\.(test|spec)\\.[cm]?[jt]sx?$'
+      }
+    },
+    {
       name: 'schema-is-leaf',
       severity: 'error',
       comment: '@traceroom/schema must stay a pure contract layer.',
@@ -32,7 +48,7 @@ module.exports = {
       comment: '@traceroom/catalog must stay decoupled from renderer and UI.',
       from: { path: '^packages/catalog' },
       to: {
-        path: '^(packages/(renderer|mcp)|apps/)|node_modules/(three|react|react-dom)'
+        path: '^(packages/(core|renderer|mcp)|apps/)|node_modules/(three|react|react-dom|ws)'
       }
     },
     {
@@ -46,9 +62,12 @@ module.exports = {
     }
   ],
   options: {
+    // Only ignore workspace outputs. Dependencies such as Vitest publish their entry in dist/.
+    exclude: { path: '^(packages|apps)/[^/]+/(dist|coverage)/|^(dist|coverage)/' },
     doNotFollow: {
       path: 'node_modules'
     },
+    tsConfig: { fileName: 'tsconfig.arch.json' },
     tsPreCompilationDeps: true
   }
 }

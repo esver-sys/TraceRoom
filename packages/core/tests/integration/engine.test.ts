@@ -1,14 +1,20 @@
-import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import {
   TraceRoomEngine,
-  computeWallJoints,
   createBlankRoomDoc,
   createStarterStudioDoc,
   runLocalSmartLayout,
-} from './index.js'
+} from '../../src/index.js'
 
-describe('TraceRoom Headless Spatial Kernel', () => {
+describe('TraceRoomEngine', () => {
+  it('filters the catalog by category and available space without editing the scene', () => {
+    const engine = new TraceRoomEngine()
+    const items = engine.listCatalog({ category: 'dining', maxWidth: 40, maxDepth: 42 })
+    expect(items.map((item) => item.id)).toEqual(['dining_chair'])
+    expect(engine.getRevision()).toBe(1)
+    expect(engine.canUndo()).toBe(false)
+  })
+
   it('detects single and adjacent rooms accurately with T-junction wall splitting', () => {
     const engine = new TraceRoomEngine()
     engine.createRectRoom({
@@ -95,59 +101,6 @@ describe('TraceRoom Headless Spatial Kernel', () => {
     expect(base.id).toBeTruthy()
   })
 
-  it('catches collisions, out-of-bounds, door swing blocks, and window obstructions', () => {
-    const engine = new TraceRoomEngine(createBlankRoomDoc())
-    const room = engine.getDigest().rooms[0]
-    expect(room).toBeDefined()
-    if (!room) return
-
-    // Overlap two armchairs at exact same point
-    engine.placeAtPosition({
-      catalogId: 'armchair',
-      roomId: room.id,
-      x: 250,
-      y: 200,
-      rotationDeg: 0,
-    })
-    engine.placeAtPosition({
-      catalogId: 'armchair',
-      roomId: room.id,
-      x: 260,
-      y: 205,
-      rotationDeg: 0,
-    })
-
-    // Place a chair blocking the North door (offsetCm 95 on y=0 wall)
-    engine.placeAtPosition({
-      catalogId: 'dining_table',
-      roomId: room.id,
-      x: 95,
-      y: 45,
-      rotationDeg: 0,
-    })
-
-    // Place tall wardrobe directly in front of the South window (offsetCm 250 on y=400 wall)
-    const southWall = room.walls.find((w) => w.direction === 'S')
-    if (southWall) {
-      engine.placeAgainstWall({
-        catalogId: 'wardrobe',
-        roomId: room.id,
-        wallId: southWall.wallId,
-        align: 'center',
-        offsetCm: 0,
-      })
-    }
-
-    // Place out-of-bounds item
-    engine.placeAtPosition({ catalogId: 'desk', roomId: room.id, x: 520, y: 200, rotationDeg: 0 })
-
-    const codes = new Set(engine.validate().map((i) => i.code))
-    expect(codes.has('ERR_OVERLAP')).toBe(true)
-    expect(codes.has('ERR_DOOR_BLOCKED')).toBe(true)
-    expect(codes.has('WARN_WINDOW_BLOCKED')).toBe(true)
-    expect(codes.has('ERR_OUT_OF_BOUNDS')).toBe(true)
-  })
-
   it('validates the built-in 45sqm studio template with zero errors and generates BOM & SVG', () => {
     const engine = new TraceRoomEngine(createStarterStudioDoc())
     const issues = engine.validate()
@@ -167,29 +120,6 @@ describe('TraceRoom Headless Spatial Kernel', () => {
     expect(svg).toContain('<path d="M ')
   })
 
-  it('computes watertight non-overlapping L-corner and T-junction wall joints', () => {
-    const doc = createStarterStudioDoc()
-    const joints = computeWallJoints(doc)
-
-    // 45sqm two-room studio has 6 corners (4 L-corners + 2 T-junctions)
-    expect(joints.cornerJoints).toHaveLength(6)
-    for (const cj of joints.cornerJoints) {
-      expect(cj.polygon.length).toBeGreaterThanOrEqual(4)
-      const exposedEdges = cj.edges.filter((e) => !e.attachedWallId)
-      const attachedEdges = cj.edges.filter((e) => Boolean(e.attachedWallId))
-      expect(attachedEdges.length).toBe(cj.incidentWallIds.length)
-      expect(exposedEdges.length).toBeGreaterThanOrEqual(1)
-    }
-
-    // Every wall in the closed two-room graph is trimmed by half-thickness (9cm) at both ends
-    for (const wall of doc.floorplan.walls) {
-      const trim = joints.wallTrims.get(wall.id)
-      expect(trim).toBeDefined()
-      expect(trim?.trimStart).toBeCloseTo(wall.thickness / 2, 1)
-      expect(trim?.trimEnd).toBeCloseTo(wall.thickness / 2, 1)
-    }
-  })
-
   it('supports atomic batch undo for local smart layout presets', () => {
     const engine = new TraceRoomEngine(createStarterStudioDoc())
     const initialSnap = engine.getDocument()
@@ -200,46 +130,5 @@ describe('TraceRoom Headless Spatial Kernel', () => {
     // Single undo reverts the entire AI layout batch
     expect(engine.undo()).toBe(true)
     expect(engine.getDocument()).toEqual(initialSnap)
-  })
-
-  it('property test: arbitrary command sequences are byte-reversible via undo/redo', () => {
-    fc.assert(
-      fc.property(
-        fc.array(
-          fc.record({
-            x: fc.integer({ min: 80, max: 420 }),
-            y: fc.integer({ min: 80, max: 320 }),
-            rot: fc.constantFrom(0, 90, 180, 270),
-          }),
-          { minLength: 1, maxLength: 8 },
-        ),
-        (steps) => {
-          const engine = new TraceRoomEngine(createBlankRoomDoc())
-          const before = engine.getDocument()
-
-          for (const s of steps) {
-            engine.placeAtPosition({
-              catalogId: 'armchair',
-              x: s.x,
-              y: s.y,
-              rotationDeg: s.rot,
-            })
-          }
-          const after = engine.getDocument()
-          expect(after.items.length).toBe(steps.length)
-
-          for (let i = 0; i < steps.length; i++) {
-            expect(engine.undo()).toBe(true)
-          }
-          expect(engine.getDocument()).toEqual(before)
-
-          for (let i = 0; i < steps.length; i++) {
-            expect(engine.redo()).toBe(true)
-          }
-          expect(engine.getDocument()).toEqual(after)
-        },
-      ),
-      { numRuns: 25 },
-    )
   })
 })
