@@ -1,6 +1,6 @@
 import { CATALOG_ITEMS, type CatalogCategory, type CatalogItemDef } from '@traceroom/catalog'
 import { getRoomPolygon, polygonCentroid } from '@traceroom/core'
-import type { FloorPattern, RoomRole } from '@traceroom/schema'
+import { AddOpeningInputSchema, type FloorPattern, type RoomRole } from '@traceroom/schema'
 import {
   AlertCircle,
   AlertTriangle,
@@ -58,7 +58,6 @@ export function LeftSidebar() {
     savedProjects,
     setTool,
     setLeftTab,
-    setViewMode,
     setSelectedItemId,
     setSelectedRoomId,
     loadTemplate,
@@ -73,8 +72,12 @@ export function LeftSidebar() {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   useEffect(() => {
-    void refreshProjects()
-  }, [refreshProjects])
+    if (leftTab === 'projects') {
+      void refreshProjects().catch((err: unknown) => {
+        showToast(err instanceof Error ? err.message : '读取本地项目失败')
+      })
+    }
+  }, [refreshProjects, leftTab, showToast])
 
   const filteredCatalog = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -92,22 +95,11 @@ export function LeftSidebar() {
       doc.floorplan.rooms.find((r) => r.id === selectedRoomId) ?? doc.floorplan.rooms[0]
 
     if (def.placementType === 'in_wall' || def.placementType === 'in_wall_floor') {
-      const digest = engine.getDigest(targetRoom?.id)
-      const wall = digest.rooms[0]?.walls[0]
-      if (!wall) {
-        showToast('请先绘制闭合房间再添加门窗')
+      if (!doc.floorplan.walls.length) {
+        showToast('请先绘制墙体再添加门窗')
         return
       }
-      try {
-        engine.addOpening({
-          wallId: wall.wallId,
-          catalogId: def.id as 'door_single' | 'door_sliding' | 'window_standard' | 'window_floor',
-          offsetCm: wall.lengthCm / 2,
-        })
-        showToast(`已在墙体 ${wall.wallId} 居中开设「${def.name}」`)
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : '门窗添加失败')
-      }
+      setTool({ catalogId: AddOpeningInputSchema.shape.catalogId.parse(def.id) })
       return
     }
 
@@ -163,6 +155,7 @@ export function LeftSidebar() {
       const text = await file.text()
       const parsed = JSON.parse(text)
       engine.loadDocument(parsed, `导入 ${file.name}`)
+      setSelectedItemId(null)
       showToast(`已成功导入「${file.name}」`)
     } catch (err) {
       showToast(`导入失败：${err instanceof Error ? err.message : 'JSON 格式无效'}`)
@@ -191,7 +184,6 @@ export function LeftSidebar() {
           type="button"
           onClick={() => {
             setTool('draw_wall')
-            setViewMode('2d')
             showToast('已切至 2D 画墙模式：点击起点与终点即可绘制墙体，Esc 退出')
           }}
           className={`flex-1 flex items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition ${
@@ -271,7 +263,12 @@ export function LeftSidebar() {
                   key={item.id}
                   type="button"
                   onClick={() => handleQuickAddItem(item)}
-                  className="group rounded-lg border border-[#E2DACB] bg-white p-2.5 text-left hover:border-[#3D7A68] hover:shadow-xs transition"
+                  aria-pressed={
+                    item.category === 'openings'
+                      ? typeof tool === 'object' && tool.catalogId === item.id
+                      : undefined
+                  }
+                  className="group rounded-lg border border-[#E2DACB] bg-white p-2.5 text-left hover:border-[#3D7A68] hover:shadow-xs transition aria-pressed:bg-[#EDF6F2] aria-pressed:border-[#3D7A68]"
                 >
                   <div className="flex items-start justify-between gap-1">
                     <span className="text-xs font-medium text-[#2F2B26] group-hover:text-[#2B6251]">
@@ -285,7 +282,11 @@ export function LeftSidebar() {
                       style={{ backgroundColor: item.defaultColors.primary }}
                     />
                     <span className="text-[10px] text-[#837B70]">
-                      {item.defaultDimensions.width}×{item.defaultDimensions.depth}cm
+                      {item.defaultDimensions.width}×
+                      {item.category === 'openings'
+                        ? item.defaultDimensions.height
+                        : item.defaultDimensions.depth}
+                      cm
                     </span>
                   </div>
                 </button>

@@ -1,11 +1,15 @@
 import {
   type DrawWallPreview,
+  type OpeningPreview,
   type RoomLabelProjection,
   TraceRoomViewport,
+  type WallSelectionProjection,
 } from '@traceroom/renderer'
 import { Maximize2, ZoomIn, ZoomOut } from 'lucide-react'
 import { useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { useStudioStore } from '../store/use-studio-store.js'
+
+import { openingMeasurements } from './OpeningInspector.js'
 
 export interface CanvasStageHandle {
   rotateQuarter: (dir: 1 | -1) => void
@@ -21,6 +25,8 @@ export function CanvasStage({ ref }: CanvasStageProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const viewportRef = useRef<TraceRoomViewport | null>(null)
   const [roomLabels, setRoomLabels] = useState<RoomLabelProjection[]>([])
+  const [wallSelection, setWallSelection] = useState<WallSelectionProjection | null>(null)
+  const [openingPreview, setOpeningPreview] = useState<OpeningPreview | null>(null)
   const [drawPreview, setDrawPreview] = useState<DrawWallPreview | null>(null)
 
   const {
@@ -30,6 +36,8 @@ export function CanvasStage({ ref }: CanvasStageProps) {
     wallCutawayMode,
     tool,
     selectedItemId,
+    selectedOpeningId,
+    selectedWallId,
     selectedRoomId,
     highlightedAddedIds,
     setSelectedItemId,
@@ -38,6 +46,10 @@ export function CanvasStage({ ref }: CanvasStageProps) {
     undo,
     redo,
   } = useStudioStore()
+
+  const measurements = openingPreview?.opening.wallId
+    ? openingMeasurements(doc, openingPreview.opening)
+    : null
 
   useImperativeHandle(ref, () => ({
     rotateQuarter: (dir) => viewportRef.current?.rotateQuarter(dir),
@@ -50,6 +62,34 @@ export function CanvasStage({ ref }: CanvasStageProps) {
     const el = containerRef.current
     if (!el) return
     const vp = new TraceRoomViewport(el, {
+      onSelectWall: (id) => useStudioStore.getState().setSelectedWallId(id),
+      onWallSelectionChange: setWallSelection,
+      onWallEditCommit: (input) => {
+        const s = useStudioStore.getState()
+        try {
+          s.engine.modifyWall(input)
+        } catch (err) {
+          s.showToast(err instanceof Error ? err.message : '墙体编辑失败')
+        }
+      },
+      onSelectOpening: (id) => useStudioStore.getState().setSelectedOpeningId(id),
+      onOpeningPreviewChange: setOpeningPreview,
+      onAddOpeningCommit: (input) => {
+        const s = useStudioStore.getState()
+        try {
+          s.setSelectedOpeningId(s.engine.addOpening(input).id)
+        } catch (err) {
+          s.showToast(err instanceof Error ? err.message : '门窗放置失败')
+        }
+      },
+      onMoveOpeningCommit: (openingId, offsetCm) => {
+        const s = useStudioStore.getState()
+        try {
+          s.engine.modifyOpening({ openingId, offsetCm })
+        } catch (err) {
+          s.showToast(err instanceof Error ? err.message : '门窗移动失败')
+        }
+      },
       onSelectItem: (id) => useStudioStore.getState().setSelectedItemId(id),
       onSelectRoom: (id) => useStudioStore.getState().setSelectedRoomId(id),
       onMoveItemCommit: (itemId, x, y) => {
@@ -98,8 +138,13 @@ export function CanvasStage({ ref }: CanvasStageProps) {
   }, [tool])
 
   useEffect(() => {
-    viewportRef.current?.setSelection(selectedItemId, selectedRoomId)
-  }, [selectedItemId, selectedRoomId])
+    viewportRef.current?.setSelection(
+      selectedItemId,
+      selectedRoomId,
+      selectedOpeningId,
+      selectedWallId,
+    )
+  }, [selectedItemId, selectedRoomId, selectedOpeningId, selectedWallId])
 
   useEffect(() => {
     viewportRef.current?.setHighlightedAddedItems(highlightedAddedIds)
@@ -122,6 +167,8 @@ export function CanvasStage({ ref }: CanvasStageProps) {
         return
       }
       if (e.key === 'Escape') {
+        viewportRef.current?.cancelWallInteraction()
+        viewportRef.current?.cancelOpeningInteraction()
         setTool('select')
         setSelectedItemId(null)
         return
@@ -134,7 +181,17 @@ export function CanvasStage({ ref }: CanvasStageProps) {
         setViewMode('3d')
         return
       }
-      const curId = useStudioStore.getState().selectedItemId
+      const { selectedWallId, selectedOpeningId, selectedItemId: curId } = useStudioStore.getState()
+      if (selectedWallId && (e.key === 'Delete' || e.key === 'Backspace')) {
+        e.preventDefault()
+        if (!e.repeat) useStudioStore.getState().removeSelectedWall()
+        return
+      }
+      if (selectedOpeningId && (e.key === 'Delete' || e.key === 'Backspace')) {
+        e.preventDefault()
+        engine.removeOpening(selectedOpeningId)
+        return
+      }
       if (!curId) return
       if (e.key.toLowerCase() === 'r') {
         const curItem = useStudioStore.getState().doc.items.find((i) => i.id === curId)
@@ -178,6 +235,53 @@ export function CanvasStage({ ref }: CanvasStageProps) {
         ))}
       </div>
 
+      {(typeof tool === 'object' || openingPreview) && (
+        <div
+          className={`pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-lg border bg-white/95 px-3 py-2 text-xs font-medium tabular-nums text-center whitespace-nowrap shadow-xs ${openingPreview?.error ? 'border-[#C44938] text-[#A83838]' : 'border-[#3D7A68] text-[#2B6251]'}`}
+        >
+          {measurements
+            ? measurements.label
+            : typeof tool === 'object' && tool.wallId
+              ? '靠近高亮墙体'
+              : '靠近墙体吸附'}
+          {openingPreview?.error ? (
+            <div className="mt-1">{openingPreview.error}</div>
+          ) : (
+            <span> · {typeof tool === 'object' ? '点击放置' : '松手确认'} · Esc 取消</span>
+          )}
+        </div>
+      )}
+
+      {wallSelection && (
+        <div className="pointer-events-none absolute inset-0 text-center">
+          {(
+            [
+              ['A', wallSelection.start],
+              ['B', wallSelection.end],
+            ] as const
+          ).map(([label, pt]) => (
+            <span
+              key={label}
+              style={{ left: pt.x, top: pt.y }}
+              className="absolute -translate-x-1/2 -translate-y-1/2 grid place-items-center size-5 rounded-full border-2 border-[#347862] bg-white font-mono text-[11px] font-semibold text-[#24654F] shadow-sm"
+            >
+              {label}
+            </span>
+          ))}
+          <div
+            style={{ left: wallSelection.label.x, top: wallSelection.label.y }}
+            className="absolute -translate-x-1/2 -translate-y-1/2 rounded bg-[#2B6251] px-2 py-1 text-white font-mono text-xs shadow-sm whitespace-nowrap"
+          >
+            {wallSelection.lengthCm} cm
+          </div>
+          {wallSelection.error && (
+            <div className="inline-block mt-3 rounded-lg border border-[#C44938] bg-white/95 px-3 py-2 text-xs text-[#A83838]">
+              {wallSelection.error}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Live Wall Draw Length HUD */}
       {drawPreview && (
         <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-full border border-[#3D7A68] bg-white/95 px-3 py-1 text-xs font-mono font-medium text-[#2B6251] shadow-xs">
@@ -215,7 +319,8 @@ export function CanvasStage({ ref }: CanvasStageProps) {
         </div>
 
         <span className="hidden md:inline-block rounded-md border border-[#DED7C8]/80 bg-[#FBF9F4]/85 px-2.5 py-1 text-[11px] text-[#7A7368]">
-          左键拖家具 / 拖空白 3D 旋转 · 右键/Alt 平移 · 滚轮缩放 · R 旋转 · 2/3 切换 2D/3D
+          {viewMode === '2d' ? '拖动墙体、门窗或家具' : '左键拖家具 / 拖空白 3D 旋转'} · 右键/Alt
+          平移 · 滚轮缩放 · R 旋转 · 2/3 切换 2D/3D
         </span>
       </div>
     </div>

@@ -1,9 +1,11 @@
 import { type ThemePalette, getCatalogItem, getThemePalette } from '@traceroom/catalog'
 import {
-  type CornerJoint,
+  EPSILON,
   type Vec2,
-  computeWallJoints,
+  type WallGeometry,
+  createOpeningDraft,
   degToRad,
+  dist,
   findRoomContainingPoint,
   getRoomPolygon,
   getWallGeometry,
@@ -13,9 +15,18 @@ import {
   polygonBounds,
   polygonCentroid,
   polygonSignedArea,
+  previewWallEdit,
   quantize,
+  resolveOpening,
 } from '@traceroom/core'
-import type { Opening, RoomMeta, SceneDocument, SceneItem } from '@traceroom/schema'
+import type {
+  AddOpeningInput,
+  ModifyWallInput,
+  Opening,
+  RoomMeta,
+  SceneDocument,
+  SceneItem,
+} from '@traceroom/schema'
 import * as THREE from 'three'
 import type { LineMaterial } from 'three/addons/lines/LineMaterial.js'
 import {
@@ -25,9 +36,29 @@ import {
   disposeObject3D,
 } from './materials.js'
 
+import { nearestWall, pickOpening, wallDragInput } from './plan-interaction.js'
+import { WallLayer } from './wall-layer.js'
+
 export type ViewMode = '2d' | '3d'
 export type WallCutawayMode = 'auto' | 'half' | 'full'
-export type InteractionTool = 'select' | 'draw_wall'
+export type InteractionTool =
+  | 'select'
+  | 'draw_wall'
+  | { catalogId: AddOpeningInput['catalogId']; wallId?: string }
+
+export interface WallSelectionProjection {
+  start: Vec2
+  end: Vec2
+  label: Vec2
+  lengthCm: number
+  error: string | null
+}
+
+export interface OpeningPreview {
+  cursor?: Vec2
+  opening: Opening
+  error: string | null
+}
 
 export interface RoomLabelProjection {
   roomId: string
@@ -44,29 +75,19 @@ export interface DrawWallPreview {
 }
 
 export interface ViewportCallbacks {
+  onSelectWall?: (wallId: string) => void
+  onWallSelectionChange?: (selection: WallSelectionProjection | null) => void
+  onWallEditCommit?: (input: ModifyWallInput) => void
+  onSelectOpening?: (id: string) => void
+  onOpeningPreviewChange?: (preview: OpeningPreview | null) => void
+  onAddOpeningCommit?: (input: AddOpeningInput) => void
+  onMoveOpeningCommit?: (openingId: string, offsetCm: number) => void
   onSelectItem?: (itemId: string | null) => void
   onSelectRoom?: (roomId: string | null) => void
   onMoveItemCommit?: (itemId: string, x: number, y: number) => void
   onAddWallCommit?: (x1: number, y1: number, x2: number, y2: number) => void
   onRoomLabelsChange?: (labels: RoomLabelProjection[]) => void
   onDrawPreviewChange?: (preview: DrawWallPreview | null) => void
-}
-
-interface WallRenderEntry {
-  wallId: string
-  mid: Vec2
-  /** Outward-facing unit normal for exterior walls; null for shared interior partition walls */
-  exteriorNormal: Vec2 | null
-  fullGroup: THREE.Group
-  cutawayGroup: THREE.Group
-  plan2dGroup: THREE.Group
-}
-
-interface CornerRenderEntry {
-  joint: CornerJoint
-  fullGroup: THREE.Group
-  cutawayGroup: THREE.Group
-  plan2dGroup: THREE.Group
 }
 
 interface ItemRenderEntry {
@@ -78,9 +99,6 @@ const DEFAULT_3D_PITCH_DEG = 38
 const MIN_3D_PITCH_DEG = 12
 const MAX_3D_PITCH_DEG = 84
 const DEFAULT_3D_FOV = 42
-const CUTAWAY_HEIGHT = 18
-const PLAN2D_WALL_HEIGHT = 2.4
-
 /**
  * Sutherland-Hodgman 2D polygon clip against a convex room polygon (CCW or CW).
  */
@@ -130,22 +148,6 @@ function clipPolygonToPolygon(subject: readonly Vec2[], clip: readonly Vec2[]): 
   return output
 }
 
-function createExtrudedPrism(
-  polygon: readonly Vec2[],
-  yBottom: number,
-  height: number,
-): THREE.ExtrudeGeometry {
-  const pts = polygonSignedArea(polygon) > 0 ? [...polygon].reverse() : [...polygon]
-  const shape = new THREE.Shape(pts.map((p) => new THREE.Vector2(p.x, -p.y)))
-  const geom = new THREE.ExtrudeGeometry(shape, {
-    depth: height,
-    bevelEnabled: false,
-  })
-  geom.rotateX(-Math.PI / 2)
-  geom.translate(0, yBottom, 0)
-  return geom
-}
-
 export class TraceRoomViewport {
   private readonly container: HTMLElement
   private readonly renderer: THREE.WebGLRenderer
@@ -156,7 +158,6 @@ export class TraceRoomViewport {
   private readonly gridGroup = new THREE.Group()
   private readonly floorGroup = new THREE.Group()
   private readonly sunGroup = new THREE.Group()
-  private readonly wallGroup = new THREE.Group()
   private readonly itemGroup = new THREE.Group()
   private readonly overlayGroup = new THREE.Group()
 
@@ -180,12 +181,30 @@ export class TraceRoomViewport {
   private viewMode: ViewMode = '3d'
   private wallCutawayMode: WallCutawayMode = 'auto'
   private tool: InteractionTool = 'select'
+  private selectedWallId: string | null = null
+  private wallDrag: {
+    geom: WallGeometry
+    corner: WallGeometry['start'] | undefined
+    origin: Vec2
+    pointerId: number
+    input?: ModifyWallInput
+  } | null = null
+  private wallPreview: SceneDocument | null = null
+  private wallError: string | null = null
+  private selectedOpeningId: string | null = null
+  private openingPreview: OpeningPreview | null = null
+  private openingOverlay: THREE.Group | null = null
+  private openingDrag: {
+    opening: Opening
+    geom: WallGeometry
+    grabOffset: number
+    pointerId: number
+  } | null = null
+  private readonly walls = new WallLayer(this.resolution)
   private selectedItemId: string | null = null
   private selectedRoomId: string | null = null
   private highlightedAddedIds = new Set<string>()
 
-  private wallEntries: WallRenderEntry[] = []
-  private cornerEntries: CornerRenderEntry[] = []
   private itemEntries = new Map<string, ItemRenderEntry>()
   private floorMeshToRoomId = new Map<THREE.Object3D, string>()
 
@@ -236,7 +255,7 @@ export class TraceRoomViewport {
       this.gridGroup,
       this.floorGroup,
       this.sunGroup,
-      this.wallGroup,
+      this.walls.group,
       this.itemGroup,
       this.overlayGroup,
     )
@@ -256,6 +275,8 @@ export class TraceRoomViewport {
   }
 
   public setDocument(doc: SceneDocument, fitCamera = false): void {
+    this.cancelWallInteraction()
+    this.cancelOpeningInteraction()
     this.doc = doc
     const palette = getThemePalette(doc.meta.theme)
     this.scene.background = new THREE.Color(palette.background)
@@ -271,7 +292,10 @@ export class TraceRoomViewport {
 
   public setViewMode(mode: ViewMode): void {
     if (this.viewMode === mode) return
+    this.cancelWallInteraction()
+    this.cancelOpeningInteraction()
     this.viewMode = mode
+    this.rebuildOverlay()
     // Keep apparent framing scale roughly consistent when switching 2D <-> 3D
     const fovRad = degToRad(DEFAULT_3D_FOV)
     if (mode === '2d') {
@@ -310,15 +334,25 @@ export class TraceRoomViewport {
   }
 
   public setTool(tool: InteractionTool): void {
+    this.cancelWallInteraction()
+    this.cancelOpeningInteraction()
     this.tool = tool
     this.drawWallStart = null
     this.drawWallCurrent = null
     this.rebuildOverlay()
     this.callbacks.onDrawPreviewChange?.(null)
-    this.renderer.domElement.style.cursor = tool === 'draw_wall' ? 'crosshair' : 'default'
+    this.renderer.domElement.style.cursor = tool === 'select' ? 'default' : 'crosshair'
   }
 
-  public setSelection(itemId: string | null, roomId: string | null = null): void {
+  public setSelection(
+    itemId: string | null,
+    roomId: string | null = null,
+    openingId: string | null = null,
+    wallId: string | null = null,
+  ): void {
+    this.selectedWallId = wallId
+    this.emitWallSelection()
+    this.selectedOpeningId = openingId
     this.selectedItemId = itemId
     this.selectedRoomId = roomId
     this.rebuildOverlay()
@@ -378,17 +412,14 @@ export class TraceRoomViewport {
     this.clearGroup(this.gridGroup)
     this.clearGroup(this.floorGroup)
     this.clearGroup(this.sunGroup)
-    this.clearGroup(this.wallGroup)
     this.clearGroup(this.itemGroup)
-    this.wallEntries = []
-    this.cornerEntries = []
     this.itemEntries.clear()
     this.floorMeshToRoomId.clear()
 
     this.buildPaperGrid(doc, palette)
     this.buildFloors(doc, palette)
     this.buildSunPatches(doc, palette)
-    this.buildWallsAndJoints(doc, palette)
+    this.walls.build(doc, palette)
     this.buildItems(doc, palette)
     this.rebuildOverlay()
   }
@@ -610,739 +641,6 @@ export class TraceRoomViewport {
     }
   }
 
-  private buildWallsAndJoints(doc: SceneDocument, palette: ThemePalette): void {
-    const joints = computeWallJoints(doc)
-
-    // 1. Watertight Corner Joint Core Prisms
-    for (const cj of joints.cornerJoints) {
-      const fullGroup = new THREE.Group()
-      const cutawayGroup = new THREE.Group()
-      const plan2dGroup = new THREE.Group()
-
-      const fillColor =
-        doc.meta.theme === 'blueprint' || doc.meta.theme === 'pure_ink'
-          ? palette.wallFill
-          : cj.color
-      const lineW = cj.isStructural ? 2.2 : 1.7
-
-      const buildJointPrism = (
-        target: THREE.Group,
-        height: number,
-        topColor: string,
-        edgeColor: string,
-        lw: number,
-        drawVerticals: boolean,
-      ) => {
-        const prismGeom = createExtrudedPrism(cj.polygon, -0.35, height + 0.35)
-        const mesh = new THREE.Mesh(prismGeom, createThreeToneMaterial(topColor))
-        target.add(mesh)
-
-        const edgeY = height + 0.08
-        const edgeVerts: number[] = []
-        for (const edge of cj.edges) {
-          if (edge.attachedWallId) continue
-          edgeVerts.push(edge.a.x, edgeY, edge.a.y, edge.b.x, edgeY, edge.b.y)
-          if (drawVerticals) {
-            edgeVerts.push(edge.a.x, 0, edge.a.y, edge.b.x, 0, edge.b.y)
-          }
-        }
-        if (drawVerticals) {
-          const exposedVerts = new Map<string, { pt: Vec2; count: number }>()
-          for (const edge of cj.edges) {
-            if (edge.attachedWallId) continue
-            for (const p of [edge.a, edge.b]) {
-              const key = `${Math.round(p.x * 10)},${Math.round(p.y * 10)}`
-              const prev = exposedVerts.get(key)
-              if (prev) prev.count++
-              else exposedVerts.set(key, { pt: p, count: 1 })
-            }
-          }
-          for (const { pt, count } of exposedVerts.values()) {
-            if (count >= 2) {
-              edgeVerts.push(pt.x, 0, pt.y, pt.x, height, pt.y)
-            }
-          }
-        }
-
-        if (edgeVerts.length > 0) {
-          target.add(createWideLineFromSegments(edgeVerts, edgeColor, lw, this.resolution))
-        }
-      }
-
-      buildJointPrism(fullGroup, cj.height, fillColor, palette.structuralLine, lineW, true)
-      buildJointPrism(
-        cutawayGroup,
-        CUTAWAY_HEIGHT,
-        palette.wallTop,
-        palette.wallCutawayLine,
-        1.6,
-        true,
-      )
-      buildJointPrism(
-        plan2dGroup,
-        PLAN2D_WALL_HEIGHT,
-        palette.wallTop,
-        palette.structuralLine,
-        2.2,
-        false,
-      )
-
-      this.wallGroup.add(fullGroup, cutawayGroup, plan2dGroup)
-      this.cornerEntries.push({
-        joint: cj,
-        fullGroup,
-        cutawayGroup,
-        plan2dGroup,
-      })
-    }
-
-    // 2. Trimmed Wall Segments + Full 3D / Cutaway 3D / 2D Plan opening symbols
-    for (const wall of doc.floorplan.walls) {
-      const geom = getWallGeometry(doc, wall.id)
-      if (!geom) continue
-      const trim = joints.wallTrims.get(wall.id)
-      const segStart = trim?.trimStart ?? 0
-      const segEnd = geom.length - (trim?.trimEnd ?? 0)
-      if (segEnd - segStart < 1) continue
-
-      const wallOpenings = doc.openings
-        .filter((o) => o.wallId === wall.id)
-        .sort((a, b) => a.offsetCm - b.offsetCm)
-
-      const fullGroup = new THREE.Group()
-      const cutawayGroup = new THREE.Group()
-      const plan2dGroup = new THREE.Group()
-
-      const angle = Math.atan2(geom.tangent.y, geom.tangent.x)
-      const placeTransform = (g: THREE.Group) => {
-        g.position.set(geom.start.x, 0, geom.start.y)
-        g.rotation.y = -angle
-      }
-      placeTransform(fullGroup)
-      placeTransform(cutawayGroup)
-      placeTransform(plan2dGroup)
-
-      const wallColor =
-        doc.meta.theme === 'blueprint' || doc.meta.theme === 'pure_ink'
-          ? palette.wallFill
-          : wall.frontSurface.color
-      const halfT = wall.thickness / 2
-      const structLineW = wall.isStructural ? 2.2 : 1.7
-
-      // --- Layer A: Full 3D Wall with real punched holes ---
-      const wallShape = new THREE.Shape([
-        new THREE.Vector2(segStart, -0.35),
-        new THREE.Vector2(segEnd, -0.35),
-        new THREE.Vector2(segEnd, wall.height),
-        new THREE.Vector2(segStart, wall.height),
-      ])
-
-      const holeRects: Array<{ s: number; e: number; b: number; top: number }> = []
-      for (const op of wallOpenings) {
-        const s = Math.max(segStart + 1, op.offsetCm - op.width / 2)
-        const e = Math.min(segEnd - 1, op.offsetCm + op.width / 2)
-        const b = op.placementType === 'in_wall_floor' ? 0 : Math.max(1, op.sillHeight)
-        const top = Math.min(wall.height - 4, op.sillHeight + op.height)
-        if (e > s + 2 && top > b + 2) {
-          wallShape.holes.push(
-            new THREE.Path([
-              new THREE.Vector2(s, b),
-              new THREE.Vector2(e, b),
-              new THREE.Vector2(e, top),
-              new THREE.Vector2(s, top),
-            ]),
-          )
-          holeRects.push({ s, e, b, top })
-        }
-      }
-
-      const extrudeGeom = new THREE.ExtrudeGeometry(wallShape, {
-        depth: wall.thickness,
-        bevelEnabled: false,
-      })
-      extrudeGeom.translate(0, 0, -halfT)
-      fullGroup.add(new THREE.Mesh(extrudeGeom, createThreeToneMaterial(wallColor)))
-
-      const fullEdgeVerts: number[] = [
-        segStart,
-        wall.height + 0.08,
-        -halfT,
-        segEnd,
-        wall.height + 0.08,
-        -halfT,
-        segStart,
-        wall.height + 0.08,
-        halfT,
-        segEnd,
-        wall.height + 0.08,
-        halfT,
-        segStart,
-        0,
-        -halfT,
-        segEnd,
-        0,
-        -halfT,
-        segStart,
-        0,
-        halfT,
-        segEnd,
-        0,
-        halfT,
-      ]
-      if (!trim?.hasStartJoint) {
-        fullEdgeVerts.push(
-          segStart,
-          wall.height,
-          -halfT,
-          segStart,
-          wall.height,
-          halfT,
-          segStart,
-          0,
-          -halfT,
-          segStart,
-          0,
-          halfT,
-          segStart,
-          0,
-          -halfT,
-          segStart,
-          wall.height,
-          -halfT,
-          segStart,
-          0,
-          halfT,
-          segStart,
-          wall.height,
-          halfT,
-        )
-      }
-      if (!trim?.hasEndJoint) {
-        fullEdgeVerts.push(
-          segEnd,
-          wall.height,
-          -halfT,
-          segEnd,
-          wall.height,
-          halfT,
-          segEnd,
-          0,
-          -halfT,
-          segEnd,
-          0,
-          halfT,
-          segEnd,
-          0,
-          -halfT,
-          segEnd,
-          wall.height,
-          -halfT,
-          segEnd,
-          0,
-          halfT,
-          segEnd,
-          wall.height,
-          halfT,
-        )
-      }
-      for (const h of holeRects) {
-        for (const zSide of [-halfT, halfT]) {
-          fullEdgeVerts.push(
-            h.s,
-            h.b,
-            zSide,
-            h.e,
-            h.b,
-            zSide,
-            h.e,
-            h.b,
-            zSide,
-            h.e,
-            h.top,
-            zSide,
-            h.e,
-            h.top,
-            zSide,
-            h.s,
-            h.top,
-            zSide,
-            h.s,
-            h.top,
-            zSide,
-            h.s,
-            h.b,
-            zSide,
-          )
-        }
-      }
-      fullGroup.add(
-        createWideLineFromSegments(
-          fullEdgeVerts,
-          palette.structuralLine,
-          structLineW,
-          this.resolution,
-        ),
-      )
-
-      for (const op of wallOpenings) {
-        this.add3DOpeningGeometry(fullGroup, op, wall.thickness, palette)
-      }
-
-      // Compute solid spans (wall intervals excluding door & window openings)
-      const solidSpans: Array<[number, number]> = []
-      let cursor = segStart
-      for (const op of wallOpenings) {
-        const os = Math.max(segStart, op.offsetCm - op.width / 2)
-        const oe = Math.min(segEnd, op.offsetCm + op.width / 2)
-        if (os > cursor + 0.5) solidSpans.push([cursor, os])
-        cursor = Math.max(cursor, oe)
-      }
-      if (segEnd > cursor + 0.5) solidSpans.push([cursor, segEnd])
-
-      // --- Layer B: Cutaway 3D Low Wall (18cm, broken cleanly at openings) ---
-      const cutLineY = CUTAWAY_HEIGHT + 0.08
-      for (const [s, e] of solidSpans) {
-        const spanLen = e - s
-        const boxGeom = new THREE.BoxGeometry(spanLen, CUTAWAY_HEIGHT + 0.35, wall.thickness)
-        boxGeom.translate(s + spanLen / 2, (CUTAWAY_HEIGHT - 0.35) / 2, 0)
-        cutawayGroup.add(new THREE.Mesh(boxGeom, createThreeToneMaterial(palette.wallTop, 1)))
-
-        const cutVerts: number[] = [
-          s,
-          cutLineY,
-          -halfT,
-          e,
-          cutLineY,
-          -halfT,
-          s,
-          cutLineY,
-          halfT,
-          e,
-          cutLineY,
-          halfT,
-          s,
-          0,
-          -halfT,
-          e,
-          0,
-          -halfT,
-          s,
-          0,
-          halfT,
-          e,
-          0,
-          halfT,
-        ]
-        if (s > segStart + 0.5 || !trim?.hasStartJoint) {
-          cutVerts.push(
-            s,
-            cutLineY,
-            -halfT,
-            s,
-            cutLineY,
-            halfT,
-            s,
-            0,
-            -halfT,
-            s,
-            cutLineY,
-            -halfT,
-            s,
-            0,
-            halfT,
-            s,
-            cutLineY,
-            halfT,
-          )
-        }
-        if (e < segEnd - 0.5 || !trim?.hasEndJoint) {
-          cutVerts.push(
-            e,
-            cutLineY,
-            -halfT,
-            e,
-            cutLineY,
-            halfT,
-            e,
-            0,
-            -halfT,
-            e,
-            cutLineY,
-            -halfT,
-            e,
-            0,
-            halfT,
-            e,
-            cutLineY,
-            halfT,
-          )
-        }
-        cutawayGroup.add(
-          createWideLineFromSegments(cutVerts, palette.wallCutawayLine, 1.5, this.resolution),
-        )
-      }
-      for (const op of wallOpenings) {
-        this.addCutawayOpeningSymbol(cutawayGroup, op, wall.thickness, palette)
-      }
-
-      // --- Layer C: Architectural 2D Blueprint Plan Layer ---
-      const planLineY = PLAN2D_WALL_HEIGHT + 0.08
-      for (const [s, e] of solidSpans) {
-        const spanLen = e - s
-        const slabGeom = new THREE.BoxGeometry(spanLen, PLAN2D_WALL_HEIGHT + 0.35, wall.thickness)
-        slabGeom.translate(s + spanLen / 2, (PLAN2D_WALL_HEIGHT - 0.35) / 2, 0)
-        plan2dGroup.add(new THREE.Mesh(slabGeom, createThreeToneMaterial(palette.wallTop, 1)))
-
-        const planVerts: number[] = [
-          s,
-          planLineY,
-          -halfT,
-          e,
-          planLineY,
-          -halfT,
-          s,
-          planLineY,
-          halfT,
-          e,
-          planLineY,
-          halfT,
-        ]
-        if (s > segStart + 0.5 || !trim?.hasStartJoint) {
-          planVerts.push(s, planLineY, -halfT, s, planLineY, halfT)
-        }
-        if (e < segEnd - 0.5 || !trim?.hasEndJoint) {
-          planVerts.push(e, planLineY, -halfT, e, planLineY, halfT)
-        }
-        plan2dGroup.add(
-          createWideLineFromSegments(planVerts, palette.structuralLine, 2.2, this.resolution),
-        )
-      }
-      for (const op of wallOpenings) {
-        this.addPlan2DOpeningSymbol(plan2dGroup, op, wall.thickness, palette)
-      }
-
-      this.wallGroup.add(fullGroup, cutawayGroup, plan2dGroup)
-
-      // Compute exact exterior outward normal (null for shared interior partition walls)
-      const mid = {
-        x: (geom.start.x + geom.end.x) / 2,
-        y: (geom.start.y + geom.end.y) / 2,
-      }
-      const frontIn = findRoomContainingPoint(doc, {
-        x: mid.x + geom.frontNormal.x * 24,
-        y: mid.y + geom.frontNormal.y * 24,
-      })
-      const backIn = findRoomContainingPoint(doc, {
-        x: mid.x + geom.backNormal.x * 24,
-        y: mid.y + geom.backNormal.y * 24,
-      })
-      let exteriorNormal: Vec2 | null = null
-      if (frontIn && !backIn) {
-        exteriorNormal = geom.backNormal
-      } else if (backIn && !frontIn) {
-        exteriorNormal = geom.frontNormal
-      }
-
-      this.wallEntries.push({
-        wallId: wall.id,
-        mid,
-        exteriorNormal,
-        fullGroup,
-        cutawayGroup,
-        plan2dGroup,
-      })
-    }
-  }
-
-  private add3DOpeningGeometry(
-    wallLocalGroup: THREE.Group,
-    op: Opening,
-    wallThickness: number,
-    palette: ThemePalette,
-  ): void {
-    const def = getCatalogItem(op.catalogId)
-    if (!def) return
-    const parts = def.buildParts({
-      width: op.width,
-      depth: wallThickness,
-      height: op.height,
-    })
-    const opGroup = new THREE.Group()
-    opGroup.position.set(op.offsetCm, op.sillHeight, 0)
-    for (const part of parts) {
-      const box = new THREE.BoxGeometry(part.width, part.height, part.depth)
-      const color =
-        part.colorSlot === 'frame'
-          ? (def.defaultColors.frame ?? palette.detailLine)
-          : def.defaultColors.primary
-      const mesh = new THREE.Mesh(box, createThreeToneMaterial(color, 1))
-      mesh.position.set(part.x, part.z + part.height / 2, part.y)
-      const edges = createWideEdges(
-        box,
-        part.edgeLevel === 'primary' ? palette.primaryLine : palette.detailLine,
-        part.edgeLevel === 'primary' ? 1.3 : 0.9,
-        this.resolution,
-      )
-      edges.position.copy(mesh.position)
-      opGroup.add(mesh, edges)
-    }
-
-    if (op.placementType === 'in_wall') {
-      const glassGeom = new THREE.PlaneGeometry(
-        Math.max(4, op.width - 8),
-        Math.max(4, op.height - 8),
-      )
-      const glassMat = new THREE.MeshBasicMaterial({
-        color: new THREE.Color('#CBE6F4'),
-        transparent: true,
-        opacity: 0.24,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      })
-      const glass = new THREE.Mesh(glassGeom, glassMat)
-      glass.position.set(0, op.height / 2, 0)
-      glass.renderOrder = 3
-      opGroup.add(glass)
-    }
-
-    wallLocalGroup.add(opGroup)
-  }
-
-  private addCutawayOpeningSymbol(
-    wallLocalGroup: THREE.Group,
-    op: Opening,
-    wallThickness: number,
-    palette: ThemePalette,
-  ): void {
-    const halfT = wallThickness / 2
-    const s = op.offsetCm - op.width / 2
-    const e = op.offsetCm + op.width / 2
-
-    if (op.placementType === 'in_wall') {
-      const sillH = 6
-      const sillGeom = new THREE.BoxGeometry(op.width, sillH, wallThickness - 2)
-      sillGeom.translate(op.offsetCm, sillH / 2, 0)
-      wallLocalGroup.add(new THREE.Mesh(sillGeom, createThreeToneMaterial('#E3EFF4', 1)))
-      const verts = [
-        s,
-        sillH + 0.08,
-        -halfT + 1,
-        e,
-        sillH + 0.08,
-        -halfT + 1,
-        s,
-        sillH + 0.08,
-        halfT - 1,
-        e,
-        sillH + 0.08,
-        halfT - 1,
-        s,
-        sillH + 0.25,
-        -2,
-        e,
-        sillH + 0.25,
-        -2,
-        s,
-        sillH + 0.25,
-        2,
-        e,
-        sillH + 0.25,
-        2,
-      ]
-      wallLocalGroup.add(
-        createWideLineFromSegments(verts, palette.wallCutawayLine, 1.3, this.resolution),
-      )
-      return
-    }
-
-    if (op.catalogId === 'door_single') {
-      this.addDoorPlanSymbolLocal(wallLocalGroup, op, wallThickness, palette, 0.25, false)
-    }
-  }
-
-  private addPlan2DOpeningSymbol(
-    wallLocalGroup: THREE.Group,
-    op: Opening,
-    wallThickness: number,
-    palette: ThemePalette,
-  ): void {
-    const halfT = wallThickness / 2
-    const s = op.offsetCm - op.width / 2
-    const e = op.offsetCm + op.width / 2
-    const yTop = PLAN2D_WALL_HEIGHT + 0.1
-
-    if (op.placementType === 'in_wall') {
-      const sillColor = palette.id === 'blueprint' ? '#244C7A' : '#FFFFFF'
-      const sillGeom = new THREE.BoxGeometry(op.width, PLAN2D_WALL_HEIGHT, wallThickness)
-      sillGeom.translate(op.offsetCm, PLAN2D_WALL_HEIGHT / 2, 0)
-      wallLocalGroup.add(new THREE.Mesh(sillGeom, createThreeToneMaterial(sillColor, 1)))
-
-      const sillEdges = [s, yTop, -halfT, e, yTop, -halfT, s, yTop, halfT, e, yTop, halfT]
-      wallLocalGroup.add(
-        createWideLineFromSegments(sillEdges, palette.detailLine, 1.1, this.resolution),
-      )
-
-      const glassOffset = op.catalogId === 'window_floor' ? 3.2 : 2.2
-      const glassVerts = [
-        s,
-        yTop + 0.08,
-        -glassOffset,
-        e,
-        yTop + 0.08,
-        -glassOffset,
-        s,
-        yTop + 0.08,
-        glassOffset,
-        e,
-        yTop + 0.08,
-        glassOffset,
-      ]
-      wallLocalGroup.add(
-        createWideLineFromSegments(
-          glassVerts,
-          palette.structuralLine,
-          op.catalogId === 'window_floor' ? 1.8 : 1.4,
-          this.resolution,
-        ),
-      )
-      return
-    }
-
-    if (op.catalogId === 'door_single') {
-      this.addDoorPlanSymbolLocal(
-        wallLocalGroup,
-        op,
-        wallThickness,
-        palette,
-        PLAN2D_WALL_HEIGHT,
-        true,
-      )
-      return
-    }
-
-    const mid = op.offsetCm
-    const leafLen = op.width / 2 + 4
-    const leaf1 = new THREE.BoxGeometry(leafLen, PLAN2D_WALL_HEIGHT, 3.2)
-    leaf1.translate(s + leafLen / 2, PLAN2D_WALL_HEIGHT / 2, -2.5)
-    const leaf2 = new THREE.BoxGeometry(leafLen, PLAN2D_WALL_HEIGHT, 3.2)
-    leaf2.translate(e - leafLen / 2, PLAN2D_WALL_HEIGHT / 2, 2.5)
-    const leafColor = palette.id === 'blueprint' ? '#2B5B8C' : '#E7DEC8'
-    wallLocalGroup.add(
-      new THREE.Mesh(leaf1, createThreeToneMaterial(leafColor, 1)),
-      new THREE.Mesh(leaf2, createThreeToneMaterial(leafColor, 1)),
-      createWideEdges(leaf1, palette.structuralLine, 1.4, this.resolution),
-      createWideEdges(leaf2, palette.structuralLine, 1.4, this.resolution),
-    )
-    wallLocalGroup.add(
-      createWideLineFromSegments(
-        [s, 0.2, 0, e, 0.2, 0, mid, 0.2, -halfT, mid, 0.2, halfT],
-        palette.auxLine,
-        1,
-        this.resolution,
-        true,
-      ),
-    )
-  }
-
-  private addDoorPlanSymbolLocal(
-    wallLocalGroup: THREE.Group,
-    op: Opening,
-    wallThickness: number,
-    palette: ThemePalette,
-    leafHeight: number,
-    showSolidLeaf: boolean,
-  ): void {
-    const halfT = wallThickness / 2
-    const opStart = op.offsetCm - op.width / 2
-    const opEnd = op.offsetCm + op.width / 2
-    const jambW = 4
-    const clearW = Math.max(20, op.width - jambW * 2)
-    const normalSign = (op.swing?.side ?? 'front') === 'front' ? 1 : -1
-    const isStartHinge = (op.swing?.hinge ?? 'start') === 'start'
-    const tanSign = isStartHinge ? 1 : -1
-
-    const pivotX = isStartHinge ? opStart + jambW : opEnd - jambW
-    const pivotZ = normalSign * halfT
-    const frameColor = palette.id === 'blueprint' ? '#2B5B8C' : '#C9B89D'
-    const leafColor = palette.id === 'blueprint' ? '#3671AD' : '#E2D3BC'
-
-    if (showSolidLeaf) {
-      for (const jx of [opStart + jambW / 2, opEnd - jambW / 2]) {
-        const jambGeom = new THREE.BoxGeometry(jambW, leafHeight, wallThickness + 1)
-        jambGeom.translate(jx, leafHeight / 2, 0)
-        wallLocalGroup.add(
-          new THREE.Mesh(jambGeom, createThreeToneMaterial(frameColor, 1)),
-          createWideEdges(jambGeom, palette.structuralLine, 1.5, this.resolution),
-        )
-      }
-
-      const threshY = leafHeight * 0.25
-      wallLocalGroup.add(
-        createWideLineFromSegments(
-          [
-            opStart + jambW,
-            threshY,
-            -halfT,
-            opEnd - jambW,
-            threshY,
-            -halfT,
-            opStart + jambW,
-            threshY,
-            halfT,
-            opEnd - jambW,
-            threshY,
-            halfT,
-          ],
-          palette.auxLine,
-          1,
-          this.resolution,
-          true,
-          0.65,
-        ),
-      )
-
-      const leafThick = 4
-      const leafGeom = new THREE.BoxGeometry(leafThick, leafHeight, clearW)
-      leafGeom.translate(
-        pivotX + (tanSign * leafThick) / 2,
-        leafHeight / 2,
-        pivotZ + (normalSign * clearW) / 2,
-      )
-      wallLocalGroup.add(
-        new THREE.Mesh(leafGeom, createThreeToneMaterial(leafColor, 1)),
-        createWideEdges(leafGeom, palette.structuralLine, 1.5, this.resolution),
-      )
-    } else {
-      const leafLine = [pivotX, 1.5, pivotZ, pivotX, 1.5, pivotZ + normalSign * clearW]
-      wallLocalGroup.add(
-        createWideLineFromSegments(leafLine, palette.detailLine, 1.3, this.resolution),
-      )
-    }
-
-    const arcY = showSolidLeaf ? leafHeight + 0.08 : 1.55
-    const arcVerts: number[] = []
-    const steps = 24
-    for (let i = 0; i < steps; i++) {
-      const a0 = (i / steps) * (Math.PI / 2)
-      const a1 = ((i + 1) / steps) * (Math.PI / 2)
-      const x0 = pivotX + tanSign * Math.cos(a0) * clearW
-      const z0 = pivotZ + normalSign * Math.sin(a0) * clearW
-      const x1 = pivotX + tanSign * Math.cos(a1) * clearW
-      const z1 = pivotZ + normalSign * Math.sin(a1) * clearW
-      arcVerts.push(x0, arcY, z0, x1, arcY, z1)
-    }
-    wallLocalGroup.add(
-      createWideLineFromSegments(
-        arcVerts,
-        showSolidLeaf ? palette.primaryLine : palette.detailLine,
-        showSolidLeaf ? 1.25 : 1.0,
-        this.resolution,
-        true,
-        showSolidLeaf ? 0.85 : 0.65,
-      ),
-    )
-  }
-
   private buildItems(doc: SceneDocument, palette: ThemePalette): void {
     for (const item of doc.items) {
       const group = new THREE.Group()
@@ -1420,11 +718,56 @@ export class TraceRoomViewport {
     return item.colors[slot] ?? item.colors.primary ?? palette.wallFill
   }
 
+  private positionOpeningOverlay(group: THREE.Group, op: Opening, cursor?: Vec2): void {
+    const geom = this.walls.entries.find((entry) => entry.wallId === op.wallId)?.geom
+    if (geom) {
+      group.rotation.y = -Math.atan2(geom.tangent.y, geom.tangent.x)
+      group.position.set(
+        geom.start.x + geom.tangent.x * op.offsetCm,
+        400,
+        geom.start.y + geom.tangent.y * op.offsetCm,
+      )
+    } else if (cursor) group.position.set(cursor.x, 400, cursor.y)
+  }
+
+  private drawOpeningOverlay(palette: ThemePalette): void {
+    this.openingOverlay = null
+    if (!this.doc || this.viewMode !== '2d') return
+    const preview = this.openingPreview
+    const op = preview?.opening ?? this.doc.openings.find((o) => o.id === this.selectedOpeningId)
+    if (!op) return
+    const group = new THREE.Group()
+    this.openingOverlay = group
+    this.positionOpeningOverlay(group, op, preview?.cursor)
+    const thickness =
+      this.walls.entries.find((entry) => entry.wallId === op.wallId)?.geom.wall.thickness ?? 16
+    const color = preview?.error ? '#C44938' : palette.selectionAccent
+    if (preview) {
+      const backing = new THREE.BoxGeometry(op.width, 0.1, thickness)
+      group.add(new THREE.Mesh(backing, new THREE.MeshBasicMaterial({ color: palette.background })))
+      this.walls.symbols.addPlan2DOpeningSymbol(group, { ...op, offsetCm: 0 }, thickness, palette)
+    }
+    const a = -op.width / 2
+    const b = op.width / 2
+    const d = thickness / 2 + 3
+    group.add(
+      createWideLineFromSegments(
+        [a, 4, -d, b, 4, -d, b, 4, -d, b, 4, d, b, 4, d, a, 4, d, a, 4, d, a, 4, -d],
+        color,
+        2.4,
+        this.resolution,
+      ),
+    )
+    this.overlayGroup.add(group)
+  }
+
   private rebuildOverlay(): void {
     this.clearGroup(this.overlayGroup)
     if (!this.doc) return
     const palette = getThemePalette(this.doc.meta.theme)
 
+    this.drawWallOverlay(palette)
+    this.drawOpeningOverlay(palette)
     if (this.selectedItemId) {
       const entry = this.itemEntries.get(this.selectedItemId)
       if (entry) {
@@ -1533,7 +876,7 @@ export class TraceRoomViewport {
     const camPos = this.perspCamera.position
     const cutWallIds = new Set<string>()
 
-    for (const entry of this.wallEntries) {
+    for (const entry of this.walls.entries) {
       if (is2dPlan) {
         entry.fullGroup.visible = false
         entry.cutawayGroup.visible = false
@@ -1563,7 +906,7 @@ export class TraceRoomViewport {
       if (cut) cutWallIds.add(entry.wallId)
     }
 
-    for (const cEntry of this.cornerEntries) {
+    for (const cEntry of this.walls.corners) {
       if (is2dPlan) {
         cEntry.fullGroup.visible = false
         cEntry.cutawayGroup.visible = false
@@ -1603,6 +946,7 @@ export class TraceRoomViewport {
     this.orthoCamera.top = this.orthoFrustumSize / 2
     this.orthoCamera.bottom = -this.orthoFrustumSize / 2
     this.orthoCamera.updateProjectionMatrix()
+    this.emitRoomLabels()
 
     this.rootGroup.traverse((obj) => {
       const maybeLine = obj as { material?: LineMaterial }
@@ -1655,13 +999,15 @@ export class TraceRoomViewport {
   }
 
   private emitRoomLabels(): void {
-    if (!this.doc || !this.callbacks.onRoomLabelsChange) return
+    this.emitWallSelection()
+    const doc = this.wallPreview ?? this.doc
+    if (!doc || !this.callbacks.onRoomLabelsChange) return
     const width = this.resolution.x
     const height = this.resolution.y
     const cam = this.activeCamera
     const labels: RoomLabelProjection[] = []
-    for (const room of this.doc.floorplan.rooms) {
-      const poly = getRoomPolygon(this.doc, room)
+    for (const room of doc.floorplan.rooms) {
+      const poly = getRoomPolygon(doc, room)
       if (poly.length < 3) continue
       const c = polygonCentroid(poly)
       const areaSqm = quantize(Math.abs(polygonSignedArea(poly)) / 10000, 0.1)
@@ -1718,15 +1064,195 @@ export class TraceRoomViewport {
         sx = anchor.x
       }
     }
+    // Newly edited walls need not lie on the 10 cm drawing grid.
+    const hit = nearestWall(this.walls.entries, raw, 3 * this.planCmPerPixel)
+    if (hit) return pointToSegmentDistance({ x: sx, y: sy }, hit.geom.start, hit.geom.end).closest
     return { x: sx, y: sy }
   }
 
+  private get planCmPerPixel(): number {
+    return this.orthoFrustumSize / (this.resolution.y * this.orthoZoom)
+  }
+
+  public cancelWallInteraction(): void {
+    if (!this.wallDrag) return
+    this.wallDrag = null
+    this.wallPreview = null
+    this.wallError = null
+    this.renderer.domElement.style.cursor = 'default'
+    this.rebuildOverlay()
+    this.emitRoomLabels()
+  }
+
+  private moveWallPreview(e: PointerEvent): void {
+    const drag = this.wallDrag
+    const pt = this.getGroundIntersection(e)
+    if (!this.doc || !drag || !pt) return
+    const { origin, geom, corner } = drag
+    if (!drag.input && dist(origin, pt) < 3 * this.planCmPerPixel) return
+    drag.input = wallDragInput(geom, origin, pt, corner)
+    try {
+      this.wallPreview = previewWallEdit(this.doc, drag.input)
+      this.wallError = null
+    } catch (error) {
+      this.wallPreview = null
+      this.wallError = error instanceof Error ? error.message : '无法调整墙体'
+    }
+    this.renderer.domElement.style.cursor = this.wallError ? 'not-allowed' : 'grabbing'
+    this.rebuildOverlay()
+    this.emitRoomLabels()
+  }
+
+  private emitWallSelection(): void {
+    const doc = this.wallPreview ?? this.doc
+    const g =
+      this.viewMode === '2d' && doc && this.selectedWallId
+        ? getWallGeometry(doc, this.selectedWallId)
+        : undefined
+    if (!g) {
+      this.callbacks.onWallSelectionChange?.(null)
+      return
+    }
+    this.orthoCamera.updateMatrixWorld()
+    const project = (p: Vec2) => {
+      const v = new THREE.Vector3(p.x, 0, p.y).project(this.orthoCamera)
+      return { x: ((v.x + 1) * this.resolution.x) / 2, y: ((1 - v.y) * this.resolution.y) / 2 }
+    }
+    const start = project(g.start)
+    const end = project(g.end)
+    const gap = 23 + g.wall.thickness / (2 * this.planCmPerPixel)
+    this.callbacks.onWallSelectionChange?.({
+      start,
+      end,
+      lengthCm: quantize(g.length),
+      error: this.wallError,
+      label: {
+        x: Math.max(
+          40,
+          Math.min(this.resolution.x - 40, (start.x + end.x) / 2 - g.frontNormal.x * gap),
+        ),
+        y: Math.max(
+          16,
+          Math.min(this.resolution.y - 16, (start.y + end.y) / 2 - g.frontNormal.y * gap),
+        ),
+      },
+    })
+  }
+
+  private drawWallOverlay(palette: ThemePalette): void {
+    const doc = this.wallPreview ?? this.doc
+    if (!doc || this.viewMode !== '2d') return
+    const id = typeof this.tool === 'object' ? this.tool.wallId : this.selectedWallId
+    if (!id) return
+    // Keep the original plan visible for reference. Preview only affected edges
+    // and their opening symbols instead of rebuilding the full 3D scene per event.
+    for (const w of doc.floorplan.walls) {
+      const selected = w.id === id
+      if (!selected && !this.wallPreview) continue
+      const g = getWallGeometry(doc, w.id)
+      if (!g) continue
+      const old = this.walls.entries.find((entry) => entry.wallId === w.id)?.geom
+      if (!selected && old && dist(old.start, g.start) < EPSILON && dist(old.end, g.end) < EPSILON)
+        continue
+      const group = new THREE.Group()
+      group.position.set(g.start.x, 350, g.start.y)
+      group.rotation.y = -Math.atan2(g.tangent.y, g.tangent.x)
+      const d = w.thickness / 2
+      const l = g.length
+      const color = this.wallError ? '#C44938' : palette.selectionAccent
+      const slab = new THREE.BoxGeometry(l, 0.2, w.thickness)
+      slab.translate(l / 2, 0, 0)
+      group.add(
+        new THREE.Mesh(
+          slab,
+          new THREE.MeshBasicMaterial({
+            color,
+            transparent: true,
+            opacity: selected ? 0.23 : 0.12,
+            depthWrite: false,
+          }),
+        ),
+      )
+      group.add(
+        createWideLineFromSegments(
+          [0, 1, -d, l, 1, -d, 0, 1, d, l, 1, d],
+          color,
+          selected ? 2.6 : 1.6,
+          this.resolution,
+          !selected,
+        ),
+      )
+      if (this.wallPreview) {
+        for (const op of doc.openings) {
+          if (op.wallId === w.id)
+            this.walls.symbols.addPlan2DOpeningSymbol(group, op, w.thickness, palette)
+        }
+      }
+      this.overlayGroup.add(group)
+    }
+  }
+
+  public cancelOpeningInteraction(): void {
+    this.openingDrag = null
+    if (this.openingPreview) {
+      this.openingPreview = null
+      this.callbacks.onOpeningPreviewChange?.(null)
+      this.rebuildOverlay()
+    }
+    this.renderer.domElement.style.cursor = this.tool === 'select' ? 'default' : 'crosshair'
+  }
+
+  private previewOpening(point: Vec2): OpeningPreview | null {
+    if (!this.doc) return null
+    const drag = this.openingDrag
+    let draft: Opening
+    if (drag) {
+      const { geom, grabOffset } = drag
+      const along =
+        (point.x - geom.start.x) * geom.tangent.x + (point.y - geom.start.y) * geom.tangent.y
+      draft = { ...drag.opening, offsetCm: along - grabOffset }
+    } else if (typeof this.tool === 'object') {
+      const hit = nearestWall(this.walls.entries, point, 14 * this.planCmPerPixel, this.tool.wallId)
+      draft = createOpeningDraft({
+        catalogId: this.tool.catalogId,
+        wallId: hit?.geom.wall.id ?? '',
+        offsetCm: hit?.offsetCm ?? 0,
+      })
+    } else return null
+
+    const preview = draft.wallId
+      ? resolveOpening(this.doc, draft, true, this.walls.trims)
+      : { opening: draft, error: null, cursor: point }
+    const previous = this.openingPreview
+    this.openingPreview = preview
+    // Within one gesture, moving along the same wall only changes the transform.
+    if (
+      this.openingOverlay &&
+      previous?.opening.wallId === draft.wallId &&
+      previous.error === preview.error
+    ) {
+      this.positionOpeningOverlay(this.openingOverlay, preview.opening, this.openingPreview.cursor)
+      if (previous.opening.offsetCm === preview.opening.offsetCm) return preview
+    } else {
+      this.rebuildOverlay()
+    }
+    this.callbacks.onOpeningPreviewChange?.(preview)
+    this.renderer.domElement.style.cursor = preview.error
+      ? 'not-allowed'
+      : drag
+        ? 'grabbing'
+        : 'crosshair'
+    return preview
+  }
+
   private onPointerDown = (e: PointerEvent): void => {
+    if (this.openingDrag || this.wallDrag) return
     const dom = this.renderer.domElement
     dom.setPointerCapture(e.pointerId)
 
     // Right button, middle button, or Alt/Shift+Left -> Pan
     if (e.button === 1 || e.button === 2 || (e.button === 0 && e.altKey)) {
+      this.cancelOpeningInteraction()
       this.isPanning = true
       this.panStartClient.set(e.clientX, e.clientY)
       this.panStartTarget.copy(this.desiredTarget)
@@ -1760,6 +1286,40 @@ export class TraceRoomViewport {
         this.rebuildOverlay()
       }
       return
+    }
+
+    if (this.viewMode === '2d') {
+      const pt = this.getGroundIntersection(e)
+      if (!pt) return
+      if (typeof this.tool === 'object') {
+        const result = this.previewOpening(pt)
+        if (result?.opening.wallId && !result.error) {
+          this.callbacks.onAddOpeningCommit?.({
+            catalogId: this.tool.catalogId,
+            wallId: result.opening.wallId,
+            offsetCm: result.opening.offsetCm,
+          })
+        }
+        return
+      }
+      const selected = this.walls.entries.find((w) => w.wallId === this.selectedWallId)?.geom
+      if (selected) {
+        const corner = [selected.start, selected.end].find(
+          (c) => dist(c, pt) <= 11 * this.planCmPerPixel,
+        )
+        if (corner) {
+          this.wallDrag = { geom: selected, corner, origin: pt, pointerId: e.pointerId }
+          dom.style.cursor = 'grabbing'
+          return
+        }
+      }
+      const hit = pickOpening(this.walls.entries, this.doc?.openings ?? [], pt, this.planCmPerPixel)
+      if (hit) {
+        this.openingDrag = { ...hit, pointerId: e.pointerId }
+        this.callbacks.onSelectOpening?.(hit.opening.id)
+        dom.style.cursor = 'grabbing'
+        return
+      }
     }
 
     const rect = dom.getBoundingClientRect()
@@ -1796,6 +1356,17 @@ export class TraceRoomViewport {
       return
     }
 
+    if (this.viewMode === '2d') {
+      const pt = this.getGroundIntersection(e)
+      const geom = pt && nearestWall(this.walls.entries, pt, 4 * this.planCmPerPixel)?.geom
+      if (geom) {
+        this.wallDrag = { geom, corner: undefined, origin: pt, pointerId: e.pointerId }
+        this.callbacks.onSelectWall?.(geom.wall.id)
+        dom.style.cursor = 'grabbing'
+        return
+      }
+    }
+
     // Check which room was clicked (deferred until pointerup in 3D mode so left-drag orbits freely!)
     const floorHits = this.raycaster.intersectObjects(this.floorGroup.children, false)
     let clickedRoomId: string | null = null
@@ -1827,6 +1398,11 @@ export class TraceRoomViewport {
   }
 
   private onPointerMove = (e: PointerEvent): void => {
+    if (this.wallDrag) {
+      if (e.pointerId === this.wallDrag.pointerId) this.moveWallPreview(e)
+      return
+    }
+    if (this.openingDrag && e.pointerId !== this.openingDrag.pointerId) return
     if (this.isOrbiting && this.viewMode === '3d') {
       const dx = e.clientX - this.orbitStartClient.x
       const dy = e.clientY - this.orbitStartClient.y
@@ -1866,6 +1442,19 @@ export class TraceRoomViewport {
         .copy(this.panStartTarget)
         .addScaledVector(right, -dx * worldPerPx)
         .addScaledVector(forward, dy * worldPerPx * 1.15)
+      return
+    }
+
+    if (this.viewMode === '2d' && this.tool !== 'draw_wall' && !this.draggingItemId) {
+      const pt = this.getGroundIntersection(e)
+      if (!pt) return
+      if (this.openingDrag || typeof this.tool === 'object') this.previewOpening(pt)
+      else
+        this.renderer.domElement.style.cursor =
+          pickOpening(this.walls.entries, this.doc?.openings ?? [], pt, this.planCmPerPixel) ||
+          nearestWall(this.walls.entries, pt, 4 * this.planCmPerPixel)?.geom
+            ? 'grab'
+            : 'default'
       return
     }
 
@@ -1932,6 +1521,26 @@ export class TraceRoomViewport {
       dom.releasePointerCapture(e.pointerId)
     }
 
+    if (this.wallDrag?.pointerId === e.pointerId) {
+      if (this.wallDrag.input) this.moveWallPreview(e)
+      const input = this.wallDrag.input
+      const valid = this.wallPreview && !this.wallError
+      this.cancelWallInteraction()
+      if (valid && input) this.callbacks.onWallEditCommit?.(input)
+      return
+    }
+
+    if (this.openingDrag?.pointerId === e.pointerId) {
+      const original = this.openingDrag.opening
+      const pt = this.getGroundIntersection(e)
+      const result = pt && this.openingPreview ? this.previewOpening(pt) : null
+      this.cancelOpeningInteraction()
+      if (result && !result.error && result.opening.offsetCm !== original.offsetCm) {
+        this.callbacks.onMoveOpeningCommit?.(original.id, result.opening.offsetCm)
+      }
+      return
+    }
+
     if (this.isOrbiting) {
       const wasClick = !this.orbitMoved
       const roomId = this.pendingFloorRoomId
@@ -1950,7 +1559,7 @@ export class TraceRoomViewport {
 
     if (this.isPanning) {
       this.isPanning = false
-      dom.style.cursor = this.tool === 'draw_wall' ? 'crosshair' : 'default'
+      dom.style.cursor = this.tool === 'select' ? 'default' : 'crosshair'
     }
 
     if (this.draggingItemId) {
@@ -1975,11 +1584,22 @@ export class TraceRoomViewport {
     e.preventDefault()
   }
 
+  private onPointerLeave = (): void => {
+    if (this.openingPreview && !this.openingDrag) this.cancelOpeningInteraction()
+  }
+
+  private onPointerCancel = (): void => {
+    this.cancelWallInteraction()
+    this.cancelOpeningInteraction()
+  }
+
   private bindEvents(): void {
     const dom = this.renderer.domElement
     dom.addEventListener('pointerdown', this.onPointerDown)
     dom.addEventListener('pointermove', this.onPointerMove)
     dom.addEventListener('pointerup', this.onPointerUp)
+    dom.addEventListener('pointerleave', this.onPointerLeave)
+    dom.addEventListener('pointercancel', this.onPointerCancel)
     dom.addEventListener('wheel', this.onWheel, { passive: false })
     dom.addEventListener('contextmenu', this.onContextMenu)
   }
@@ -1989,6 +1609,8 @@ export class TraceRoomViewport {
     dom.removeEventListener('pointerdown', this.onPointerDown)
     dom.removeEventListener('pointermove', this.onPointerMove)
     dom.removeEventListener('pointerup', this.onPointerUp)
+    dom.removeEventListener('pointerleave', this.onPointerLeave)
+    dom.removeEventListener('pointercancel', this.onPointerCancel)
     dom.removeEventListener('wheel', this.onWheel)
     dom.removeEventListener('contextmenu', this.onContextMenu)
   }

@@ -6,7 +6,9 @@ import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js
 const FLAT_THREE_TONE_VERTEX = /* glsl */ `
   varying vec3 vWorldNormal;
   varying vec3 vViewNormal;
+  varying float vLocalZ;
   void main() {
+    vLocalZ = normal.z;
     vWorldNormal = normalize(mat3(modelMatrix) * normal);
     vViewNormal = normalize(normalMatrix * normal);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
@@ -15,6 +17,8 @@ const FLAT_THREE_TONE_VERTEX = /* glsl */ `
 
 const FLAT_THREE_TONE_FRAGMENT = /* glsl */ `
   uniform vec3 uColor;
+  uniform vec3 uBackColor;
+  varying float vLocalZ;
   uniform float uOpacity;
   varying vec3 vWorldNormal;
   varying vec3 vViewNormal;
@@ -30,7 +34,8 @@ const FLAT_THREE_TONE_FRAGMENT = /* glsl */ `
       float sideFactor = smoothstep(-0.18, 0.18, -vViewNormal.x);
       shade = mix(0.87, 0.95, sideFactor);
     }
-    gl_FragColor = vec4(uColor * shade, uOpacity);
+    vec3 color = vLocalZ < -0.99 ? uBackColor : uColor;
+    gl_FragColor = vec4(color * shade, uOpacity);
   }
 `
 
@@ -44,11 +49,13 @@ export function createThreeToneMaterial(
   hexColor: string,
   opacity = 1,
   doubleSided = false,
+  backColor = hexColor,
 ): THREE.ShaderMaterial {
   const isTransparent = opacity < 0.999
   return new THREE.ShaderMaterial({
     uniforms: {
       uColor: { value: new THREE.Color(hexColor) },
+      uBackColor: { value: new THREE.Color(backColor) },
       uOpacity: { value: opacity },
     },
     vertexShader: FLAT_THREE_TONE_VERTEX,

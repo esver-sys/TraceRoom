@@ -5,15 +5,10 @@ import {
   createStarterStudioDoc,
   runLocalSmartLayout,
 } from '@traceroom/core'
-import type { ViewMode, WallCutawayMode } from '@traceroom/renderer'
+import type { InteractionTool, ViewMode, WallCutawayMode } from '@traceroom/renderer'
 import type { BomSummary, SceneDocument, ThemeId, ValidationIssue } from '@traceroom/schema'
 import { create } from 'zustand'
-import {
-  type SavedProjectRecord,
-  deleteSavedProject,
-  listSavedProjects,
-  saveProjectToDb,
-} from '../lib/storage.js'
+import type { SavedProjectRecord } from '../lib/storage.js'
 
 export type LeftTab = 'catalog' | 'rooms' | 'audit' | 'projects'
 export type RightTab = 'inspector' | 'ai' | 'mcp'
@@ -31,7 +26,9 @@ interface StudioState {
 
   viewMode: ViewMode
   wallCutawayMode: WallCutawayMode
-  tool: 'select' | 'draw_wall'
+  tool: InteractionTool
+  selectedWallId: string | null
+  selectedOpeningId: string | null
   selectedItemId: string | null
   selectedRoomId: string | null
   highlightedAddedIds: string[]
@@ -49,7 +46,10 @@ interface StudioState {
   syncFromEngine: () => void
   setViewMode: (mode: ViewMode) => void
   setWallCutawayMode: (mode: WallCutawayMode) => void
-  setTool: (tool: 'select' | 'draw_wall') => void
+  setTool: (tool: InteractionTool) => void
+  removeSelectedWall: () => void
+  setSelectedWallId: (id: string) => void
+  setSelectedOpeningId: (id: string | null) => void
   setSelectedItemId: (id: string | null) => void
   setSelectedRoomId: (id: string | null) => void
   setHighlightedAddedIds: (ids: string[]) => void
@@ -89,7 +89,15 @@ export const useStudioStore = create<StudioState>((set, get) => {
 
   engine.subscribe((doc, revision, label) => {
     const history = engine.getHistoryMeta()
+    const { selectedWallId, selectedOpeningId, tool } = get()
     set({
+      selectedWallId: doc.floorplan.walls.some((w) => w.id === selectedWallId)
+        ? selectedWallId
+        : null,
+      selectedOpeningId: doc.openings.some((op) => op.id === selectedOpeningId)
+        ? selectedOpeningId
+        : null,
+      tool: typeof tool === 'object' ? 'select' : tool,
       doc,
       revision,
       issues: engine.validate(),
@@ -114,6 +122,8 @@ export const useStudioStore = create<StudioState>((set, get) => {
     viewMode: '3d',
     wallCutawayMode: 'auto',
     tool: 'select',
+    selectedWallId: null,
+    selectedOpeningId: null,
     selectedItemId: null,
     selectedRoomId: null,
     highlightedAddedIds: [],
@@ -140,15 +150,66 @@ export const useStudioStore = create<StudioState>((set, get) => {
       })
     },
 
-    setViewMode: (viewMode) => set({ viewMode }),
+    setViewMode: (viewMode) =>
+      set(
+        viewMode === '3d'
+          ? { viewMode, tool: 'select', selectedWallId: null, selectedOpeningId: null }
+          : { viewMode },
+      ),
     setWallCutawayMode: (wallCutawayMode) => set({ wallCutawayMode }),
-    setTool: (tool) => set({ tool }),
+    setTool: (tool) =>
+      set(
+        tool === 'select'
+          ? { tool }
+          : {
+              tool,
+              viewMode: '2d',
+              selectedWallId: null,
+              selectedOpeningId: null,
+              selectedItemId: null,
+              selectedRoomId: null,
+              rightTab: 'inspector',
+            },
+      ),
+    removeSelectedWall: () => {
+      const { selectedWallId, doc, showToast } = get()
+      if (!selectedWallId) return
+      const count = doc.openings.filter((op) => op.wallId === selectedWallId).length
+      try {
+        if (engine.removeWall(selectedWallId))
+          showToast(count ? `已删除墙体和 ${count} 个门窗，可撤销` : '已删除墙体，可撤销')
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '删除墙体失败')
+      }
+    },
+    setSelectedWallId: (selectedWallId) =>
+      set({
+        selectedWallId,
+        selectedItemId: null,
+        selectedOpeningId: null,
+        selectedRoomId: null,
+        rightTab: 'inspector',
+        tool: 'select',
+      }),
+    setSelectedOpeningId: (selectedOpeningId) =>
+      set({
+        selectedWallId: null,
+        selectedOpeningId,
+        selectedItemId: null,
+        selectedRoomId: null,
+        rightTab: 'inspector',
+        tool: 'select',
+      }),
     setSelectedItemId: (selectedItemId) =>
       set((s) => ({
         selectedItemId,
+        selectedWallId: null,
+        selectedOpeningId: null,
+        tool: typeof s.tool === 'object' ? 'select' : s.tool,
         rightTab: selectedItemId ? 'inspector' : s.rightTab,
       })),
-    setSelectedRoomId: (selectedRoomId) => set({ selectedRoomId }),
+    setSelectedRoomId: (selectedRoomId) =>
+      set({ selectedRoomId, selectedWallId: null, selectedOpeningId: null }),
     setHighlightedAddedIds: (highlightedAddedIds) => set({ highlightedAddedIds }),
     setLeftTab: (leftTab) => set({ leftTab }),
     setRightTab: (rightTab) => set({ rightTab }),
@@ -181,12 +242,19 @@ export const useStudioStore = create<StudioState>((set, get) => {
     loadTemplate: (kind) => {
       const nextDoc = kind === 'studio' ? createStarterStudioDoc() : createBlankRoomDoc()
       engine.loadDocument(nextDoc, kind === 'studio' ? '加载 45㎡ 示范户型' : '新建空白房间')
-      set({ selectedItemId: null, selectedRoomId: null, highlightedAddedIds: [] })
+      set({
+        selectedItemId: null,
+        selectedRoomId: null,
+        selectedWallId: null,
+        selectedOpeningId: null,
+        highlightedAddedIds: [],
+      })
       get().showToast(kind === 'studio' ? '已载入 45㎡ 示范户型' : '已新建空白白描房间')
     },
 
     saveCurrentProject: async (thumbnail) => {
       const doc = engine.getDocument()
+      const { saveProjectToDb, listSavedProjects } = await import('../lib/storage.js')
       await saveProjectToDb(doc, thumbnail)
       const list = await listSavedProjects()
       set({ savedProjects: list })
@@ -194,17 +262,25 @@ export const useStudioStore = create<StudioState>((set, get) => {
     },
 
     refreshProjects: async () => {
+      const { listSavedProjects } = await import('../lib/storage.js')
       const list = await listSavedProjects()
       set({ savedProjects: list })
     },
 
     openSavedProject: (record) => {
       engine.loadDocument(record.document, `打开「${record.title}」`)
-      set({ selectedItemId: null, selectedRoomId: null, highlightedAddedIds: [] })
+      set({
+        selectedItemId: null,
+        selectedRoomId: null,
+        selectedWallId: null,
+        selectedOpeningId: null,
+        highlightedAddedIds: [],
+      })
       get().showToast(`已打开「${record.title}」`)
     },
 
     removeSavedProject: async (id) => {
+      const { deleteSavedProject, listSavedProjects } = await import('../lib/storage.js')
       await deleteSavedProject(id)
       const list = await listSavedProjects()
       set({ savedProjects: list })

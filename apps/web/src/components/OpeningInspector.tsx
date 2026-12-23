@@ -1,0 +1,127 @@
+import { getCatalogItem } from '@traceroom/catalog'
+import { getRoomWalls, getWallGeometry, getWallRoomSide, quantize } from '@traceroom/core'
+import type { ModifyOpeningInput, Opening, SceneDocument } from '@traceroom/schema'
+import { Trash2 } from 'lucide-react'
+import { useStudioStore } from '../store/use-studio-store.js'
+
+import { DimensionField } from './DimensionField.js'
+
+// Use the same screen directions for the dimensions, the hinge and the offset origin.
+export function openingMeasurements(doc: SceneDocument, opening: Opening) {
+  const geom = getWallGeometry(doc, opening.wallId)
+  if (!geom) return null
+  const { x, y } = geom.tangent
+  const horizontal = Math.abs(x) >= Math.abs(y)
+  const forward = (horizontal ? x : y) > 0
+  const first = horizontal ? '左' : '上'
+  const last = horizontal ? '右' : '下'
+  const fromStart = quantize(opening.offsetCm - opening.width / 2)
+  const fromEnd = quantize(geom.length - opening.offsetCm - opening.width / 2)
+  return {
+    start: forward ? first : last,
+    end: forward ? last : first,
+    label: `${first}距 ${forward ? fromStart : fromEnd} · ${last}距 ${forward ? fromEnd : fromStart} cm`,
+  }
+}
+
+export function OpeningInspector({ opening }: { opening: Opening }) {
+  const { engine, doc, showToast } = useStudioStore()
+  const def = getCatalogItem(opening.catalogId)
+  const measurements = openingMeasurements(doc, opening)
+  if (!def || !measurements) return null
+  const { minWidth, maxWidth, minHeight, maxHeight } = def.constraints
+  const wall = doc.floorplan.walls.find((w) => w.id === opening.wallId)
+  if (!wall) return null
+  const update = (patch: Omit<ModifyOpeningInput, 'openingId'>) => {
+    try {
+      engine.modifyOpening({ openingId: opening.id, ...patch })
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '门窗编辑失败')
+    }
+  }
+  const field = (
+    key: 'offsetCm' | 'width' | 'height' | 'sillHeight',
+    label: string,
+    min: number,
+    max?: number,
+  ) => (
+    <DimensionField
+      label={label}
+      value={opening[key]}
+      min={min}
+      max={max}
+      onCommit={(value) => update({ [key]: value })}
+    />
+  )
+
+  const swing = opening.swing ?? { side: 'front', hinge: 'start' }
+  const room = doc.floorplan.rooms.find((r) => getRoomWalls(doc, r).some((w) => w.id === wall.id))
+  const inward = room && getWallRoomSide(doc, wall.id, room.id)?.side
+  const choice = (label: string, active: boolean, action: () => void) => (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={action}
+      className="rounded border border-[#DFD7C8] py-1.5 text-xs hover:border-[#3D7A68] aria-pressed:border-[#3D7A68] aria-pressed:bg-[#EDF6F2] aria-pressed:text-[#2B6251]"
+    >
+      {label}
+    </button>
+  )
+  return (
+    <div className="space-y-3 text-[#524C44]">
+      <div className="flex items-center justify-between">
+        <div>
+          <h3 className="text-sm font-semibold text-[#2A2723]">{def.name}</h3>
+          <p className="mt-1 text-[11px] text-[#787066]">
+            墙体 {wall.id} · 墙高 {wall.height} cm
+          </p>
+        </div>
+        <button
+          type="button"
+          title="删除门窗 (Delete)"
+          aria-label="删除门窗"
+          onClick={() => engine.removeOpening(opening.id)}
+          className="rounded border border-[#E6C5C5] bg-white p-1.5 text-[#A83838] hover:bg-[#FDF2F2]"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      <div className="space-y-2 rounded-lg border border-[#E2DACB] bg-white p-3">
+        <div className="text-xs font-medium">沿墙位置（cm）</div>
+        <div className="rounded bg-[#EDF6F2] px-2 py-2 text-center text-xs text-[#2B6251] tabular-nums">
+          {measurements.label}
+        </div>
+        {field('offsetCm', `中心距${measurements.start}端墙角`, 0)}
+        <p className="text-[11px] text-[#787066]">两侧距离从洞口边缘量到墙角，沿墙拖动可调整。</p>
+      </div>
+      <div className="space-y-2 rounded-lg border border-[#E2DACB] bg-white p-3">
+        <div className="text-xs font-medium">洞口尺寸（cm）</div>
+        <div className="grid grid-cols-2 gap-2">
+          {field('width', '宽度', minWidth, maxWidth)}
+          {field('height', '高度', minHeight, maxHeight)}
+          {opening.placementType === 'in_wall' &&
+            field('sillHeight', '窗台高度', 0, wall.height - opening.height)}
+        </div>
+      </div>
+      {opening.catalogId === 'door_single' && (
+        <div className="space-y-2 rounded-lg border border-[#E2DACB] bg-white p-3">
+          <div className="text-xs font-medium">开门方向{room && ` · 以${room.name}为准`}</div>
+          <div className="grid grid-cols-2 gap-2">
+            {choice(inward ? '内开' : '正面开', swing.side === (inward ?? 'front'), () =>
+              update({ swing: { ...swing, side: inward ?? 'front' } }),
+            )}
+            {choice(inward ? '外开' : '背面开', swing.side !== (inward ?? 'front'), () =>
+              update({ swing: { ...swing, side: inward === 'back' ? 'front' : 'back' } }),
+            )}
+            {choice(`${measurements.start}侧铰链`, swing.hinge === 'start', () =>
+              update({ swing: { ...swing, hinge: 'start' } }),
+            )}
+            {choice(`${measurements.end}侧铰链`, swing.hinge === 'end', () =>
+              update({ swing: { ...swing, hinge: 'end' } }),
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
