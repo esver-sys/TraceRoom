@@ -85,3 +85,11 @@ pnpm check:tests        # 检查目录、文件命名和包测试脚本
 ```
 
 具体用例见[工程架构](docs/architecture.md)，新增测试请遵循 [AGENTS.md](AGENTS.md)。
+
+## 推送与自动部署
+
+[GitHub 私有仓库](https://github.com/esver-sys/TraceRoom) 已接入 [Vercel 项目](https://vercel.com/lcoo-ya/traceroom)。推送到 `main` 时发布到[正式站点](https://traceroom-one.vercel.app)，其他分支使用预览部署。
+
+Vercel 在仓库根目录按 [vercel.json](vercel.json) 安装锁定依赖并执行 `pnpm check`。测试、类型检查、架构检查、Biome 或构建任一步失败，线上版本保持不变。可从 GitHub 提交状态进入对应的 Vercel 构建日志。升级 pnpm 时同步更新 `package.json` 和 `vercel.json` 中的版本。
+
+只发布 `apps/web/dist`。本地 MCP 桥接服务仍需单独运行，默认仅接受本地开发站点的来源。
