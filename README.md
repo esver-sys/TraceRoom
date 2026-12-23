@@ -93,3 +93,5 @@ pnpm check:tests        # 检查目录、文件命名和包测试脚本
 Vercel 在仓库根目录按 [vercel.json](vercel.json) 安装锁定依赖并执行 `pnpm check`。测试、类型检查、架构检查、Biome 或构建任一步失败，线上版本保持不变。可从 GitHub 提交状态进入对应的 Vercel 构建日志。升级 pnpm 时同步更新 `package.json` 和 `vercel.json` 中的版本。
 
 只发布 `apps/web/dist`。本地 MCP 桥接服务仍需单独运行，默认仅接受本地开发站点的来源。
+
+若提交状态为 `Deployment was blocked`，先查看 Vercel 的拦截原因。如果无法识别提交作者，用 `git config user.email` 检查当前仓库的提交邮箱。在本仓库通过 `git config --local user.email "你的 GitHub 邮箱"` 设置已关联邮箱或 GitHub 提供的隐私邮箱，再推送新提交。
