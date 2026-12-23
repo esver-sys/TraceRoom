@@ -26,19 +26,26 @@ function getDoorSwingPolygon(doc: SceneDocument, op: Opening): Vec2[] | undefine
   const normal = side === 'front' ? geom.frontNormal : geom.backNormal
   const halfW = op.width / 2
   const halfT = geom.wall.thickness / 2
-  const p1 = {
-    x: geom.start.x + geom.tangent.x * (op.offsetCm - halfW) + normal.x * halfT,
-    y: geom.start.y + geom.tangent.y * (op.offsetCm - halfW) + normal.y * halfT,
+  // Sample the sweep from the actual hinge. A bounding rectangle would give
+  // identical interference results for both hinge positions.
+  const direction = op.swing?.hinge === 'end' ? -1 : 1
+  const along = op.offsetCm - direction * halfW
+  const pivot = {
+    x: geom.start.x + geom.tangent.x * along + normal.x * halfT,
+    y: geom.start.y + geom.tangent.y * along + normal.y * halfT,
   }
-  const p2 = {
-    x: geom.start.x + geom.tangent.x * (op.offsetCm + halfW) + normal.x * halfT,
-    y: geom.start.y + geom.tangent.y * (op.offsetCm + halfW) + normal.y * halfT,
+  const polygon = [pivot]
+  const radius = op.width + 2
+  for (let i = 0; i <= 24; i++) {
+    const angle = (i / 24) * (Math.PI / 2)
+    const x = direction * radius * Math.cos(angle)
+    const y = radius * Math.sin(angle)
+    polygon.push({
+      x: pivot.x + geom.tangent.x * x + normal.x * y,
+      y: pivot.y + geom.tangent.y * x + normal.y * y,
+    })
   }
-  // Full 90deg door leaf swing envelope (+2cm clearance margin)
-  const sweep = op.width + 2
-  const p3 = { x: p2.x + normal.x * sweep, y: p2.y + normal.y * sweep }
-  const p4 = { x: p1.x + normal.x * sweep, y: p1.y + normal.y * sweep }
-  return [p1, p2, p3, p4]
+  return polygon
 }
 
 /**

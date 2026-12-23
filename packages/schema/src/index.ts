@@ -323,6 +323,30 @@ export const PlaceAtPositionInputSchema = z.object({
 })
 export type PlaceAtPositionInput = z.input<typeof PlaceAtPositionInputSchema>
 
+export const ModifyWallInputSchema = z
+  .object({
+    wallId: WallSchema.shape.id,
+    lengthCm: z.number().finite().min(10).optional(),
+    shiftCm: z.number().finite().optional(),
+    corner: CornerSchema.optional(),
+    thickness: z.number().finite().positive().optional(),
+    height: z.number().finite().positive().optional(),
+    isStructural: z.boolean().optional(),
+    frontColor: z
+      .string()
+      .regex(/^#[0-9a-f]{6}$/i)
+      .optional(),
+    backColor: z
+      .string()
+      .regex(/^#[0-9a-f]{6}$/i)
+      .optional(),
+  })
+  .refine(
+    (v) => [v.lengthCm, v.shiftCm, v.corner].filter((x) => x !== undefined).length <= 1,
+    '一次只能调整长度、平移墙体或移动一个端点',
+  )
+export type ModifyWallInput = z.input<typeof ModifyWallInputSchema>
+
 export const AddOpeningInputSchema = z.object({
   wallId: z.string().min(1),
   catalogId: z.enum(['door_single', 'door_sliding', 'window_standard', 'window_floor']),
@@ -333,6 +357,14 @@ export const AddOpeningInputSchema = z.object({
   swing: DoorSwingSchema.optional(),
 })
 export type AddOpeningInput = z.input<typeof AddOpeningInputSchema>
+
+export const ModifyOpeningInputSchema = AddOpeningInputSchema.omit({
+  wallId: true,
+  catalogId: true,
+})
+  .partial()
+  .extend({ openingId: OpeningSchema.shape.id })
+export type ModifyOpeningInput = z.input<typeof ModifyOpeningInputSchema>
 
 export const CreateRectRoomInputSchema = z.object({
   name: z.string().min(1),

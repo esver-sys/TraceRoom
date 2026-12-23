@@ -124,6 +124,130 @@ export function getRoomWalls(doc: SceneDocument, room: RoomMeta): Wall[] {
   return doc.floorplan.walls.filter((w) => pairSet.has(`${w.startId}|${w.endId}`))
 }
 
+function splitWalls(doc: SceneDocument, corners: Corner[], cornerMap: Map<string, Corner>) {
+  // 1. Split walls if another corner lies strictly on the interior of a wall (T-junction)
+  const walls: Wall[] = []
+  const seen = new Map<string, Wall>()
+  const usedIds = new Set(doc.floorplan.walls.map((w) => w.id))
+  let splitCounter = 1
+  const nextSplitId = (id: string) => {
+    let key: string
+    do {
+      key = `${id}_s${splitCounter++}`
+    } while (usedIds.has(key))
+    usedIds.add(key)
+    return key
+  }
+
+  // Resolve against the original wall exactly once, even if it has several cuts.
+  interface Piece {
+    wall: Wall
+    start: number
+    end: number
+    reversed: boolean
+  }
+  const replacements = new Map<string, Piece[]>()
+  for (const wall of doc.floorplan.walls) {
+    const a = cornerMap.get(wall.startId)
+    const b = cornerMap.get(wall.endId)
+    if (!a || !b || dist(a, b) < 2) continue
+    const length = dist(a, b)
+    const hits: Array<{ id: string; along: number }> = []
+    for (const c of corners) {
+      if (c === a || c === b) continue
+      const { distance, t } = pointToSegmentDistance(c, a, b)
+      const along = t * length
+      if (distance < 1.5 && along >= 2 && length - along >= 2) hits.push({ id: c.id, along })
+    }
+    hits.sort((u, v) => u.along - v.along)
+    hits.push({ id: b.id, along: length })
+    const pieces: Piece[] = []
+    let startId = a.id
+    let start = 0
+    for (const hit of hits) {
+      const endId = hit.id
+      const key = [startId, endId].sort().join('|')
+      let segment = seen.get(key)
+      if (!segment) {
+        segment =
+          hits.length === 1
+            ? wall
+            : {
+                ...wall,
+                id: startId === a.id ? wall.id : nextSplitId(wall.id),
+                startId,
+                endId,
+                frontSurface: { ...wall.frontSurface },
+                backSurface: { ...wall.backSurface },
+              }
+        seen.set(key, segment)
+        walls.push(segment)
+      }
+      pieces.push({ wall: segment, start, end: hit.along, reversed: segment.startId !== startId })
+      startId = endId
+      start = hit.along
+    }
+    if (pieces.length > 1 || pieces[0]?.wall.id !== wall.id) replacements.set(wall.id, pieces)
+  }
+
+  const openings = doc.openings.map((op) => {
+    const pieces = replacements.get(op.wallId)
+    if (!pieces) return op
+    const piece = pieces.find(
+      (p) =>
+        op.offsetCm - op.width / 2 >= p.start - EPSILON &&
+        op.offsetCm + op.width / 2 <= p.end + EPSILON,
+    )
+    if (!piece) throw new Error(`分割位置穿过门窗 ${op.id}，请先移动门窗`)
+    const offsetCm = quantize(
+      piece.reversed ? piece.end - op.offsetCm : op.offsetCm - piece.start,
+      0.5,
+    )
+    const result = { ...op, wallId: piece.wall.id, offsetCm }
+    // A coincident segment may already exist in the opposite direction.
+    if (piece.reversed && op.catalogId === 'door_single') {
+      result.swing = {
+        side: op.swing?.side === 'back' ? 'front' : 'back',
+        hinge: op.swing?.hinge === 'end' ? 'start' : 'end',
+      }
+    }
+    return result
+  })
+
+  const items = doc.items.map((item) => {
+    const { host } = item
+    if (host.type === 'wall') {
+      const pieces = replacements.get(host.wallId)
+      if (!pieces) return item
+      const old = getWallGeometry(doc, host.wallId)
+      if (!old) return item
+      const along = pointToSegmentDistance(item.transform, old.start, old.end).t * old.length
+      const piece = pieces.find((p) => along <= p.end + EPSILON)
+      if (piece)
+        return {
+          ...item,
+          host: {
+            ...host,
+            wallId: piece.wall.id,
+            side: piece.reversed
+              ? host.side === 'front'
+                ? ('back' as const)
+                : ('front' as const)
+              : host.side,
+          },
+        }
+    } else if (host.type === 'corner') {
+      const piece = replacements
+        .get(host.primaryWallId)
+        ?.find(({ wall }) => wall.startId === host.cornerId || wall.endId === host.cornerId)
+      if (piece) return { ...item, host: { ...host, primaryWallId: piece.wall.id } }
+    }
+    return item
+  })
+
+  return { walls, openings, items }
+}
+
 /**
  * Clean up topology (split T-junctions, deduplicate walls) and detect all minimal closed room cycles.
  * Preserves existing RoomMeta names/roles/colors whenever a detected polygon matches a prior room.
@@ -136,54 +260,7 @@ export function detectRoomsAndReconcile(doc: SceneDocument): SceneDocument {
   }))
   const cornerMap = new Map(corners.map((c) => [c.id, c]))
 
-  // 1. Split walls if another corner lies strictly on the interior of a wall (T-junction)
-  let walls: Wall[] = []
-  let splitCounter = 1
-  for (const wall of doc.floorplan.walls) {
-    const a = cornerMap.get(wall.startId)
-    const b = cornerMap.get(wall.endId)
-    if (!a || !b || wall.startId === wall.endId || dist(a, b) < 2) continue
-
-    const interiorHits: Array<{ cornerId: string; t: number }> = []
-    for (const c of corners) {
-      if (c.id === wall.startId || c.id === wall.endId) continue
-      const res = pointToSegmentDistance(c, a, b)
-      if (res.distance < 1.5 && res.t > 0.01 && res.t < 0.99) {
-        interiorHits.push({ cornerId: c.id, t: res.t })
-      }
-    }
-
-    if (interiorHits.length === 0) {
-      walls.push(wall)
-    } else {
-      interiorHits.sort((u, v) => u.t - v.t)
-      let prev = wall.startId
-      for (const hit of interiorHits) {
-        walls.push({
-          ...wall,
-          id: prev === wall.startId ? wall.id : `${wall.id}_s${splitCounter++}`,
-          startId: prev,
-          endId: hit.cornerId,
-        })
-        prev = hit.cornerId
-      }
-      walls.push({
-        ...wall,
-        id: `${wall.id}_s${splitCounter++}`,
-        startId: prev,
-        endId: wall.endId,
-      })
-    }
-  }
-
-  // Deduplicate parallel walls between same corner pairs
-  const seenWallPairs = new Set<string>()
-  walls = walls.filter((w) => {
-    const key = w.startId < w.endId ? `${w.startId}|${w.endId}` : `${w.endId}|${w.startId}`
-    if (seenWallPairs.has(key)) return false
-    seenWallPairs.add(key)
-    return true
-  })
+  const { walls, openings, items } = splitWalls(doc, corners, cornerMap)
 
   // 2. Build planar half-edge adjacency sorted CCW by angle
   interface HalfEdgeKey {
@@ -207,6 +284,18 @@ export function detectRoomsAndReconcile(doc: SceneDocument): SceneDocument {
   }
   for (const list of outgoing.values()) {
     list.sort((u, v) => u.angle - v.angle)
+  }
+
+  // An unfinished partition cannot bound a face. Remove its dangling edges
+  // from the walk only, so drawing a single T does not erase a closed room.
+  const leaves = [...outgoing.keys()].filter((id) => outgoing.get(id)?.length === 1)
+  for (const id of leaves) {
+    const other = outgoing.get(id)?.[0]?.to
+    if (!other) continue
+    outgoing.delete(id)
+    const remaining = outgoing.get(other)?.filter((edge) => edge.to !== id) ?? []
+    outgoing.set(other, remaining)
+    if (remaining.length === 1) leaves.push(other)
   }
 
   // 3. Trace minimal faces by always taking the next clockwise-most turn at each vertex
@@ -321,6 +410,8 @@ export function detectRoomsAndReconcile(doc: SceneDocument): SceneDocument {
 
   return {
     ...doc,
+    openings,
+    items,
     floorplan: {
       corners,
       walls,
