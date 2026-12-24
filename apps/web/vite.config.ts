@@ -2,9 +2,21 @@ import path from 'node:path'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
+import rootManifest from '../../package.json' with { type: 'json' }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    {
+      name: 'traceroom-version',
+      transformIndexHtml() {
+        return [
+          { tag: 'meta', attrs: { name: 'application-version', content: rootManifest.version } },
+        ]
+      },
+    },
+  ],
   resolve: {
     alias: {
       '@traceroom/schema': path.resolve(__dirname, '../../packages/schema/src/index.ts'),

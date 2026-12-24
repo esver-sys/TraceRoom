@@ -1,6 +1,16 @@
 import { readFile } from 'node:fs/promises'
 import { expect, openPlan, test } from '../helpers/studio.js'
 
+test('工作台的构建版本与根项目一致', async ({ page }) => {
+  const manifest = JSON.parse(
+    await readFile(new URL('../../package.json', import.meta.url), 'utf8'),
+  )
+  await expect(page.locator('meta[name="application-version"]')).toHaveAttribute(
+    'content',
+    manifest.version,
+  )
+})
+
 test('拖动家具后锁定位置，后续拖动不改变坐标', async ({ page }) => {
   const plan = await openPlan(page)
   await plan.drag(472, 52, 422, 102)

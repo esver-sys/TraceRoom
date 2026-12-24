@@ -12,6 +12,7 @@ import {
   UpdateRoomStyleInputSchema,
 } from '@traceroom/schema'
 import { z } from 'zod'
+import rootManifest from '../../../package.json' with { type: 'json' }
 
 function okJson(data: unknown) {
   return {
@@ -33,7 +34,7 @@ function errText(err: unknown) {
 export function createTraceRoomMcpServer(engine: TraceRoomEngine): McpServer {
   const server = new McpServer({
     name: 'traceroom-mcp',
-    version: '0.1.1',
+    version: rootManifest.version,
   })
 
   server.tool(

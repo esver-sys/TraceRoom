@@ -2,6 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { TraceRoomEngine, createBlankRoomDoc } from '@traceroom/core'
 import { describe, expect, it } from 'vitest'
+import rootManifest from '../../../../package.json' with { type: 'json' }
 import { createTraceRoomMcpServer } from '../../src/server.js'
 
 describe('TraceRoom MCP server', () => {
@@ -12,6 +13,7 @@ describe('TraceRoom MCP server', () => {
 
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
     await Promise.all([server.connect(serverTransport), client.connect(clientTransport)])
+    expect(client.getServerVersion()?.version).toBe(rootManifest.version)
 
     const listed = await client.listTools()
     const toolNames = listed.tools.map((t) => t.name)
