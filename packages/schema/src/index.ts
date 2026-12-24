@@ -202,6 +202,8 @@ export const WallFreeSegmentSchema = z.object({
 export type WallFreeSegment = z.infer<typeof WallFreeSegmentSchema>
 
 export const WallDigestSchema = z.object({
+  start: CornerSchema,
+  end: CornerSchema,
   wallId: z.string(),
   side: z.enum(['front', 'back']),
   direction: z.enum(['N', 'S', 'E', 'W', 'DIAGONAL']),
@@ -311,6 +313,7 @@ export const PlaceRelativeToInputSchema = z.object({
 export type PlaceRelativeToInput = z.input<typeof PlaceRelativeToInputSchema>
 
 export const PlaceAtPositionInputSchema = z.object({
+  surfaceHostId: z.string().min(1).optional(),
   catalogId: z.string().min(1),
   roomId: z.string().min(1).optional(),
   x: z.number().finite(),
@@ -323,29 +326,44 @@ export const PlaceAtPositionInputSchema = z.object({
 })
 export type PlaceAtPositionInput = z.input<typeof PlaceAtPositionInputSchema>
 
-export const ModifyWallInputSchema = z
-  .object({
-    wallId: WallSchema.shape.id,
-    lengthCm: z.number().finite().min(10).optional(),
-    shiftCm: z.number().finite().optional(),
-    corner: CornerSchema.optional(),
-    thickness: z.number().finite().positive().optional(),
-    height: z.number().finite().positive().optional(),
-    isStructural: z.boolean().optional(),
-    frontColor: z
-      .string()
-      .regex(/^#[0-9a-f]{6}$/i)
-      .optional(),
-    backColor: z
-      .string()
-      .regex(/^#[0-9a-f]{6}$/i)
-      .optional(),
-  })
-  .refine(
-    (v) => [v.lengthCm, v.shiftCm, v.corner].filter((x) => x !== undefined).length <= 1,
-    '一次只能调整长度、平移墙体或移动一个端点',
-  )
+export const AddWallInputSchema = z.object({
+  x1: z.number().finite(),
+  y1: z.number().finite(),
+  x2: z.number().finite(),
+  y2: z.number().finite(),
+  thickness: z.number().finite().positive().optional(),
+  isStructural: z.boolean().optional(),
+})
+export type AddWallInput = z.input<typeof AddWallInputSchema>
+
+export const ModifyWallBaseInputSchema = z.object({
+  wallId: WallSchema.shape.id,
+  lengthCm: z.number().finite().min(10).optional(),
+  shiftCm: z.number().finite().optional(),
+  corner: CornerSchema.optional(),
+  thickness: z.number().finite().positive().optional(),
+  height: z.number().finite().positive().optional(),
+  isStructural: z.boolean().optional(),
+  frontColor: z
+    .string()
+    .regex(/^#[0-9a-f]{6}$/i)
+    .optional(),
+  backColor: z
+    .string()
+    .regex(/^#[0-9a-f]{6}$/i)
+    .optional(),
+})
+
+export const ModifyWallInputSchema = ModifyWallBaseInputSchema.refine(
+  (v) => [v.lengthCm, v.shiftCm, v.corner].filter((x) => x !== undefined).length <= 1,
+  '一次只能调整长度、平移墙体或移动一个端点',
+)
 export type ModifyWallInput = z.input<typeof ModifyWallInputSchema>
+
+export const RemoveWallInputSchema = z.object({
+  wallId: WallSchema.shape.id,
+})
+export type RemoveWallInput = z.input<typeof RemoveWallInputSchema>
 
 export const AddOpeningInputSchema = z.object({
   wallId: z.string().min(1),
@@ -365,6 +383,11 @@ export const ModifyOpeningInputSchema = AddOpeningInputSchema.omit({
   .partial()
   .extend({ openingId: OpeningSchema.shape.id })
 export type ModifyOpeningInput = z.input<typeof ModifyOpeningInputSchema>
+
+export const RemoveOpeningInputSchema = z.object({
+  openingId: OpeningSchema.shape.id,
+})
+export type RemoveOpeningInput = z.input<typeof RemoveOpeningInputSchema>
 
 export const CreateRectRoomInputSchema = z.object({
   name: z.string().min(1),

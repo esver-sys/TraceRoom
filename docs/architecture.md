@@ -142,7 +142,7 @@ flowchart TD
 
 `@traceroom/mcp` 提供独立的命令行入口。在仓库根目录执行 `pnpm build` 后，可让 MCP 客户端以 `node` 启动 `packages/mcp/dist/cli.js`（使用绝对路径）。需要实时画布时追加 `--bridge-port 4789`。开发时也可以运行 `pnpm dev:mcp`，从标准错误输出读取本次启动的桥接地址。配对令牌只供本机会话使用。
 
-- 基于 `@modelcontextprotocol/sdk` 实现标准 `stdio` MCP Server，将内核语义能力封装为 11+ 个 Zod 强类型 Tool。
+- 基于 `@modelcontextprotocol/sdk` 实现标准 `stdio` MCP Server，将内核语义能力封装为 20 个 Zod 强类型 Tool（覆盖房间、墙体精编、门窗增删改、家具语义摆放、空间体检、BOM 与无头 SVG 导出）。
 - 可选启用本地 WebSocket Bridge（`--bridge-port 4789`）：
   - 仅绑定 `127.0.0.1`。
   - 启动时生成随机一次性会话 Token，强制校验连接 Token 与 `Origin`（仅允许本机开发环境与显式白名单来源），防范本地跨站劫持（CSWSH）。
@@ -151,7 +151,8 @@ flowchart TD
 ### 3.5 Web 工作台与内置 AI（`@traceroom/web`）
 - **构建与状态**：`Vite 6 + React 19 + Tailwind CSS v4 + Zustand + Dexie.js`。
 - **内置 AI 双模式**：
-  - **标准 API 模式**：支持配置任意 OpenAI 兼容接口与模型，在浏览器内执行真实的多轮 Tool Calling + 校验自纠循环。
+  - **标准 API 模式**：支持配置任意 OpenAI 兼容接口与模型，在离屏草稿引擎上执行多轮 Tool Calling + 校验自纠，完成后一次性提交为单条可撤销历史；请求期间用模态对话框阻止手动编辑和全局快捷键。取消、请求失败或引擎版本变化时丢弃草稿，保留当前场景和历史。
+  - Web 与 MCP 的 `get_scene_digest` 在每面墙中返回 `start` 和 `end`，包含端点 `id` 和厘米坐标 `x`、`y`。移动端点时将对应 ID 和目标坐标传给 `modify_wall.corner`。
   - **零 Key 本地规划模式**：无需外部 API Key，即可通过语义指令编排体验一键布局、风格切换与事务撤销闭环。
 
 ---
@@ -182,7 +183,8 @@ flowchart TD
 | 视口交互、回调、尺寸与销毁 | renderer 的 `viewport.ts`、`viewport/{pointer,plan-editor,labels}.ts` | `tests/integration/viewport.test.ts` |
 | 剖切联动与预览资源复用 | renderer 的 `viewport/{scene,overlay}.ts` | `tests/integration/viewport-scene.test.ts` |
 | 墙体材质与资源释放 | renderer 的 `wall-layer.ts` | `tests/integration/wall-layer.test.ts` |
-| 工具状态与互斥选择 | Web 的 `use-studio-store.ts` | `tests/integration/store/use-studio-store.test.ts` |
+| 工具状态、复制与互斥选择 | Web 的 `use-studio-store.ts` | `tests/integration/store/use-studio-store.test.ts` |
+| 内置 AI 工具执行与原子事务 | Web 的 `lib/ai-client.ts` | `tests/integration/lib/ai-client.test.ts` |
 | 外部协议与本地桥接 | mcp 的 `server.ts`、`bridge.ts` | `tests/integration/server.test.ts`、`tests/security/bridge.test.ts` |
 
 渲染器包内测试使用真实的 Three.js 相机、射线和场景对象，模拟画布事件、帧调度、尺寸监听和 WebGL 渲染器。根目录 Playwright 用例验证浏览器事件、工作台与内核联动，以及最终 WebGL 画面。

@@ -4,7 +4,6 @@ import {
   type ModifyWallInput,
   ModifyWallInputSchema,
   type SceneDocument,
-  type Wall,
 } from '@traceroom/schema'
 import { dist, quantize } from '../math.js'
 import { findRoomContainingPoint } from '../topology.js'
@@ -95,7 +94,7 @@ export function addWall(
   y1: number,
   x2: number,
   y2: number,
-  options?: Partial<Pick<Wall, 'thickness' | 'isStructural'>>,
+  options?: { thickness?: number | undefined; isStructural?: boolean | undefined },
 ): CommandResult<{ wallId: string }> {
   const p1 = { x: quantize(x1, 0.5), y: quantize(y1, 0.5) }
   const p2 = { x: quantize(x2, 0.5), y: quantize(y2, 0.5) }

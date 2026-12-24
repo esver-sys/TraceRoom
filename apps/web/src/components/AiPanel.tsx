@@ -1,5 +1,5 @@
 import { Bot, Send, Wand2 } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { AiToolExecutionLog } from '../lib/ai-client.js'
 import { useStudioStore } from '../store/use-studio-store.js'
 
@@ -19,7 +19,8 @@ export function AiPanel() {
   const [apiKey, setApiKey] = useState('')
   const [apiModel, setApiModel] = useState('gpt-4o-mini')
   const [showApiConfig, setShowApiConfig] = useState(false)
-  const [aiBusy, setAiBusy] = useState(false)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [request, setRequest] = useState<AbortController | null>(null)
   const [aiReply, setAiReply] = useState<string | null>(null)
   const [aiLogs, setAiLogs] = useState<AiToolExecutionLog[]>([])
   const handleRunPreset = (preset: 'cozy_living' | 'minimal_study_bedroom' | 'nordic_refresh') => {
@@ -36,7 +37,10 @@ export function AiPanel() {
       showToast('请先填写兼容 OpenAI 协议的 API Key，或直接点击上方免 Key 示例规划')
       return
     }
-    setAiBusy(true)
+    if (!dialog.current || dialog.current.open) return
+    const controller = new AbortController()
+    dialog.current.showModal()
+    setRequest(controller)
     setAiReply(null)
     try {
       const { runBuiltInAiPrompt } = await import('../lib/ai-client.js')
@@ -44,22 +48,43 @@ export function AiPanel() {
         engine,
         { baseUrl: apiBaseUrl, apiKey: apiKey.trim(), model: apiModel },
         text,
+        controller.signal,
       )
       setAiLogs(res.logs)
       setAiReply(res.reply)
       setHighlightedAddedIds(res.addedItemIds)
       setPrompt('')
     } catch (err) {
-      setAiReply(`执行遇到错误：${err instanceof Error ? err.message : String(err)}`)
+      if (controller.signal.aborted) setAiReply('已取消，未应用 AI 草稿')
+      else setAiReply(`执行遇到错误：${err instanceof Error ? err.message : String(err)}`)
     } finally {
-      setAiBusy(false)
+      dialog.current?.close()
+      setRequest(null)
     }
   }
 
   // Keep unsent prompts and connection settings while inspecting objects.
-  if (rightTab !== 'ai') return null
+  if (rightTab !== 'ai' && !request) return null
   return (
     <div className="space-y-3">
+      <dialog
+        ref={dialog}
+        aria-label="AI 正在规划"
+        className="m-auto rounded-xl bg-[#FAF7F0] p-5 text-sm shadow-xl backdrop:bg-black/25"
+        onCancel={(event) => {
+          event.preventDefault()
+          request?.abort()
+        }}
+      >
+        <p className="font-medium">AI 正在规划，暂时无法编辑场景</p>
+        <button
+          type="button"
+          className="mt-4 rounded bg-[#3D7A68] px-3 py-1.5 text-white"
+          onClick={() => request?.abort()}
+        >
+          取消规划
+        </button>
+      </dialog>
       {/* Diff Banner when AI recently added items */}
       {highlightedAddedIds.length > 0 && (
         <div className="rounded-lg border border-[#A6D3BF] bg-[#EEF7F3] p-2.5 space-y-2 text-xs">
@@ -173,12 +198,12 @@ export function AiPanel() {
         />
         <button
           type="button"
-          disabled={aiBusy}
+          disabled={!!request}
           onClick={() => void handleSendPrompt()}
           className="w-full flex items-center justify-center gap-1.5 rounded-md bg-[#2E2B26] py-1.5 text-xs font-medium text-white hover:bg-[#3F3B34] disabled:opacity-50"
         >
           <Send className="h-3.5 w-3.5" />
-          {aiBusy ? 'AI 正在调用空间工具...' : '发送语义指令'}
+          {request ? 'AI 正在调用空间工具...' : '发送语义指令'}
         </button>
       </div>
 

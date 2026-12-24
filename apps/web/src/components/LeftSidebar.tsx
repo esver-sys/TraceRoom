@@ -337,12 +337,29 @@ export function LeftSidebar() {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <input
+                      key={`${room.id}-${room.name}`}
                       type="text"
-                      value={room.name}
+                      defaultValue={room.name}
+                      aria-label={`房间名称 ${room.name}`}
                       onFocus={() => setSelectedRoomId(room.id)}
-                      onChange={(e) =>
-                        engine.updateRoomStyle({ roomId: room.id, name: e.target.value })
-                      }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.currentTarget.value = room.name
+                          e.currentTarget.blur()
+                        } else if (e.key === 'Enter') {
+                          e.currentTarget.blur()
+                        }
+                      }}
+                      onBlur={(e) => {
+                        const trimmed = e.currentTarget.value.trim()
+                        if (!trimmed) {
+                          e.currentTarget.value = room.name
+                          return
+                        }
+                        if (trimmed !== room.name) {
+                          engine.updateRoomStyle({ roomId: room.id, name: trimmed })
+                        }
+                      }}
                       className="w-28 rounded px-1 py-0.5 text-xs font-medium text-[#2A2723] bg-transparent hover:bg-[#F3EEE4] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#3D7A68]"
                     />
                     <button

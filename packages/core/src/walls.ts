@@ -3,6 +3,7 @@ import {
   EPSILON,
   type Vec2,
   dist,
+  getOrientedBoxCorners,
   localToWorld2D,
   normalizeAngleDeg,
   polygonSignedArea,
@@ -18,6 +19,32 @@ import {
   getRoomPolygon,
   getWallGeometry,
 } from './topology.js'
+
+// Test the entire footprint in the host's local frame, including rotated desks.
+export function surfaceOffset(
+  host: SceneItem,
+  center: Vec2,
+  dimensions: SceneItem['dimensions'],
+  rotationDeg: number,
+) {
+  const { x, y, rotationDeg: angle } = host.transform
+  const local = localToWorld2D({ x: 0, y: 0 }, -angle, center.x - x, center.y - y)
+  const corners = getOrientedBoxCorners(
+    local,
+    dimensions.width,
+    dimensions.depth,
+    rotationDeg - angle,
+  )
+  if (
+    corners.some(
+      (p) =>
+        Math.abs(p.x) > host.dimensions.width / 2 + EPSILON ||
+        Math.abs(p.y) > host.dimensions.depth / 2 + EPSILON,
+    )
+  )
+    return null
+  return { localX: quantize(local.x), localY: quantize(local.y) }
+}
 
 export function syncSurfaceChildren(doc: SceneDocument, item: SceneItem): void {
   for (const child of doc.items) {

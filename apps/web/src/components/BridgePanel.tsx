@@ -10,8 +10,8 @@ export function BridgePanel() {
     {
       mcpServers: {
         traceroom: {
-          command: 'pnpm',
-          args: ['--dir', 'D:/Tool/TraceRoom', 'dev:mcp'],
+          command: 'node',
+          args: ['/path/to/TraceRoom/packages/mcp/dist/cli.js', '--bridge-port', '4789'],
         },
       },
     },
@@ -97,6 +97,10 @@ export function BridgePanel() {
         <pre className="overflow-x-auto rounded bg-[#F5F1E9] p-2 font-mono text-[10px] text-[#454038] leading-relaxed">
           {mcpSnippet}
         </pre>
+        <p className="text-[10px] text-[#837B70] leading-relaxed">
+          先在仓库根目录执行 <code className="rounded bg-[#F2EDE3] px-1">pnpm build</code>，再将{' '}
+          <code className="rounded bg-[#F2EDE3] px-1">/path/to/TraceRoom</code> 替换为本机仓库路径。
+        </p>
       </div>
     </div>
   )

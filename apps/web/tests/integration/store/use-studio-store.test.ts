@@ -58,4 +58,75 @@ describe('Studio selection and editing', () => {
     engine.undo()
     expect(state().doc).toEqual(initial.doc)
   })
+
+  it('clears stale item, room and highlight selections when removed or undone', () => {
+    const { engine } = state()
+    const room = state().doc.floorplan.rooms[0]
+    if (!room) throw new Error('Expected room')
+
+    state().setSelectedItemId(item.id)
+    state().setHighlightedAddedIds([item.id])
+    engine.removeItem(item.id)
+    expect(state().selectedItemId).toBeNull()
+    expect(state().highlightedAddedIds).toEqual([])
+    engine.undo()
+
+    state().setSelectedRoomId(room.id)
+    const sharedWall = state().doc.floorplan.walls.find((w) => {
+      const hasOpening = state().doc.openings.some(
+        (op) => op.wallId === w.id && op.catalogId === 'door_single' && op.offsetCm === 360,
+      )
+      return hasOpening
+    })
+    if (!sharedWall) throw new Error('Expected shared divider wall')
+    engine.removeWall(sharedWall.id)
+    expect(state().doc.floorplan.rooms.some((r) => r.id === state().selectedRoomId)).toBe(
+      state().selectedRoomId !== null,
+    )
+    engine.undo()
+    expect(state().doc).toEqual(initial.doc)
+  })
+
+  it('keeps a duplicate attached to a rotated desk through motion and deletion', () => {
+    const { engine } = state()
+    const desk = engine.placeAtPosition({ catalogId: 'desk', x: 200, y: 200, rotationDeg: 90 })
+    const lamp = engine.placeRelativeTo({
+      catalogId: 'lamp_table',
+      targetItemId: desk.id,
+      relation: 'on_top_of',
+      align: 'center',
+    })
+    state().setSelectedItemId(lamp.id)
+    const copy = state().duplicateSelectedItem()
+    expect(copy?.host).toMatchObject({ type: 'item', itemId: desk.id })
+    engine.modifyItem({ itemId: desk.id, x: 300, rotationDeg: 0 })
+    const moved = state().doc.items.find((i) => i.id === copy?.id)
+    expect(moved?.transform.x).toBe(327)
+    expect(moved?.transform.y).toBe(200)
+    engine.removeItem(desk.id)
+    expect(state().doc.items.some((i) => i.id === copy?.id)).toBe(false)
+    for (let i = 0; i < 5; i++) engine.undo()
+    expect(state().doc).toEqual(initial.doc)
+  })
+
+  it('duplicates the selected item in a single undoable step and clears selection on undo', () => {
+    const { engine } = state()
+    const beforeCount = state().doc.items.length
+    state().setSelectedItemId(item.id)
+    const duplicated = state().duplicateSelectedItem()
+    expect(duplicated).not.toBeNull()
+    if (!duplicated) return
+    expect(duplicated.id).not.toBe(item.id)
+    expect(duplicated.catalogId).toBe(item.catalogId)
+    expect(duplicated.dimensions).toEqual(item.dimensions)
+    expect(duplicated.colors).toEqual(item.colors)
+    expect(state().selectedItemId).toBe(duplicated.id)
+    expect(state().doc.items).toHaveLength(beforeCount + 1)
+    expect(state().undoLabel).toBe(`复制「${item.name}」`)
+
+    engine.undo()
+    expect(state().doc.items).toHaveLength(beforeCount)
+    expect(state().selectedItemId).toBeNull()
+    expect(state().doc).toEqual(initial.doc)
+  })
 })

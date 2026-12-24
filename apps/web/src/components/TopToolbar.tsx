@@ -101,9 +101,27 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
         </div>
         <span className="text-[#C8BFA8]">/</span>
         <input
+          key={doc.meta.title}
           type="text"
-          value={doc.meta.title}
-          onChange={(e) => engine.setTitle(e.target.value)}
+          defaultValue={doc.meta.title}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.currentTarget.value = doc.meta.title
+              e.currentTarget.blur()
+            } else if (e.key === 'Enter') {
+              e.currentTarget.blur()
+            }
+          }}
+          onBlur={(e) => {
+            const trimmed = e.currentTarget.value.trim()
+            if (!trimmed) {
+              e.currentTarget.value = doc.meta.title
+              return
+            }
+            if (trimmed !== doc.meta.title) {
+              engine.setTitle(trimmed)
+            }
+          }}
           className="w-40 truncate rounded px-1.5 py-0.5 text-xs font-medium text-[#3A352E] bg-transparent hover:bg-[#EFEAE0] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#3D7A68]"
           aria-label="项目名称"
         />

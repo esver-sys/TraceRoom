@@ -1,7 +1,11 @@
 import { getCatalogItem } from '@traceroom/catalog'
+import { quantize } from '@traceroom/core'
 import type { SceneItem } from '@traceroom/schema'
-import { Lock, RotateCw, Trash2, Unlock } from 'lucide-react'
+import { Copy, Lock, RotateCw, Trash2, Unlock } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { useStudioStore } from '../store/use-studio-store.js'
+import { DimensionField } from './DimensionField.js'
+
 const ITEM_SWATCHES = [
   '#DCE2D7',
   '#E8D7C3',
@@ -13,18 +17,78 @@ const ITEM_SWATCHES = [
   '#5A6066',
 ]
 
+type AxisKey = 'width' | 'depth' | 'height'
+
 export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
-  const { engine, setSelectedItemId } = useStudioStore()
+  const { engine, setSelectedItemId, duplicateSelectedItem } = useStudioStore()
   const catalogDef = getCatalogItem(selectedItem.catalogId)
+  const [draftDims, setDraftDims] = useState<Partial<Record<AxisKey, number>>>({})
+  const draggingAxisRef = useRef<AxisKey | null>(null)
+  const draftValuesRef = useRef<Partial<Record<AxisKey, number>>>({})
+  const releaseListenerRef = useRef<(() => void) | null>(null)
+
+  useEffect(
+    () => () => {
+      releaseListenerRef.current?.()
+      releaseListenerRef.current = null
+    },
+    [],
+  )
+
+  const commitDimension = (axis: AxisKey, nextValue: number) => {
+    delete draftValuesRef.current[axis]
+    setDraftDims((prev) => {
+      if (prev[axis] === undefined) return prev
+      const next = { ...prev }
+      delete next[axis]
+      return next
+    })
+    if (nextValue !== selectedItem.dimensions[axis]) {
+      engine.modifyItem({
+        itemId: selectedItem.id,
+        dimensions: { [axis]: nextValue },
+      })
+    }
+  }
+
+  const finishSliderDrag = (axis: AxisKey) => {
+    releaseListenerRef.current?.()
+    releaseListenerRef.current = null
+    if (draggingAxisRef.current !== axis) return
+    draggingAxisRef.current = null
+    const pending = draftValuesRef.current[axis]
+    if (pending !== undefined) commitDimension(axis, pending)
+  }
+
   return (
     <div className="space-y-3">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <input
+            key={`${selectedItem.id}-${selectedItem.name}`}
             type="text"
-            value={selectedItem.name}
-            onChange={(e) => engine.modifyItem({ itemId: selectedItem.id, name: e.target.value })}
-            className="w-full rounded px-1 py-0.5 text-sm font-semibold text-[#2A2723] bg-transparent hover:bg-[#EFEAE0] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#3D7A68]"
+            disabled={selectedItem.locked}
+            defaultValue={selectedItem.name}
+            aria-label="家具名称"
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.currentTarget.value = selectedItem.name
+                e.currentTarget.blur()
+              } else if (e.key === 'Enter') {
+                e.currentTarget.blur()
+              }
+            }}
+            onBlur={(e) => {
+              const trimmed = e.currentTarget.value.trim()
+              if (!trimmed) {
+                e.currentTarget.value = selectedItem.name
+                return
+              }
+              if (trimmed !== selectedItem.name) {
+                engine.modifyItem({ itemId: selectedItem.id, name: trimmed })
+              }
+            }}
+            className="w-full rounded px-1 py-0.5 text-sm font-semibold text-[#2A2723] bg-transparent hover:bg-[#EFEAE0] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#3D7A68] disabled:text-[#8E867B]"
           />
           <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-[#827A6F]">
             <span className="font-mono">{selectedItem.id}</span>
@@ -33,6 +97,15 @@ export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
           </div>
         </div>
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => duplicateSelectedItem()}
+            title="复制家具 (Ctrl+D)"
+            aria-label="复制家具"
+            className="rounded border border-[#DCD4C4] bg-white p-1.5 text-[#58524A] hover:bg-[#F3EEE4]"
+          >
+            <Copy className="h-3.5 w-3.5" />
+          </button>
           <button
             type="button"
             onClick={() =>
@@ -88,31 +161,59 @@ export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
               max: catalogDef?.constraints.maxHeight ?? 260,
             },
           ] as const
-        ).map((axis) => (
-          <div key={axis.key} className="space-y-1">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="text-[#787066]">{axis.label}</span>
-              <span className="font-mono text-[#2A2723]">
-                {Math.round(selectedItem.dimensions[axis.key])} cm
-              </span>
+        ).map((axis) => {
+          const displayValue = draftDims[axis.key] ?? selectedItem.dimensions[axis.key]
+          return (
+            <div key={axis.key} className="space-y-1">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-[#787066]">{axis.label}</span>
+                <span className="font-mono text-[#2A2723]">{Math.round(displayValue)} cm</span>
+              </div>
+              <input
+                type="range"
+                aria-label={axis.label}
+                disabled={selectedItem.locked}
+                min={axis.min}
+                max={axis.max}
+                step={1}
+                value={displayValue}
+                onPointerDown={() => {
+                  draggingAxisRef.current = axis.key
+                  releaseListenerRef.current?.()
+                  const onWindowUp = () => finishSliderDrag(axis.key)
+                  window.addEventListener('pointerup', onWindowUp, { once: true })
+                  releaseListenerRef.current = () =>
+                    window.removeEventListener('pointerup', onWindowUp)
+                }}
+                onChange={(e) => {
+                  const nextVal = Number(e.target.value)
+                  if (draggingAxisRef.current === axis.key) {
+                    draftValuesRef.current[axis.key] = nextVal
+                    setDraftDims((prev) => ({ ...prev, [axis.key]: nextVal }))
+                  } else {
+                    commitDimension(axis.key, nextVal)
+                  }
+                }}
+                onPointerUp={() => finishSliderDrag(axis.key)}
+                onPointerCancel={() => {
+                  releaseListenerRef.current?.()
+                  releaseListenerRef.current = null
+                  if (draggingAxisRef.current !== axis.key) return
+                  draggingAxisRef.current = null
+                  delete draftValuesRef.current[axis.key]
+                  setDraftDims((prev) => {
+                    if (prev[axis.key] === undefined) return prev
+                    const next = { ...prev }
+                    delete next[axis.key]
+                    return next
+                  })
+                }}
+                onBlur={() => finishSliderDrag(axis.key)}
+                className="w-full accent-[#3D7A68] cursor-pointer"
+              />
             </div>
-            <input
-              type="range"
-              disabled={selectedItem.locked}
-              min={axis.min}
-              max={axis.max}
-              step={1}
-              value={selectedItem.dimensions[axis.key]}
-              onChange={(e) =>
-                engine.modifyItem({
-                  itemId: selectedItem.id,
-                  dimensions: { [axis.key]: Number(e.target.value) },
-                })
-              }
-              className="w-full accent-[#3D7A68] cursor-pointer"
-            />
-          </div>
-        ))}
+          )
+        })}
       </div>
 
       {/* Transform & Rotation */}
@@ -128,50 +229,46 @@ export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
                 rotationDeg: (selectedItem.transform.rotationDeg + 90) % 360,
               })
             }
-            className="flex items-center gap-1 rounded border border-[#DCD4C4] px-2 py-0.5 text-[11px] text-[#3D7A68] hover:bg-[#EDF6F2]"
+            className="flex items-center gap-1 rounded border border-[#DCD4C4] px-2 py-0.5 text-[11px] text-[#3D7A68] hover:bg-[#EDF6F2] disabled:opacity-45"
           >
             <RotateCw className="h-3 w-3" />
             +90°
           </button>
         </div>
 
-        <div className="grid grid-cols-3 gap-1.5 text-[11px]">
-          <label className="space-y-0.5">
-            <span className="text-[10px] text-[#837B70]">X (cm)</span>
-            <input
-              type="number"
-              disabled={selectedItem.locked}
-              value={Math.round(selectedItem.transform.x)}
-              onChange={(e) =>
-                engine.modifyItem({ itemId: selectedItem.id, x: Number(e.target.value) })
-              }
-              className="w-full rounded border border-[#DFD7C8] px-1.5 py-1 font-mono"
-            />
-          </label>
-          <label className="space-y-0.5">
-            <span className="text-[10px] text-[#837B70]">Y (cm)</span>
-            <input
-              type="number"
-              disabled={selectedItem.locked}
-              value={Math.round(selectedItem.transform.y)}
-              onChange={(e) =>
-                engine.modifyItem({ itemId: selectedItem.id, y: Number(e.target.value) })
-              }
-              className="w-full rounded border border-[#DFD7C8] px-1.5 py-1 font-mono"
-            />
-          </label>
-          <label className="space-y-0.5">
-            <span className="text-[10px] text-[#837B70]">离地 Z</span>
-            <input
-              type="number"
-              disabled={selectedItem.locked}
-              value={Math.round(selectedItem.transform.z)}
-              onChange={(e) =>
-                engine.modifyItem({ itemId: selectedItem.id, z: Number(e.target.value) })
-              }
-              className="w-full rounded border border-[#DFD7C8] px-1.5 py-1 font-mono"
-            />
-          </label>
+        <div className="grid grid-cols-2 gap-2">
+          <DimensionField
+            label="X (cm)"
+            value={quantize(selectedItem.transform.x, 0.1)}
+            step={0.5}
+            disabled={selectedItem.locked}
+            onCommit={(x) => engine.modifyItem({ itemId: selectedItem.id, x })}
+          />
+          <DimensionField
+            label="Y (cm)"
+            value={quantize(selectedItem.transform.y, 0.1)}
+            step={0.5}
+            disabled={selectedItem.locked}
+            onCommit={(y) => engine.modifyItem({ itemId: selectedItem.id, y })}
+          />
+          <DimensionField
+            label="离地 Z"
+            value={quantize(selectedItem.transform.z, 0.1)}
+            min={0}
+            step={0.5}
+            disabled={selectedItem.locked}
+            onCommit={(z) => engine.modifyItem({ itemId: selectedItem.id, z })}
+          />
+          <DimensionField
+            label="旋转 (°)"
+            value={quantize(selectedItem.transform.rotationDeg, 0.1)}
+            min={-360}
+            max={360}
+            step={1}
+            unit="°"
+            disabled={selectedItem.locked}
+            onCommit={(rotationDeg) => engine.modifyItem({ itemId: selectedItem.id, rotationDeg })}
+          />
         </div>
       </div>
 

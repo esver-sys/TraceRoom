@@ -3,11 +3,17 @@ import { type CatalogCategory, listCatalogItems } from '@traceroom/catalog'
 import type { TraceRoomEngine } from '@traceroom/core'
 import {
   AddOpeningInputSchema,
+  AddWallInputSchema,
   CreateRectRoomInputSchema,
   ModifyItemInputSchema,
+  ModifyOpeningInputSchema,
+  ModifyWallBaseInputSchema,
+  ModifyWallInputSchema,
   PlaceAgainstWallInputSchema,
   PlaceAtPositionInputSchema,
   PlaceRelativeToInputSchema,
+  RemoveOpeningInputSchema,
+  RemoveWallInputSchema,
   ThemeIdSchema,
   UpdateRoomStyleInputSchema,
 } from '@traceroom/schema'
@@ -39,7 +45,7 @@ export function createTraceRoomMcpServer(engine: TraceRoomEngine): McpServer {
 
   server.tool(
     'get_scene_digest',
-    '读取当前 3D 白描户型的语义摘要（含房间面积、每面墙可用空白墙段、所有物品精确尺寸与当前体检告警）。建议在任何修改前先调用。',
+    '读取当前 3D 白描户型的语义摘要（含房间面积、每面墙的 start/end 端点（id 和厘米坐标）及可用空白墙段、所有物品精确尺寸与当前体检告警）。建议在任何修改前先调用。',
     {
       roomId: z.string().optional().describe('可选：仅返回指定房间的摘要'),
     },
@@ -127,6 +133,54 @@ export function createTraceRoomMcpServer(engine: TraceRoomEngine): McpServer {
   )
 
   server.tool(
+    'add_wall',
+    '按起止点坐标 (cm) 新增一面墙体，自动处理角点吸附、T 型分割与闭合房间识别。',
+    AddWallInputSchema.shape,
+    async (args) => {
+      try {
+        const input = AddWallInputSchema.parse(args)
+        const res = engine.addWall(input.x1, input.y1, input.x2, input.y2, {
+          thickness: input.thickness,
+          isStructural: input.isStructural,
+        })
+        return okJson({ ...res, digest: engine.getDigest() })
+      } catch (e) {
+        return errText(e)
+      }
+    },
+  )
+
+  server.tool(
+    'modify_wall',
+    '精细编辑已有墙体：调整长度、法向平移、移动端点、厚度、高度、承重标记或正背面颜色。',
+    ModifyWallBaseInputSchema.shape,
+    async (args) => {
+      try {
+        const input = ModifyWallInputSchema.parse(args)
+        engine.modifyWall(input)
+        return okJson({ wallId: input.wallId, digest: engine.getDigest() })
+      } catch (e) {
+        return errText(e)
+      }
+    },
+  )
+
+  server.tool(
+    'remove_wall',
+    '删除指定墙体及其上的门窗，并重新识别房间（靠墙家具留在原位并解除墙体绑定）。',
+    RemoveWallInputSchema.shape,
+    async (args) => {
+      try {
+        const { wallId } = RemoveWallInputSchema.parse(args)
+        const removed = engine.removeWall(wallId)
+        return okJson({ removed, digest: engine.getDigest() })
+      } catch (e) {
+        return errText(e)
+      }
+    },
+  )
+
+  server.tool(
     'add_opening',
     '在指定墙面上开设门洞或窗户（支持平开门、推拉门、标准窗、落地窗）。',
     AddOpeningInputSchema.shape,
@@ -134,6 +188,35 @@ export function createTraceRoomMcpServer(engine: TraceRoomEngine): McpServer {
       try {
         const op = engine.addOpening(AddOpeningInputSchema.parse(args))
         return okJson({ opening: op, issues: engine.validate() })
+      } catch (e) {
+        return errText(e)
+      }
+    },
+  )
+
+  server.tool(
+    'modify_opening',
+    '修改已有门窗的沿墙中心距、宽高、窗台高度或平开门开启方向。',
+    ModifyOpeningInputSchema.shape,
+    async (args) => {
+      try {
+        const op = engine.modifyOpening(ModifyOpeningInputSchema.parse(args))
+        return okJson({ opening: op, issues: engine.validate() })
+      } catch (e) {
+        return errText(e)
+      }
+    },
+  )
+
+  server.tool(
+    'remove_opening',
+    '移除指定 ID 的门窗洞口。',
+    RemoveOpeningInputSchema.shape,
+    async (args) => {
+      try {
+        const { openingId } = RemoveOpeningInputSchema.parse(args)
+        const removed = engine.removeOpening(openingId)
+        return okJson({ removed, issues: engine.validate() })
       } catch (e) {
         return errText(e)
       }

@@ -49,6 +49,8 @@ export function buildSceneDigest(doc: SceneDocument, filterRoomId?: string): Sce
           endCm: quantize(op.offsetCm + op.width / 2, 0.5),
         }))
       wallDigests.push({
+        start: { ...sideInfo.geom.start },
+        end: { ...sideInfo.geom.end },
         wallId: wall.id,
         side: sideInfo.side,
         direction: classifyWallDirection(sideInfo.inwardNormal.x, sideInfo.inwardNormal.y),
