@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import { expect, openPlan, test } from '../helpers/studio.js'
+import { expect, openPlan, renderFrame, test } from '../helpers/studio.js'
 
 test('工作台的构建版本与根项目一致', async ({ page }) => {
   const manifest = JSON.parse(
@@ -119,4 +119,67 @@ test('内置 AI 规划期间禁止快捷键编辑，取消和失败后恢复操�
   await expect(page.getByLabel('家具名称')).toBeVisible()
   await page.keyboard.press('Delete')
   await expect(page.getByText('未选中对象')).toBeVisible()
+})
+
+test('2D 与 3D 视图均可拖动家具边角手柄可视化缩放，支持取消、撤销与锁定保护', async ({ page }) => {
+  const plan = await openPlan(page)
+
+  // 1. 2D 选中餐桌，拖右侧手柄时可按 Esc 取消，确认拖动后拉宽并可一次撤销
+  await plan.click(345, 80)
+  const widthSlider = page.getByLabel('宽度 W')
+  const depthSlider = page.getByLabel('进深 D')
+  const xInput = page.getByLabel('X (cm)')
+  await expect(widthSlider).toHaveValue('130')
+  await expect(depthSlider).toHaveValue('74')
+
+  const rightHandle = page.getByLabel('调整家具宽度（右）')
+  await expect(rightHandle).toBeVisible()
+  const rightBox = await rightHandle.boundingBox()
+  if (!rightBox) throw new Error('Missing 2D right resize handle')
+  const rx = rightBox.x + rightBox.width / 2
+  const ry = rightBox.y + rightBox.height / 2
+
+  await page.mouse.move(rx, ry)
+  await page.mouse.down()
+  await page.mouse.move(rx + 36, ry, { steps: 3 })
+  await expect(page.getByText(/Shift 1 cm 微调 · Esc 取消/)).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect(widthSlider).toHaveValue('130')
+  await expect(page.getByTitle('撤销 (Ctrl+Z)')).toBeDisabled()
+
+  await page.mouse.move(rx, ry)
+  await page.mouse.down()
+  await page.mouse.move(rx + 36, ry, { steps: 3 })
+  await page.mouse.up()
+  await expect.poll(async () => Number(await widthSlider.inputValue())).toBeGreaterThan(150)
+  await expect.poll(async () => Number(await xInput.inputValue())).toBeGreaterThan(355)
+  await page.keyboard.press('Control+z')
+  await expect(widthSlider).toHaveValue('130')
+  await expect(xInput).toHaveValue('345')
+
+  // 2. 切到 3D 视图拖动前右角手柄同时缩放宽与深，并可一次撤销
+  await page.keyboard.press('3')
+  await expect(page.getByText(/左键拖家具/)).toBeVisible()
+  await renderFrame(page)
+  const cornerHandle = page.getByLabel('调整家具宽深（前右）')
+  await expect(cornerHandle).toBeVisible()
+  const cornerBox = await cornerHandle.boundingBox()
+  if (!cornerBox) throw new Error('Missing 3D corner resize handle')
+  const cx = cornerBox.x + cornerBox.width / 2
+  const cy = cornerBox.y + cornerBox.height / 2
+  await page.mouse.move(cx, cy)
+  await page.mouse.down()
+  await page.mouse.move(cx + 32, cy + 22, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(async () => Number(await widthSlider.inputValue())).not.toBe(130)
+  await expect.poll(async () => Number(await depthSlider.inputValue())).not.toBe(74)
+  await page.keyboard.press('Control+z')
+  await expect(widthSlider).toHaveValue('130')
+  await expect(depthSlider).toHaveValue('74')
+
+  // 3. 锁定家具后隐藏所有缩放与高度手柄
+  await page.getByTitle('锁定位置').click()
+  await expect(cornerHandle).not.toBeVisible()
+  await expect(page.getByLabel('调整家具高度')).not.toBeVisible()
 })

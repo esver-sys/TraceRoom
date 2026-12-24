@@ -4,16 +4,20 @@ import {
   type WallGeometry,
   getCollinearChainGeometry,
   getCollinearWallIds,
+  localToWorld2D,
+  normalizeAngleDeg,
   quantize,
 } from '@traceroom/core'
-import type { Opening } from '@traceroom/schema'
+import type { ModifyItemInput, Opening, SceneItem } from '@traceroom/schema'
 import * as THREE from 'three'
 import { CUTAWAY_HEIGHT } from '../wall-layer.js'
 import type { ViewportCamera } from './camera.js'
+import { type ComputedItemResizeHandle, computeItemResizeHandles } from './item-handles.js'
 import type { ViewportLabels } from './labels.js'
+import { type ComputedOpeningResizeHandle, computeOpeningResizeHandles } from './opening-handles.js'
 import type { PlanEditor } from './plan-editor.js'
 import type { ViewportScene } from './scene.js'
-import type { ViewportCallbacks, WallSelectOptions } from './types.js'
+import type { ItemResizeHandleId, ViewportCallbacks, WallSelectOptions } from './types.js'
 
 type Pending3DPick =
   | { kind: 'opening'; id: string }
@@ -33,6 +37,49 @@ interface ItemHeightDrag {
   pointerId: number
 }
 
+interface ItemResizeDrag {
+  itemId: string
+  handleId: ItemResizeHandleId
+  sx: -1 | 0 | 1
+  sy: -1 | 0 | 1
+  anchorMode: 'opposite' | 'center' | 'wall_bottom'
+  useWallFacePlane: boolean
+  planeY: number
+  anchorVertical: { x: number; y: number; z: number }
+  originLocal: Vec2
+  originY: number
+  original: SceneItem
+  minWidth: number
+  maxWidth: number
+  minDepth: number
+  maxDepth: number
+  minHeight: number
+  maxHeight: number
+  current: {
+    x: number
+    y: number
+    z: number
+    width: number
+    depth: number
+    height: number
+  }
+  moved: boolean
+  pointerId: number
+}
+
+function worldToItemLocal2D(item: SceneItem, pt: Vec2): Vec2 {
+  return localToWorld2D(
+    { x: 0, y: 0 },
+    -item.transform.rotationDeg,
+    pt.x - item.transform.x,
+    pt.y - item.transform.y,
+  )
+}
+
+function clampValue(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v))
+}
+
 export class ViewportPointer {
   private readonly raycaster = new THREE.Raycaster()
   private isPanning = false
@@ -48,6 +95,7 @@ export class ViewportPointer {
   private dragOriginalPos = new THREE.Vector2()
   private dragMoved = false
   private itemHeightDrag: ItemHeightDrag | null = null
+  private itemResizeDrag: ItemResizeDrag | null = null
   private lastWallClick3D: { id: string; time: number; x: number; y: number } | null = null
   private readonly overlay
 
@@ -119,6 +167,49 @@ export class ViewportPointer {
     if (!this.raycaster.ray.intersectPlane(plane, hit)) return null
     const along = (hit.x - geom.start.x) * geom.tangent.x + (hit.z - geom.start.y) * geom.tangent.y
     return { along, y: hit.y }
+  }
+
+  private castPointerAlongWall(
+    e: PointerEvent,
+    geom: WallGeometry,
+    planeY: number,
+    useWallPlane: boolean,
+  ): number | null {
+    if (useWallPlane) {
+      const wallHit = this.castPointerOnWallPlane(e, geom)
+      if (wallHit) return wallHit.along
+    }
+    const world = this.castPointerAtY(e, planeY)
+    if (!world) return null
+    return (world.x - geom.start.x) * geom.tangent.x + (world.y - geom.start.y) * geom.tangent.y
+  }
+
+  private castPointerOnItemFace(e: PointerEvent, item: SceneItem): Vec2 | null {
+    this.setRayFromEvent(e)
+    const front = localToWorld2D({ x: 0, y: 0 }, item.transform.rotationDeg, 0, 1)
+    const normal = new THREE.Vector3(front.x, 0, front.y)
+    if (Math.abs(this.raycaster.ray.direction.dot(normal)) < 0.08) return null
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(
+      normal,
+      new THREE.Vector3(item.transform.x, item.transform.z, item.transform.y),
+    )
+    const hit = new THREE.Vector3()
+    if (!this.raycaster.ray.intersectPlane(plane, hit)) return null
+    return worldToItemLocal2D(item, { x: hit.x, y: hit.z })
+  }
+
+  private castPointerForItemResize(
+    e: PointerEvent,
+    item: SceneItem,
+    planeY: number,
+    useWallFacePlane: boolean,
+  ): Vec2 | null {
+    if (useWallFacePlane) {
+      const faceLocal = this.castPointerOnItemFace(e, item)
+      if (faceLocal) return faceLocal
+    }
+    const world = this.castPointerAtY(e, planeY)
+    return world ? worldToItemLocal2D(item, world) : null
   }
 
   private screenOffsetToWorld3D(e: PointerEvent, p: THREE.Vector3): Vec2 | null {
@@ -217,6 +308,79 @@ export class ViewportPointer {
       : null
   }
 
+  private pickSelectedOpeningResizeHandle(e: PointerEvent): {
+    opening: Opening
+    geom: WallGeometry
+    isCutaway: boolean
+    handle: ComputedOpeningResizeHandle
+  } | null {
+    if (this.overlay.tool !== 'select') return null
+    const opId = this.overlay.selectedOpeningId
+    if (!opId || !this.scene.doc) return null
+    const opening = this.scene.doc.openings.find((o) => o.id === opId)
+    if (!opening) return null
+    const geom = this.scene.walls.entries.find((entry) => entry.wallId === opening.wallId)?.geom
+    if (!geom) return null
+    const isCutaway = this.camera.mode === '3d' && this.scene.walls.isWallCutaway(opening.wallId)
+    const rect = this.dom.getBoundingClientRect()
+    const handles = computeOpeningResizeHandles(
+      opening,
+      geom,
+      this.camera.mode,
+      isCutaway,
+      this.camera.active,
+      new THREE.Vector2(rect.width, rect.height),
+      this.overlay.activeOpeningHandleId,
+    )
+    if (handles.length === 0) return null
+    const mx = e.clientX - rect.left
+    const my = e.clientY - rect.top
+    let best: { handle: ComputedOpeningResizeHandle; distPx: number } | null = null
+    for (const h of handles) {
+      const d = Math.hypot(mx - h.pos.x, my - h.pos.y)
+      if (d <= 10 && (!best || d < best.distPx)) {
+        best = { handle: h, distPx: d }
+      }
+    }
+    return best ? { opening, geom, isCutaway, handle: best.handle } : null
+  }
+
+  private beginOpeningResizeHandleDrag(
+    e: PointerEvent,
+    hit: {
+      opening: Opening
+      geom: WallGeometry
+      isCutaway: boolean
+      handle: ComputedOpeningResizeHandle
+    },
+  ): boolean {
+    if (hit.handle.id === 'bottom') {
+      const anchor = {
+        x: hit.handle.worldPos.x,
+        y: hit.handle.worldPos.y,
+        z: hit.handle.worldPos.z,
+      }
+      const hitY = this.castPointerOnVerticalPlane(e, anchor)
+      if (hitY === null) return false
+      this.plan.beginOpeningBottomDrag3D(hit.opening, hit.geom, anchor, hitY, e.pointerId)
+      return true
+    }
+    const useWallPlane = this.camera.mode === '3d' && !hit.isCutaway
+    const originAlong = this.castPointerAlongWall(e, hit.geom, hit.handle.planeY, useWallPlane)
+    if (originAlong === null) return false
+    this.plan.beginOpeningWidthDrag(
+      hit.opening,
+      hit.geom,
+      hit.handle.id,
+      originAlong,
+      hit.handle.planeY,
+      useWallPlane,
+      hit.handle.cursor,
+      e.pointerId,
+    )
+    return true
+  }
+
   private pickSelectedItemHeightHandle3D(e: PointerEvent): {
     itemId: string
     mode: 'elevation' | 'height'
@@ -230,7 +394,7 @@ export class ViewportPointer {
     const entry = this.scene.items.entries.get(itemId)
     if (!entry || !entry.group.visible) return null
     const { item } = entry
-    if (item.locked || item.placementType === 'floor_mat' || item.placementType === 'surface') {
+    if (item.locked || item.placementType === 'floor_mat') {
       return null
     }
     const anchor = new THREE.Vector3(
@@ -269,14 +433,133 @@ export class ViewportPointer {
     }
   }
 
-  public cancelItemInteraction(): void {
-    if (!this.itemHeightDrag) return
-    const id = this.itemHeightDrag.itemId
+  private pickSelectedItemResizeHandle(e: PointerEvent): {
+    item: SceneItem
+    handle: ComputedItemResizeHandle
+  } | null {
+    if (this.overlay.tool !== 'select') return null
+    const itemId = this.overlay.selectedItemId
+    if (!itemId || !this.scene.doc) return null
+    const entry = this.scene.items.entries.get(itemId)
+    if (!entry || !entry.group.visible || entry.item.locked) return null
+    const rect = this.dom.getBoundingClientRect()
+    const handles = computeItemResizeHandles(
+      entry.item,
+      this.camera.mode,
+      this.camera.active,
+      new THREE.Vector2(rect.width, rect.height),
+      this.overlay.activeItemHandleId,
+    )
+    if (handles.length === 0) return null
+    const mx = e.clientX - rect.left
+    const my = e.clientY - rect.top
+    let best: { handle: ComputedItemResizeHandle; distPx: number } | null = null
+    for (const h of handles) {
+      const d = Math.hypot(mx - h.pos.x, my - h.pos.y)
+      if (d <= 10 && (!best || d < best.distPx)) {
+        best = { handle: h, distPx: d }
+      }
+    }
+    return best ? { item: entry.item, handle: best.handle } : null
+  }
+
+  private beginItemResizeDrag(
+    e: PointerEvent,
+    item: SceneItem,
+    handle: ComputedItemResizeHandle,
+  ): boolean {
+    const def = getCatalogItem(item.catalogId)
+    if (!def) return false
+    const anchorMode: ItemResizeDrag['anchorMode'] =
+      handle.id === 'bottom'
+        ? 'wall_bottom'
+        : item.placementType === 'surface'
+          ? 'center'
+          : 'opposite'
+    const useWallFacePlane = this.camera.mode === '3d' && item.placementType === 'wall_mounted'
+    const anchorVertical = { x: item.transform.x, y: item.transform.z, z: item.transform.y }
+
+    let originLocal: Vec2 = { x: 0, y: 0 }
+    let originY = item.transform.z
+    if (anchorMode === 'wall_bottom') {
+      const hitY = this.castPointerOnVerticalPlane(e, anchorVertical)
+      if (hitY === null) return false
+      originY = hitY
+    } else {
+      const local = this.castPointerForItemResize(e, item, handle.planeY, useWallFacePlane)
+      if (!local) return false
+      originLocal = local
+    }
+
+    let maxWidth = def.constraints.maxWidth
+    let maxDepth = def.constraints.maxDepth
+    if (anchorMode === 'center' && item.host.type === 'item' && this.scene.doc) {
+      const host = item.host
+      const parent = this.scene.doc.items.find((i) => i.id === host.itemId)
+      if (parent) {
+        const relRot = Math.abs(
+          normalizeAngleDeg(item.transform.rotationDeg - parent.transform.rotationDeg),
+        )
+        const swapped = Math.abs(relRot - 90) < 15 || Math.abs(relRot - 270) < 15
+        const availW = Math.max(0, parent.dimensions.width / 2 - Math.abs(host.localX)) * 2
+        const availD = Math.max(0, parent.dimensions.depth / 2 - Math.abs(host.localY)) * 2
+        maxWidth = Math.max(
+          item.dimensions.width,
+          Math.min(maxWidth, quantize(swapped ? availD : availW, 0.5)),
+        )
+        maxDepth = Math.max(
+          item.dimensions.depth,
+          Math.min(maxDepth, quantize(swapped ? availW : availD, 0.5)),
+        )
+      }
+    }
+
+    this.itemResizeDrag = {
+      itemId: item.id,
+      handleId: handle.id,
+      sx: handle.sx,
+      sy: handle.sy,
+      anchorMode,
+      useWallFacePlane,
+      planeY: handle.planeY,
+      anchorVertical,
+      originLocal,
+      originY,
+      original: structuredClone(item),
+      minWidth: def.constraints.minWidth,
+      maxWidth,
+      minDepth: def.constraints.minDepth,
+      maxDepth,
+      minHeight: def.constraints.minHeight,
+      maxHeight: def.constraints.maxHeight,
+      current: {
+        x: item.transform.x,
+        y: item.transform.y,
+        z: item.transform.z,
+        width: item.dimensions.width,
+        depth: item.dimensions.depth,
+        height: item.dimensions.height,
+      },
+      moved: false,
+      pointerId: e.pointerId,
+    }
+    this.overlay.activeItemHandleId = handle.id
+    this.dom.style.cursor = handle.cursor
+    this.labels.emitItemSelection()
+    return true
+  }
+
+  public cancelItemInteraction(): boolean {
+    const id = this.itemHeightDrag?.itemId ?? this.itemResizeDrag?.itemId
+    if (!id) return false
     this.itemHeightDrag = null
+    this.itemResizeDrag = null
+    this.overlay.activeItemHandleId = null
     this.scene.items.restorePreview(id)
     this.dom.style.cursor = 'default'
     this.overlay.rebuild(this.scene.doc, this.camera.mode)
     this.labels.emitItemSelection()
+    return true
   }
 
   private selectWall(id: string, options?: WallSelectOptions): void {
@@ -337,7 +620,12 @@ export class ViewportPointer {
   }
 
   private onPointerDown = (e: PointerEvent): void => {
-    if (this.plan.activePointerId !== undefined || this.itemHeightDrag !== null) return
+    if (
+      this.plan.activePointerId !== undefined ||
+      this.itemHeightDrag !== null ||
+      this.itemResizeDrag !== null
+    )
+      return
     const dom = this.dom
     dom.setPointerCapture(e.pointerId)
 
@@ -359,7 +647,17 @@ export class ViewportPointer {
       if (pt) this.plan.drawPoint(pt, e.shiftKey)
       return
     }
-    if (this.camera.mode === '2d' && (!pt || this.plan.beginEdit(pt, e.pointerId))) return
+    if (this.camera.mode === '2d') {
+      const itemResizeHit = this.pickSelectedItemResizeHandle(e)
+      if (itemResizeHit && this.beginItemResizeDrag(e, itemResizeHit.item, itemResizeHit.handle)) {
+        return
+      }
+      const openingResizeHit = this.pickSelectedOpeningResizeHandle(e)
+      if (openingResizeHit && this.beginOpeningResizeHandleDrag(e, openingResizeHit)) {
+        return
+      }
+      if (!pt || this.plan.beginEdit(pt, e.pointerId)) return
+    }
 
     if (this.camera.mode === '3d') {
       const wallHeightHit = this.pickSelectedWallHeightHandle3D(e)
@@ -409,6 +707,11 @@ export class ViewportPointer {
         }
       }
 
+      const openingResizeHit = this.pickSelectedOpeningResizeHandle(e)
+      if (openingResizeHit && this.beginOpeningResizeHandleDrag(e, openingResizeHit)) {
+        return
+      }
+
       const itemHeightHit = this.pickSelectedItemHeightHandle3D(e)
       if (itemHeightHit) {
         const hitY = this.castPointerOnVerticalPlane(e, itemHeightHit.anchor)
@@ -420,9 +723,16 @@ export class ViewportPointer {
             moved: false,
             pointerId: e.pointerId,
           }
+          this.overlay.activeItemHandleId = 'vertical'
           dom.style.cursor = 'ns-resize'
+          this.labels.emitItemSelection()
           return
         }
+      }
+
+      const itemResizeHit = this.pickSelectedItemResizeHandle(e)
+      if (itemResizeHit && this.beginItemResizeDrag(e, itemResizeHit.item, itemResizeHit.handle)) {
+        return
       }
     }
 
@@ -506,8 +816,97 @@ export class ViewportPointer {
   }
 
   private onPointerMove = (e: PointerEvent): void => {
-    const owner = this.itemHeightDrag?.pointerId ?? this.plan.activePointerId
+    const owner =
+      this.itemResizeDrag?.pointerId ?? this.itemHeightDrag?.pointerId ?? this.plan.activePointerId
     if (owner !== undefined && e.pointerId !== owner) return
+
+    if (this.itemResizeDrag) {
+      const drag = this.itemResizeDrag
+      const orig = drag.original
+      const step = e.shiftKey ? 1 : 5
+      let nextX = orig.transform.x
+      let nextY = orig.transform.y
+      let nextZ = orig.transform.z
+      let nextW = orig.dimensions.width
+      let nextD = orig.dimensions.depth
+      let nextH = orig.dimensions.height
+
+      if (drag.anchorMode === 'wall_bottom') {
+        const hitY = this.castPointerOnVerticalPlane(e, drag.anchorVertical)
+        if (hitY === null) return
+        const deltaY = hitY - drag.originY
+        if (!drag.moved && Math.abs(deltaY) < 2) return
+        const topY = orig.transform.z + orig.dimensions.height
+        const maxH = Math.min(drag.maxHeight, topY)
+        nextH = clampValue(quantize(orig.dimensions.height - deltaY, step), drag.minHeight, maxH)
+        nextZ = quantize(Math.max(0, topY - nextH), 0.1)
+      } else {
+        const local = this.castPointerForItemResize(e, orig, drag.planeY, drag.useWallFacePlane)
+        if (!local) return
+        const dlx = local.x - drag.originLocal.x
+        const dly = local.y - drag.originLocal.y
+        if (!drag.moved && Math.hypot(dlx, dly) < 2) return
+        const axisDeadzone = e.shiftKey ? 0.5 : 2.5
+        if (drag.anchorMode === 'center') {
+          if (drag.sx !== 0 && Math.abs(2 * dlx) >= axisDeadzone) {
+            nextW = clampValue(
+              quantize(orig.dimensions.width + 2 * drag.sx * dlx, step),
+              drag.minWidth,
+              drag.maxWidth,
+            )
+          }
+          if (drag.sy !== 0 && Math.abs(2 * dly) >= axisDeadzone) {
+            nextD = clampValue(
+              quantize(orig.dimensions.depth + 2 * drag.sy * dly, step),
+              drag.minDepth,
+              drag.maxDepth,
+            )
+          }
+        } else {
+          if (drag.sx !== 0 && Math.abs(dlx) >= axisDeadzone) {
+            nextW = clampValue(
+              quantize(orig.dimensions.width + drag.sx * dlx, step),
+              drag.minWidth,
+              drag.maxWidth,
+            )
+          }
+          if (drag.sy !== 0 && Math.abs(dly) >= axisDeadzone) {
+            nextD = clampValue(
+              quantize(orig.dimensions.depth + drag.sy * dly, step),
+              drag.minDepth,
+              drag.maxDepth,
+            )
+          }
+          const shiftLocalX = (drag.sx * (nextW - orig.dimensions.width)) / 2
+          const shiftLocalY = (drag.sy * (nextD - orig.dimensions.depth)) / 2
+          const center = localToWorld2D(
+            { x: orig.transform.x, y: orig.transform.y },
+            orig.transform.rotationDeg,
+            shiftLocalX,
+            shiftLocalY,
+          )
+          nextX = quantize(center.x, 0.1)
+          nextY = quantize(center.y, 0.1)
+        }
+      }
+
+      drag.moved = true
+      if (
+        nextX === drag.current.x &&
+        nextY === drag.current.y &&
+        nextZ === drag.current.z &&
+        nextW === drag.current.width &&
+        nextD === drag.current.depth &&
+        nextH === drag.current.height
+      ) {
+        return
+      }
+      drag.current = { x: nextX, y: nextY, z: nextZ, width: nextW, depth: nextD, height: nextH }
+      this.scene.items.previewResize(drag.itemId, drag.current)
+      this.overlay.rebuild(this.scene.doc, this.camera.mode)
+      this.labels.emitItemSelection()
+      return
+    }
 
     if (this.itemHeightDrag) {
       const hitY = this.castPointerOnVerticalPlane(e, this.itemHeightDrag.anchor)
@@ -549,6 +948,24 @@ export class ViewportPointer {
         if (anchor) {
           this.plan.moveOpeningHeightPreview(this.castPointerOnVerticalPlane(e, anchor), e.shiftKey)
         }
+      } else if (mode === 'bottom') {
+        const anchor = this.plan.openingHeightAnchor
+        if (anchor) {
+          this.plan.moveOpeningBottomPreview(this.castPointerOnVerticalPlane(e, anchor), e.shiftKey)
+        }
+      } else if (mode === 'width') {
+        const geom = this.plan.openingDragGeom
+        if (geom) {
+          this.plan.moveOpeningWidthPreview(
+            this.castPointerAlongWall(
+              e,
+              geom,
+              this.plan.dragPlaneY,
+              this.plan.openingWidthUseWallPlane,
+            ),
+            e.shiftKey,
+          )
+        }
       } else if (mode === 'wall_plane') {
         const geom = this.plan.openingDragGeom
         if (geom) {
@@ -581,6 +998,16 @@ export class ViewportPointer {
     }
 
     if (this.camera.mode === '2d' && this.overlay.tool !== 'draw_wall' && !this.draggingItemId) {
+      const resizeHover = this.pickSelectedItemResizeHandle(e)
+      if (resizeHover) {
+        this.dom.style.cursor = resizeHover.handle.cursor
+        return
+      }
+      const openingResizeHover = this.pickSelectedOpeningResizeHandle(e)
+      if (openingResizeHover) {
+        this.dom.style.cursor = openingResizeHover.handle.cursor
+        return
+      }
       const pt = this.castPointer(e)
       if (pt) this.plan.hover(pt)
       return
@@ -613,6 +1040,16 @@ export class ViewportPointer {
         this.dom.style.cursor = 'ns-resize'
         return
       }
+      const resizeHover = this.pickSelectedItemResizeHandle(e)
+      if (resizeHover) {
+        this.dom.style.cursor = resizeHover.handle.cursor
+        return
+      }
+      const openingResizeHover = this.pickSelectedOpeningResizeHandle(e)
+      if (openingResizeHover) {
+        this.dom.style.cursor = openingResizeHover.handle.cursor
+        return
+      }
       if (this.pickSelectedWallHandle3D(e)) {
         this.dom.style.cursor = 'grab'
         return
@@ -635,9 +1072,47 @@ export class ViewportPointer {
       dom.releasePointerCapture(e.pointerId)
     }
 
+    if (this.itemResizeDrag?.pointerId === e.pointerId) {
+      const drag = this.itemResizeDrag
+      this.itemResizeDrag = null
+      this.overlay.activeItemHandleId = null
+      dom.style.cursor = 'default'
+      const orig = drag.original
+      const widthChanged = drag.current.width !== orig.dimensions.width
+      const depthChanged = drag.current.depth !== orig.dimensions.depth
+      const heightChanged = drag.current.height !== orig.dimensions.height
+      const xChanged = Math.abs(drag.current.x - orig.transform.x) > 1e-3
+      const yChanged = Math.abs(drag.current.y - orig.transform.y) > 1e-3
+      const zChanged = Math.abs(drag.current.z - orig.transform.z) > 1e-3
+      if (
+        drag.moved &&
+        (widthChanged || depthChanged || heightChanged || xChanged || yChanged || zChanged)
+      ) {
+        const dimensions: NonNullable<ModifyItemInput['dimensions']> = {
+          ...(widthChanged ? { width: drag.current.width } : {}),
+          ...(depthChanged ? { depth: drag.current.depth } : {}),
+          ...(heightChanged ? { height: drag.current.height } : {}),
+        }
+        const input: ModifyItemInput = {
+          itemId: drag.itemId,
+          ...(xChanged ? { x: drag.current.x } : {}),
+          ...(yChanged ? { y: drag.current.y } : {}),
+          ...(zChanged ? { z: drag.current.z } : {}),
+          ...(Object.keys(dimensions).length > 0 ? { dimensions } : {}),
+        }
+        this.callbacks.onModifyItemCommit?.(input)
+      } else {
+        this.scene.items.restorePreview(drag.itemId)
+        this.overlay.rebuild(this.scene.doc, this.camera.mode)
+        this.labels.emitItemSelection()
+      }
+      return
+    }
+
     if (this.itemHeightDrag?.pointerId === e.pointerId) {
       const drag = this.itemHeightDrag
       this.itemHeightDrag = null
+      this.overlay.activeItemHandleId = null
       dom.style.cursor = 'default'
       if (drag.moved && drag.currentValue !== drag.originalValue) {
         this.callbacks.onModifyItemCommit?.(
@@ -664,6 +1139,25 @@ export class ViewportPointer {
         const anchor = this.plan.openingHeightAnchor
         this.plan.finishOpeningHeightDrag(
           anchor ? this.castPointerOnVerticalPlane(e, anchor) : null,
+          e.shiftKey,
+        )
+      } else if (this.plan.openingDragMode === 'bottom') {
+        const anchor = this.plan.openingHeightAnchor
+        this.plan.finishOpeningBottomDrag(
+          anchor ? this.castPointerOnVerticalPlane(e, anchor) : null,
+          e.shiftKey,
+        )
+      } else if (this.plan.openingDragMode === 'width') {
+        const geom = this.plan.openingDragGeom
+        this.plan.finishOpeningWidthDrag(
+          geom
+            ? this.castPointerAlongWall(
+                e,
+                geom,
+                this.plan.dragPlaneY,
+                this.plan.openingWidthUseWallPlane,
+              )
+            : null,
           e.shiftKey,
         )
       } else if (this.plan.openingDragMode === 'wall_plane') {

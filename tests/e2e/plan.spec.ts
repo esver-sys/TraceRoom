@@ -375,3 +375,81 @@ test('共线墙体支持分开与整条切换选择，并可整体平移与 3D �
   await expect(singleBtn).toHaveAttribute('aria-pressed', 'true')
   await expect(length).toHaveValue('520')
 })
+
+test('门窗支持 2D 与 3D 可视化拉宽及 3D 窗户底边调高，支持取消与撤销', async ({ page }) => {
+  await page.getByLabel('墙体剖切模式').selectOption('full')
+  const plan = await openPlan(page)
+
+  // 1. 2D 选中北墙单开平开门，拖动终点侧手柄可按 Esc 取消，确认后拉宽并一次撤销
+  await plan.click(95, 0)
+  await expect(page.getByRole('heading', { name: '单开平开门' })).toBeVisible()
+  const widthInput = page.getByLabel('宽度', { exact: true })
+  await expect(widthInput).toHaveValue('90')
+
+  const endHandle = page.getByLabel('调整门窗宽度（终点侧）')
+  await expect(endHandle).toBeVisible()
+  const endBox = await endHandle.boundingBox()
+  if (!endBox) throw new Error('Missing 2D door width handle')
+  const ex = endBox.x + endBox.width / 2
+  const ey = endBox.y + endBox.height / 2
+
+  await page.mouse.move(ex, ey)
+  await page.mouse.down()
+  await page.mouse.move(ex + 22, ey, { steps: 3 })
+  await expect(page.getByText(/宽 \d+ cm/)).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect(widthInput).toHaveValue('90')
+  await expect(page.getByTitle('撤销 (Ctrl+Z)')).toBeDisabled()
+
+  await page.mouse.move(ex, ey)
+  await page.mouse.down()
+  await page.mouse.move(ex + 22, ey, { steps: 3 })
+  await page.mouse.up()
+  await expect.poll(async () => Number(await widthInput.inputValue())).toBeGreaterThan(100)
+  await page.keyboard.press('Control+z')
+  await expect(widthInput).toHaveValue('90')
+
+  // 2. 选中卧室南窗切到 3D，拖动左侧/起点侧手柄调宽并撤销，再向下拖窗底手柄保持窗顶平齐拉高
+  await plan.click(710, 440)
+  await expect(page.getByRole('heading', { name: '标准平开窗' })).toBeVisible()
+  await expect(widthInput).toHaveValue('170')
+  await page.keyboard.press('3')
+  await expect(page.getByText(/左键拖家具/)).toBeVisible()
+  await renderFrame(page)
+
+  const winWidthHandle = page.getByLabel('调整门窗宽度（终点侧）')
+  await expect(winWidthHandle).toBeVisible()
+  const wBox = await winWidthHandle.boundingBox()
+  if (!wBox) throw new Error('Missing 3D window width handle')
+  const wx = wBox.x + wBox.width / 2
+  const wy = wBox.y + wBox.height / 2
+  await page.mouse.move(wx, wy)
+  await page.mouse.down()
+  await page.mouse.move(wx - 28, wy - 12, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(async () => Number(await widthInput.inputValue())).not.toBe(170)
+  await page.keyboard.press('Control+z')
+  await expect(widthInput).toHaveValue('170')
+  await renderFrame(page)
+
+  const bottomHandle = page.getByLabel('调整窗户底边高度')
+  await expect(bottomHandle).toBeVisible()
+  const bBox = await bottomHandle.boundingBox()
+  if (!bBox) throw new Error('Missing 3D window bottom handle')
+  const bx = bBox.x + bBox.width / 2
+  const by = bBox.y + bBox.height / 2
+  await page.mouse.move(bx, by)
+  await page.mouse.down()
+  await page.mouse.move(bx, by + 28, { steps: 4 })
+  await page.mouse.up()
+
+  const heightInput = page.getByLabel('高度', { exact: true })
+  const sillInput = page.getByLabel('窗台高度', { exact: true })
+  await expect.poll(async () => Number(await heightInput.inputValue())).toBeGreaterThan(155)
+  await expect.poll(async () => Number(await sillInput.inputValue())).toBeLessThan(80)
+  expect(Number(await heightInput.inputValue()) + Number(await sillInput.inputValue())).toBe(235)
+  await page.keyboard.press('Control+z')
+  await expect(heightInput).toHaveValue('145')
+  await expect(sillInput).toHaveValue('90')
+})

@@ -1,3 +1,4 @@
+import { getCatalogItem } from '@traceroom/catalog'
 import {
   type CollinearWallChain,
   type Vec2,
@@ -88,6 +89,25 @@ type OpeningDragState =
       originY: number
       pointerId: number
     }
+  | {
+      mode: 'bottom'
+      opening: Opening
+      geom: WallGeometry
+      anchor: { x: number; y: number; z: number }
+      originY: number
+      pointerId: number
+    }
+  | {
+      mode: 'width'
+      opening: Opening
+      geom: WallGeometry
+      side: 'start' | 'end'
+      originAlong: number
+      planeY: number
+      useWallPlane: boolean
+      cursor: string
+      pointerId: number
+    }
 
 export class PlanEditor {
   private wallDrag: WallDragState | null = null
@@ -137,12 +157,21 @@ export class PlanEditor {
   }
 
   get openingHeightAnchor() {
-    return this.openingDrag?.mode === 'height' ? this.openingDrag.anchor : null
+    if (this.openingDrag?.mode === 'height' || this.openingDrag?.mode === 'bottom') {
+      return this.openingDrag.anchor
+    }
+    return null
+  }
+
+  get openingWidthUseWallPlane() {
+    return this.openingDrag?.mode === 'width' ? this.openingDrag.useWallPlane : false
   }
 
   get dragPlaneY() {
     if (this.wallDrag?.mode === 'plan') return this.wallDrag.planeY
-    if (this.openingDrag?.mode === 'slide') return this.openingDrag.planeY
+    if (this.openingDrag?.mode === 'slide' || this.openingDrag?.mode === 'width') {
+      return this.openingDrag.planeY
+    }
     return 0
   }
 
@@ -419,7 +448,56 @@ export class PlanEditor {
       originY,
       pointerId,
     }
+    this.overlay.activeOpeningHandleId = 'height'
     this.dom.style.cursor = 'ns-resize'
+    this.labels.emitOpeningSelection()
+  }
+
+  beginOpeningBottomDrag3D(
+    opening: Opening,
+    geom: WallGeometry,
+    anchor: { x: number; y: number; z: number },
+    originY: number,
+    pointerId: number,
+  ): void {
+    this.openingDrag = {
+      mode: 'bottom',
+      opening,
+      geom,
+      anchor,
+      originY,
+      pointerId,
+    }
+    this.overlay.activeOpeningHandleId = 'bottom'
+    this.dom.style.cursor = 'ns-resize'
+    this.labels.emitOpeningSelection()
+  }
+
+  beginOpeningWidthDrag(
+    opening: Opening,
+    geom: WallGeometry,
+    side: 'start' | 'end',
+    originAlong: number,
+    planeY: number,
+    useWallPlane: boolean,
+    cursor: string,
+    pointerId: number,
+  ): void {
+    this.lastWallClick = null
+    this.openingDrag = {
+      mode: 'width',
+      opening,
+      geom,
+      side,
+      originAlong,
+      planeY,
+      useWallPlane,
+      cursor,
+      pointerId,
+    }
+    this.overlay.activeOpeningHandleId = side
+    this.dom.style.cursor = cursor
+    this.labels.emitOpeningSelection()
   }
 
   beginWall(pt: Vec2, pointerId: number, shiftKey = false): boolean {
@@ -597,15 +675,69 @@ export class PlanEditor {
     return this.applyOpeningDraft({ ...drag.opening, height: nextHeight }, false, 'ns-resize')
   }
 
-  public cancelOpeningInteraction(): void {
+  moveOpeningBottomPreview(hitY: number | null, fineStep = false): OpeningPreview | null {
+    const drag = this.openingDrag
+    if (!this.scene.doc || !drag || drag.mode !== 'bottom' || hitY === null) return null
+    const delta = hitY - drag.originY
+    if (!this.overlay.openingPreview && Math.abs(delta) < 2) return null
+    const def = getCatalogItem(drag.opening.catalogId)
+    const minH = def?.constraints.minHeight ?? 10
+    const maxH = def?.constraints.maxHeight ?? drag.geom.wall.height
+    const topY = drag.opening.sillHeight + drag.opening.height
+    const step = fineStep ? 1 : 5
+    const maxAllowed = Math.min(maxH, topY)
+    const nextHeight = Math.max(
+      minH,
+      Math.min(maxAllowed, quantize(drag.opening.height - delta, step)),
+    )
+    const nextSill = quantize(Math.max(0, topY - nextHeight), 0.5)
+    return this.applyOpeningDraft(
+      { ...drag.opening, height: nextHeight, sillHeight: nextSill },
+      false,
+      'ns-resize',
+    )
+  }
+
+  moveOpeningWidthPreview(along: number | null, fineStep = false): OpeningPreview | null {
+    const drag = this.openingDrag
+    if (!this.scene.doc || !drag || drag.mode !== 'width' || along === null) return null
+    const delta = along - drag.originAlong
+    if (!this.overlay.openingPreview && Math.abs(delta) < 2) return null
+    const def = getCatalogItem(drag.opening.catalogId)
+    const minW = def?.constraints.minWidth ?? 20
+    const maxW = def?.constraints.maxWidth ?? drag.geom.length
+    const step = fineStep ? 1 : 5
+    const sign = drag.side === 'end' ? 1 : -1
+    const nextWidth = Math.max(
+      minW,
+      Math.min(maxW, quantize(drag.opening.width + sign * delta, step)),
+    )
+    const nextOffset =
+      drag.side === 'end'
+        ? quantize(drag.opening.offsetCm - drag.opening.width / 2 + nextWidth / 2, 0.5)
+        : quantize(drag.opening.offsetCm + drag.opening.width / 2 - nextWidth / 2, 0.5)
+    return this.applyOpeningDraft(
+      { ...drag.opening, width: nextWidth, offsetCm: nextOffset },
+      false,
+      drag.cursor,
+    )
+  }
+
+  public cancelOpeningInteraction(): boolean {
+    const wasDragging = this.openingDrag !== null
     this.openingDrag = null
+    const hadActiveHandle = this.overlay.activeOpeningHandleId !== null
+    this.overlay.activeOpeningHandleId = null
     if (this.overlay.openingPreview) {
       this.overlay.openingPreview = null
       this.callbacks.onOpeningPreviewChange?.(null)
       this.overlay.rebuild(this.scene.doc, this.camera.mode)
       this.labels.emitOpeningSelection()
+    } else if (hadActiveHandle) {
+      this.labels.emitOpeningSelection()
     }
     this.dom.style.cursor = this.overlay.tool === 'select' ? 'default' : 'crosshair'
+    return wasDragging
   }
 
   private applyOpeningDraft(
@@ -654,14 +786,16 @@ export class PlanEditor {
   private commitOpeningResult(original: Opening, result: OpeningPreview | null): void {
     if (!result || result.error) return
     const offsetChanged = result.opening.offsetCm !== original.offsetCm
+    const widthChanged = result.opening.width !== original.width
     const heightChanged = result.opening.height !== original.height
     const sillChanged = result.opening.sillHeight !== original.sillHeight
-    if (!offsetChanged && !heightChanged && !sillChanged) return
+    if (!offsetChanged && !widthChanged && !heightChanged && !sillChanged) return
 
-    if ((heightChanged || sillChanged) && this.callbacks.onOpeningEditCommit) {
+    if ((widthChanged || heightChanged || sillChanged) && this.callbacks.onOpeningEditCommit) {
       const patch: ModifyOpeningInput = {
         openingId: original.id,
         ...(offsetChanged ? { offsetCm: result.opening.offsetCm } : {}),
+        ...(widthChanged ? { width: result.opening.width } : {}),
         ...(heightChanged ? { height: result.opening.height } : {}),
         ...(sillChanged ? { sillHeight: result.opening.sillHeight } : {}),
       }
@@ -705,6 +839,28 @@ export class PlanEditor {
     const result =
       hitY !== null && this.overlay.openingPreview
         ? this.moveOpeningHeightPreview(hitY, fineStep)
+        : this.overlay.openingPreview
+    this.cancelOpeningInteraction()
+    this.commitOpeningResult(original, result)
+  }
+
+  finishOpeningBottomDrag(hitY: number | null, fineStep = false): void {
+    if (this.openingDrag?.mode !== 'bottom') return
+    const original = this.openingDrag.opening
+    const result =
+      hitY !== null && this.overlay.openingPreview
+        ? this.moveOpeningBottomPreview(hitY, fineStep)
+        : this.overlay.openingPreview
+    this.cancelOpeningInteraction()
+    this.commitOpeningResult(original, result)
+  }
+
+  finishOpeningWidthDrag(along: number | null, fineStep = false): void {
+    if (this.openingDrag?.mode !== 'width') return
+    const original = this.openingDrag.opening
+    const result =
+      along !== null && this.overlay.openingPreview
+        ? this.moveOpeningWidthPreview(along, fineStep)
         : this.overlay.openingPreview
     this.cancelOpeningInteraction()
     this.commitOpeningResult(original, result)

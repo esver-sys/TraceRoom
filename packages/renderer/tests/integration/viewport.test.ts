@@ -3,6 +3,7 @@ import {
   createBlankRoomDoc,
   createStarterStudioDoc,
   getCollinearWallIds,
+  getWallGeometry,
 } from '@traceroom/core'
 import { type Camera, Mesh, type Scene, Vector3 } from 'three'
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js'
@@ -598,6 +599,285 @@ describe('TraceRoomViewport', () => {
     expect(onWallGroupEditCommit).toHaveBeenLastCalledWith({
       wallIds: collinearIds,
       height: 310,
+    })
+  })
+
+  it('visually resizes furniture via 2D/3D edge, corner and wall-mounted handles with cancel and host preservation', () => {
+    const engine = new TraceRoomEngine(createBlankRoomDoc())
+    const room = engine.getDigest().rooms[0]
+    const northWallId = room?.walls.find((w) => w.direction === 'N')?.wallId
+    if (!room || !northWallId) throw new Error('missing north wall')
+
+    const sofa = engine.placeAgainstWall({
+      catalogId: 'sofa_3seat',
+      roomId: room.id,
+      wallId: northWallId,
+      align: 'center',
+      dimensions: { width: 200, depth: 90, height: 80 },
+    })
+    const desk = engine.placeAtPosition({
+      catalogId: 'desk',
+      roomId: room.id,
+      x: 250,
+      y: 260,
+      dimensions: { width: 120, depth: 60, height: 75 },
+    })
+    const monitor = engine.placeRelativeTo({
+      catalogId: 'monitor_setup',
+      targetItemId: desk.id,
+      relation: 'on_top_of',
+      align: 'center',
+    })
+    const art = engine.placeAgainstWall({
+      catalogId: 'wall_art',
+      roomId: room.id,
+      wallId: northWallId,
+      align: 'end',
+      offsetCm: 30,
+      dimensions: { width: 90, depth: 4, height: 65 },
+    })
+
+    const onModifyItemCommit = vi.fn()
+    const onItemSelectionChange = vi.fn()
+    const { vp, pointer } = mount(
+      { onModifyItemCommit, onItemSelectionChange },
+      engine.getDocument(),
+    )
+
+    // 1. 2D edge drag on wall-hosted sofa increases depth while keeping the back edge flush with the wall.
+    vp.setSelection(sofa.id)
+    expect(onItemSelectionChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        itemId: sofa.id,
+        resizeHandles: expect.arrayContaining([
+          expect.objectContaining({ id: 'front' }),
+          expect.objectContaining({ id: 'fr' }),
+        ]),
+      }),
+    )
+    const frontHandleY = sofa.transform.y + sofa.dimensions.depth / 2 + 4
+    // Cancel via Esc restores cleanly without committing.
+    pointer('pointerdown', sofa.transform.x, frontHandleY)
+    pointer('pointermove', sofa.transform.x, frontHandleY + 20)
+    vp.cancelItemInteraction()
+    pointer('pointerup', sofa.transform.x, frontHandleY + 20)
+    expect(onModifyItemCommit).not.toHaveBeenCalled()
+
+    // Commit depth increase (+20 cm) with opposite-edge anchoring (+10 cm center shift) preserves wall host.
+    pointer('pointerdown', sofa.transform.x, frontHandleY)
+    pointer('pointermove', sofa.transform.x, frontHandleY + 20)
+    pointer('pointerup', sofa.transform.x, frontHandleY + 20)
+    expect(onModifyItemCommit).toHaveBeenLastCalledWith({
+      itemId: sofa.id,
+      y: sofa.transform.y + 10,
+      dimensions: { depth: 110 },
+    })
+    const resizedSofa = engine.modifyItem(onModifyItemCommit.mock.calls[0]?.[0])
+    expect(resizedSofa.host).toEqual(sofa.host)
+    vp.setDocument(engine.getDocument())
+
+    // 2. 2D corner drag with Shift uses 1 cm fine step on both width and depth.
+    vp.setSelection(desk.id)
+    onModifyItemCommit.mockClear()
+    const deskFrX = desk.transform.x + desk.dimensions.width / 2 + 4
+    const deskFrY = desk.transform.y + desk.dimensions.depth / 2 + 4
+    pointer('pointerdown', deskFrX, deskFrY, { shiftKey: true })
+    pointer('pointermove', deskFrX + 13, deskFrY + 7, { shiftKey: true })
+    pointer('pointerup', deskFrX + 13, deskFrY + 7, { shiftKey: true })
+    expect(onModifyItemCommit).toHaveBeenLastCalledWith({
+      itemId: desk.id,
+      x: desk.transform.x + 6.5,
+      y: desk.transform.y + 3.5,
+      dimensions: { width: 133, depth: 67 },
+    })
+
+    // 3. Surface item resizes symmetrically around its center and clamps within host desk bounds.
+    vp.setSelection(monitor.id)
+    onModifyItemCommit.mockClear()
+    const monFrX = monitor.transform.x + monitor.dimensions.width / 2 + 4
+    const monFrY = monitor.transform.y + monitor.dimensions.depth / 2 + 4
+    pointer('pointerdown', monFrX, monFrY)
+    pointer('pointermove', monFrX + 80, monFrY)
+    pointer('pointerup', monFrX + 80, monFrY)
+    expect(onModifyItemCommit).toHaveBeenLastCalledWith({
+      itemId: monitor.id,
+      dimensions: { width: 100 },
+    })
+
+    // 4. 3D wall-mounted item resizes width via side handle and height via bottom handle (anchored top).
+    vp.setViewMode('3d')
+    vp.setWallCutawayMode('full')
+    frame()
+    vp.setSelection(art.id)
+    onModifyItemCommit.mockClear()
+    const artMidY = art.transform.z + art.dimensions.height / 2
+    const artRightX = art.transform.x + art.dimensions.width / 2 + 4
+    pointer('pointerdown', artRightX, art.transform.y, {}, artMidY)
+    pointer('pointermove', artRightX + 20, art.transform.y, {}, artMidY)
+    pointer('pointerup', artRightX + 20, art.transform.y, {}, artMidY)
+    expect(onModifyItemCommit).toHaveBeenLastCalledWith({
+      itemId: art.id,
+      x: art.transform.x + 10,
+      dimensions: { width: 110 },
+    })
+    const widenedArt = engine.modifyItem(onModifyItemCommit.mock.calls[0]?.[0])
+    expect(widenedArt.host).toEqual(art.host)
+    vp.setDocument(engine.getDocument())
+    vp.setSelection(widenedArt.id)
+
+    onModifyItemCommit.mockClear()
+    pointer(
+      'pointerdown',
+      widenedArt.transform.x,
+      widenedArt.transform.y,
+      {},
+      widenedArt.transform.z,
+    )
+    pointer(
+      'pointermove',
+      widenedArt.transform.x,
+      widenedArt.transform.y,
+      {},
+      widenedArt.transform.z - 20,
+    )
+    pointer(
+      'pointerup',
+      widenedArt.transform.x,
+      widenedArt.transform.y,
+      {},
+      widenedArt.transform.z - 20,
+    )
+    expect(onModifyItemCommit).toHaveBeenLastCalledWith({
+      itemId: widenedArt.id,
+      z: widenedArt.transform.z - 20,
+      dimensions: { height: widenedArt.dimensions.height + 20 },
+    })
+
+    // 5. Locked item hides all resize handles.
+    engine.modifyItem({ itemId: desk.id, locked: true })
+    vp.setDocument(engine.getDocument())
+    vp.setSelection(desk.id)
+    expect(onItemSelectionChange).toHaveBeenLastCalledWith(null)
+  })
+
+  it('visually resizes door and window widths in 2D/3D and window bottom height in 3D with conflict rejection', () => {
+    const doc = createBlankRoomDoc()
+    const door = doc.openings.find((o) => o.catalogId === 'door_single')
+    const win = doc.openings.find((o) => o.catalogId === 'window_standard')
+    if (!door || !win) throw new Error('missing door or window')
+    const winGeom = getWallGeometry(doc, win.wallId)
+    if (!winGeom) throw new Error('missing window wall geom')
+
+    const onOpeningEditCommit = vi.fn()
+    const onOpeningSelectionChange = vi.fn()
+    const { vp, pointer } = mount({ onOpeningEditCommit, onOpeningSelectionChange }, doc)
+
+    // 1. 2D door selection exposes start/end width handles; dragging end anchors start edge.
+    vp.setSelection(null, null, door.id, null)
+    expect(onOpeningSelectionChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        openingId: door.id,
+        widthCm: door.width,
+        resizeHandles: expect.arrayContaining([
+          expect.objectContaining({ id: 'start' }),
+          expect.objectContaining({ id: 'end' }),
+        ]),
+      }),
+    )
+    const endX = door.offsetCm + door.width / 2
+    const startX = door.offsetCm - door.width / 2
+
+    // Esc / cancel discards preview cleanly.
+    pointer('pointerdown', endX, 0)
+    pointer('pointermove', endX + 20, 0)
+    expect(vp.cancelOpeningInteraction()).toBe(true)
+    pointer('pointerup', endX + 20, 0)
+    expect(onOpeningEditCommit).not.toHaveBeenCalled()
+
+    // Drag end handle +20 cm -> width 90 -> 110, offset 95 -> 105.
+    pointer('pointerdown', endX, 0)
+    pointer('pointermove', endX + 20, 0)
+    pointer('pointerup', endX + 20, 0)
+    expect(onOpeningEditCommit).toHaveBeenLastCalledWith({
+      openingId: door.id,
+      offsetCm: 105,
+      width: 110,
+    })
+
+    // Drag with Shift uses 1 cm step.
+    onOpeningEditCommit.mockClear()
+    pointer('pointerdown', endX, 0, { shiftKey: true })
+    pointer('pointermove', endX + 7, 0, { shiftKey: true })
+    pointer('pointerup', endX + 7, 0, { shiftKey: true })
+    expect(onOpeningEditCommit).toHaveBeenLastCalledWith({
+      openingId: door.id,
+      offsetCm: 98.5,
+      width: 97,
+    })
+
+    // Drag start handle beyond maxWidth clamps smoothly to 120 cm.
+    onOpeningEditCommit.mockClear()
+    pointer('pointerdown', startX, 0)
+    pointer('pointermove', startX - 60, 0)
+    pointer('pointerup', startX - 60, 0)
+    expect(onOpeningEditCommit).toHaveBeenLastCalledWith({
+      openingId: door.id,
+      offsetCm: 80,
+      width: 120,
+    })
+
+    // Adding a nearby window on the same wall causes widening the door end handle into it to error & reject.
+    const engine = new TraceRoomEngine(doc)
+    engine.addOpening({
+      wallId: door.wallId,
+      catalogId: 'window_standard',
+      offsetCm: 230,
+      width: 160,
+    })
+    vp.setDocument(engine.getDocument())
+    vp.setSelection(null, null, door.id, null)
+    onOpeningEditCommit.mockClear()
+    pointer('pointerdown', endX, 0)
+    pointer('pointermove', endX + 20, 0)
+    expect(onOpeningSelectionChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ error: expect.stringContaining('重叠') }),
+    )
+    pointer('pointerup', endX + 20, 0)
+    expect(onOpeningEditCommit).not.toHaveBeenCalled()
+
+    // 2. 3D full-wall window: drag end width handle along wall plane, then drag bottom handle down.
+    vp.setDocument(doc)
+    vp.setViewMode('3d')
+    vp.setWallCutawayMode('full')
+    frame()
+    vp.setSelection(null, null, win.id, null)
+    onOpeningEditCommit.mockClear()
+
+    const winMidY = win.sillHeight + win.height / 2
+    const winEndAlong = win.offsetCm + win.width / 2
+    const winEndX = winGeom.start.x + winGeom.tangent.x * winEndAlong
+    const winEndY = winGeom.start.y + winGeom.tangent.y * winEndAlong
+    const winTargetX = winGeom.start.x + winGeom.tangent.x * (winEndAlong + 20)
+    const winTargetY = winGeom.start.y + winGeom.tangent.y * (winEndAlong + 20)
+    pointer('pointerdown', winEndX, winEndY, {}, winMidY)
+    pointer('pointermove', winTargetX, winTargetY, {}, winMidY)
+    pointer('pointerup', winTargetX, winTargetY, {}, winMidY)
+    expect(onOpeningEditCommit).toHaveBeenLastCalledWith({
+      openingId: win.id,
+      offsetCm: win.offsetCm + 10,
+      width: win.width + 20,
+    })
+
+    onOpeningEditCommit.mockClear()
+    const winCx = winGeom.start.x + winGeom.tangent.x * win.offsetCm
+    const winCy = winGeom.start.y + winGeom.tangent.y * win.offsetCm
+    pointer('pointerdown', winCx, winCy, {}, win.sillHeight)
+    pointer('pointermove', winCx, winCy, {}, win.sillHeight - 20)
+    pointer('pointerup', winCx, winCy, {}, win.sillHeight - 20)
+    expect(onOpeningEditCommit).toHaveBeenLastCalledWith({
+      openingId: win.id,
+      height: win.height + 20,
+      sillHeight: win.sillHeight - 20,
     })
   })
 

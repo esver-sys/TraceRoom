@@ -10,6 +10,8 @@ import {
 } from '@traceroom/core'
 import * as THREE from 'three'
 import type { ViewportCamera } from './camera.js'
+import { computeItemResizeHandles } from './item-handles.js'
+import { computeOpeningResizeHandles } from './opening-handles.js'
 import type { ViewportScene } from './scene.js'
 import type { RoomLabelProjection, ViewportCallbacks } from './types.js'
 
@@ -162,14 +164,16 @@ export class ViewportLabels {
 
   emitOpeningSelection(): void {
     const doc = this.scene.doc
-    if (this.camera.mode !== '3d' || !doc) {
+    if (!doc) {
       this.callbacks.onOpeningSelectionChange?.(null)
       return
     }
     const preview = this.scene.overlay.openingPreview
-    const op =
-      preview?.opening ?? doc.openings.find((o) => o.id === this.scene.overlay.selectedOpeningId)
-    if (!op || !op.wallId || this.scene.walls.isWallCutaway(op.wallId)) {
+    // Ignore placement-tool hover previews that do not yet belong to a placed opening.
+    const op = preview?.opening.id
+      ? preview.opening
+      : doc.openings.find((o) => o.id === this.scene.overlay.selectedOpeningId)
+    if (!op || !op.wallId) {
       this.callbacks.onOpeningSelectionChange?.(null)
       return
     }
@@ -179,25 +183,50 @@ export class ViewportLabels {
       return
     }
     this.camera.active.updateMatrixWorld()
-    const cx = geom.start.x + geom.tangent.x * op.offsetCm
-    const cy = geom.start.y + geom.tangent.y * op.offsetCm
-    const topY = op.sillHeight + op.height
-    const v = new THREE.Vector3(cx, topY, cy).project(this.camera.active)
-    if (v.z > 1) {
+    const isCutaway = this.camera.mode === '3d' && this.scene.walls.isWallCutaway(op.wallId)
+    const activeHandleId = this.scene.overlay.activeOpeningHandleId
+    const resizeHandles = computeOpeningResizeHandles(
+      op,
+      geom,
+      this.camera.mode,
+      isCutaway,
+      this.camera.active,
+      this.resolution,
+      activeHandleId,
+    ).map(({ id, kind, pos, label, active }) => ({ id, kind, pos, label, active }))
+
+    let heightHandle: { pos: Vec2; heightCm: number } | undefined
+    if (this.camera.mode === '3d' && !isCutaway) {
+      const cx = geom.start.x + geom.tangent.x * op.offsetCm
+      const cy = geom.start.y + geom.tangent.y * op.offsetCm
+      const topY = op.sillHeight + op.height
+      const v = new THREE.Vector3(cx, topY, cy).project(this.camera.active)
+      if (v.z <= 1) {
+        heightHandle = {
+          pos: {
+            x: ((v.x + 1) * this.resolution.x) / 2,
+            y: ((1 - v.y) * this.resolution.y) / 2,
+          },
+          heightCm: quantize(op.height, 0.1),
+        }
+      }
+    }
+
+    if (!heightHandle && resizeHandles.length === 0) {
       this.callbacks.onOpeningSelectionChange?.(null)
       return
     }
+
     this.callbacks.onOpeningSelectionChange?.({
       openingId: op.id,
-      heightHandle: {
-        pos: {
-          x: ((v.x + 1) * this.resolution.x) / 2,
-          y: ((1 - v.y) * this.resolution.y) / 2,
-        },
-        heightCm: quantize(op.height, 0.1),
-      },
+      ...(heightHandle ? { heightHandle } : {}),
+      resizeHandles,
+      widthCm: quantize(op.width, 0.1),
+      heightCm: quantize(op.height, 0.1),
       sillHeightCm: quantize(op.sillHeight, 0.1),
       isWindow: op.placementType === 'in_wall',
+      resizing: activeHandleId !== null,
+      ...(activeHandleId ? { activeHandleId } : {}),
       error: preview?.error ?? null,
     })
   }
@@ -205,7 +234,7 @@ export class ViewportLabels {
   emitItemSelection(): void {
     const doc = this.scene.doc
     const selectedId = this.scene.overlay.selectedItemId
-    if (this.camera.mode !== '3d' || !doc || !selectedId) {
+    if (!doc || !selectedId) {
       this.callbacks.onItemSelectionChange?.(null)
       return
     }
@@ -215,45 +244,72 @@ export class ViewportLabels {
       return
     }
     const { item } = entry
-    if (item.locked || item.placementType === 'floor_mat' || item.placementType === 'surface') {
+    if (item.locked) {
       this.callbacks.onItemSelectionChange?.(null)
       return
     }
 
-    let mode: 'elevation' | 'height'
-    let valueCm: number
-    if (item.placementType === 'wall_mounted') {
-      mode = 'elevation'
-      valueCm = quantize(item.transform.z, 0.1)
-    } else {
-      const def = getCatalogItem(item.catalogId)
-      if (!def || def.constraints.maxHeight <= def.constraints.minHeight) {
-        this.callbacks.onItemSelectionChange?.(null)
-        return
-      }
-      mode = 'height'
-      valueCm = quantize(item.dimensions.height, 0.1)
-    }
-
-    this.camera.active.updateMatrixWorld()
-    const topY = item.transform.z + item.dimensions.height
-    const v = new THREE.Vector3(item.transform.x, topY, item.transform.y).project(
+    const activeHandleId = this.scene.overlay.activeItemHandleId
+    const resizeHandles = computeItemResizeHandles(
+      item,
+      this.camera.mode,
       this.camera.active,
-    )
-    if (v.z > 1) {
+      this.resolution,
+      activeHandleId,
+    ).map(({ id, kind, pos, label, active }) => ({ id, kind, pos, label, active }))
+
+    let mode: 'elevation' | 'height' | undefined
+    let handle: { pos: Vec2; valueCm: number } | undefined
+
+    if (this.camera.mode === '3d' && item.placementType !== 'floor_mat') {
+      let valueCm: number | undefined
+      if (item.placementType === 'wall_mounted') {
+        mode = 'elevation'
+        valueCm = quantize(item.transform.z, 0.1)
+      } else {
+        const def = getCatalogItem(item.catalogId)
+        if (def && def.constraints.maxHeight > def.constraints.minHeight) {
+          mode = 'height'
+          valueCm = quantize(item.dimensions.height, 0.1)
+        }
+      }
+      if (mode && valueCm !== undefined) {
+        this.camera.active.updateMatrixWorld()
+        const topY = item.transform.z + item.dimensions.height
+        const v = new THREE.Vector3(item.transform.x, topY, item.transform.y).project(
+          this.camera.active,
+        )
+        if (v.z <= 1) {
+          handle = {
+            pos: {
+              x: ((v.x + 1) * this.resolution.x) / 2,
+              y: ((1 - v.y) * this.resolution.y) / 2,
+            },
+            valueCm,
+          }
+        } else {
+          mode = undefined
+        }
+      }
+    }
+
+    if (!handle && resizeHandles.length === 0) {
       this.callbacks.onItemSelectionChange?.(null)
       return
     }
+
     this.callbacks.onItemSelectionChange?.({
       itemId: item.id,
-      mode,
-      handle: {
-        pos: {
-          x: ((v.x + 1) * this.resolution.x) / 2,
-          y: ((1 - v.y) * this.resolution.y) / 2,
-        },
-        valueCm,
+      ...(mode && handle ? { mode, handle } : {}),
+      resizeHandles,
+      dimensions: {
+        width: quantize(item.dimensions.width, 0.1),
+        depth: quantize(item.dimensions.depth, 0.1),
+        height: quantize(item.dimensions.height, 0.1),
       },
+      elevationCm: quantize(item.transform.z, 0.1),
+      resizing: activeHandleId !== null,
+      ...(activeHandleId ? { activeHandleId } : {}),
     })
   }
 }

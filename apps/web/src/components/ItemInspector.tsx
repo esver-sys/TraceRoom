@@ -214,6 +214,10 @@ export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
             </div>
           )
         })}
+        <p className="text-[11px] leading-relaxed text-[#787066]">
+          未锁定时，也可在 2D/3D 画布直接拖动家具边、角或顶部手柄缩放尺寸（默认 5 cm 步进，按住
+          Shift 1 cm 微调，Esc 取消）。
+        </p>
       </div>
 
       {/* Transform & Rotation */}

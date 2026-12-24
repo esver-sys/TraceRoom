@@ -74,7 +74,7 @@ export function RightPanel() {
                 在 2D 平面或 3D
                 白描画布中点击墙体、门窗或家具即可编辑参数：单击选单段墙、双击选整条共线墙、
                 Shift+点击多选墙体；拖墙角支持 0°/45°/90° 吸附（按住 Shift 自由角度），已选墙角 A/B
-                与门窗可在 3D 中直接拖动，家具可按快捷键{' '}
+                与门窗可在 3D 中直接拖动，家具在 2D/3D 中均可拖动边角手柄调大小，按快捷键{' '}
                 <kbd className="rounded border border-[#D4CCB9] bg-[#F4EFE6] px-1">R</kbd> 旋转
                 90°。
               </p>

@@ -15,8 +15,12 @@ import type {
 export type {
   DrawWallPreview,
   InteractionTool,
+  ItemResizeHandleId,
+  ItemResizeHandleProjection,
   ItemSelectionProjection,
   OpeningPreview,
+  OpeningResizeHandleId,
+  OpeningResizeHandleProjection,
   OpeningSelectionProjection,
   RoomLabelProjection,
   ViewMode,
@@ -135,12 +139,12 @@ export class TraceRoomViewport {
     this.plan.cancelWallInteraction()
   }
 
-  public cancelOpeningInteraction(): void {
-    this.plan.cancelOpeningInteraction()
+  public cancelOpeningInteraction(): boolean {
+    return this.plan.cancelOpeningInteraction()
   }
 
-  public cancelItemInteraction(): void {
-    this.pointer.cancelItemInteraction()
+  public cancelItemInteraction(): boolean {
+    return this.pointer.cancelItemInteraction()
   }
 
   public finishWallDrawing(): void {
