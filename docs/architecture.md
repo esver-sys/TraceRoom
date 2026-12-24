@@ -156,7 +156,7 @@ flowchart TD
 
 ## 4. 工程化质量与测试门禁
 
-`pnpm check` 依次运行全量测试、严格类型检查、架构检查、Biome 和生产构建。任何一步失败都会停止。
+`pnpm check:ci` 先运行 `pnpm check`，依次执行包内 Vitest 测试、严格类型检查、架构检查、Biome 和生产构建。全部通过后执行 `pnpm test:browser`，用 Chromium 验证 Web 工作台。
 
 - `pnpm test` 先执行 `pnpm check:tests`，再由 Turbo 调用各包的 Vitest。目录检查会拦截放错位置或命名不符的测试，以及包含测试却未声明 `test` 脚本的包。
 - 单包与全仓分类测试复用根 `vitest.config.ts`，直接解析工作区源码。Turbo 将根 `tsconfig.base.json` 纳入全局缓存依赖，测试任务还跟踪 Vitest 配置。
@@ -182,12 +182,42 @@ flowchart TD
 | 工具状态与互斥选择 | Web 的 `use-studio-store.ts` | `tests/integration/store/use-studio-store.test.ts` |
 | 外部协议与本地桥接 | mcp 的 `server.ts`、`bridge.ts` | `tests/integration/server.test.ts`、`tests/security/bridge.test.ts` |
 
-渲染器测试使用真实的 Three.js 相机、射线和场景对象，模拟画布事件、帧调度、尺寸监听和 WebGL 渲染器。浏览器原生事件与最终像素仍需单独验证。发布前在示范户型选墙、拖动端点、撤销、添加窗户、画 T 型隔墙，再切到 3D 核对洞口和墙面。
+渲染器包内测试使用真实的 Three.js 相机、射线和场景对象，模拟画布事件、帧调度、尺寸监听和 WebGL 渲染器。根目录 Playwright 用例验证浏览器事件、工作台与内核联动，以及最终 WebGL 画面。
 
 `pnpm check:arch` 检查测试目录，并使用 `tsconfig.arch.json` 将仓内导入直接指向源码。生产代码不得依赖测试、测试数据、模拟实现或测试框架。排除构建产物时只匹配工作区输出目录，保留第三方依赖的 `dist/` 入口供依赖分析。
 
-### 4.2 加载和维护
+### 4.2 Playwright 浏览器回归
+
+首次使用或更新 Playwright 后执行 `pnpm test:browser:install`，再运行 `pnpm test:browser`。根配置 `playwright.config.ts` 通过 Turbo 构建 Web 及依赖，允许复用同一版本的构建缓存。测试在 `http://127.0.0.1:4173` 启动独立的 Vite 生产预览，端口占用时直接失败，防止误测已有服务。
+
+| 命令 | 仓库根目录 | 验证内容 |
+| --- | --- | --- |
+| `pnpm test:e2e` | `tests/e2e/plan.spec.ts` | 选墙、取消拖动、撤销重做、门窗编辑、无效操作、T 型分段后的归属 |
+| `pnpm test:e2e` | `tests/e2e/studio.spec.ts` | 家具锁定、IndexedDB 持久化、JSON 导出和重新导入 |
+| `pnpm test:visual` | `tests/visual/viewport.spec.ts` | 示范户型平面、3D 剖切和全高墙、墙角预览、窗户放置与移动、分墙前后画面 |
+
+**测试隔离与定位**
+
+每个用例使用独立的浏览器上下文。`tests/helpers/studio.ts` 监听页面异常和控制台错误，集中处理相机初始取景下的坐标转换。测试通过鼠标、键盘和页面控件编辑，按可见状态和渲染帧同步。例子是在北墙距左端 350 cm 处放窗，在 220 cm 处画隔墙。再次点击原位置，应选中右段上的窗，中心距变为 130 cm，门仍在左段的 95 cm 处。撤销后窗的中心距恢复为 350 cm。
+
+浏览器用例使用 `*.spec.ts`，包内 Vitest 使用 `*.test.ts(x)`。`pnpm check:tests` 检查命名、目录和两组用例是否齐全。`tsconfig.tools.json` 与 Biome 覆盖 Playwright 配置及测试。生产代码禁止导入测试或 Playwright。
+
+**视觉基线**
+
+使用锁文件对应的 Chromium Headless Shell 和 SwiftShader，单进程调度测试，视口为 1580 × 950，像素比为 1。读取 WebGL 画布的 PNG，与 `tests/visual/baselines/` 中的期望图比较。单像素色差阈值为 0.1，最多允许 40 个差异像素。浮动标签、侧栏和提示属于 DOM，不参与画布比对。
+
+1. 默认运行时禁止写入基线，缺失或不匹配都会失败。运行 `pnpm test:report` 查看 HTML 报告。`test-results/` 存放失败页面截图、追踪文件和视觉差异图。
+2. 确认产品有意改变画面后，在 Windows 上用 `pnpm test:visual:update` 更新基线。可追加 `--grep "选墙"` 缩小范围。逐张复核变更，再用 `pnpm test:visual` 验证。
+3. 将期望 PNG 与对应测试一同纳入版本控制。`playwright-report/` 和 `test-results/` 仅用于诊断，已加入 Git 忽略列表。
+
+**自动化与发布边界**
+
+[`browser-tests.yml`](../.github/workflows/browser-tests.yml) 监听推送、拉取请求和手动触发。Windows 运行器使用 Node.js 24 和根 `packageManager` 指定的 pnpm，按锁文件安装依赖和 Chromium 后运行 `pnpm check:ci`。同一事件和分支的新运行会取消旧运行。报告与失败诊断文件保留 7 天。
+
+Vercel 继续独立执行 `pnpm check`。GitHub Actions 的浏览器检查与部署并行，直接推送到 `main` 时，浏览器检查失败不会撤销或阻止 Vercel 发布。
+
+### 4.3 加载和维护
 
 Vite 将 React、Three.js 基础模块和 WebGL 渲染模块独立缓存。这三部分随工作台启动加载。首次访问本地项目或保存时加载存储模块，使用远程 AI 时加载客户端。评估体积时应合计入口和 HTML 中预加载的 JS，并单独记录按需加载文件。
 
-后续优先补充浏览器自动化回归，覆盖墙体拖动取消、选择优先级与 2D/3D 截图。之后按编辑工具拆分视口事件处理，并将左侧栏的项目、体检与素材目录分离。每次拆分先补对应行为测试，再比较构建体积和交互结果。
+后续拆分工作台状态与左侧栏的项目、体检和素材目录时，先补充对应行为测试，再比较构建体积和交互结果。

@@ -28,6 +28,16 @@ for (const dir of testedPackages) {
   if (!manifest.scripts?.test) errors.push(`${dir}/package.json 缺少 test 脚本`)
 }
 
+// Root browser suites use .spec.ts so Vitest never collects Playwright tests.
+const browserSuites = new Set(['e2e', 'visual'])
+for (const file of ts.sys.readDirectory('tests', undefined, ignored, ['**/*'])) {
+  if (!/\.(test|spec)\.[cm]?[jt]sx?$/i.test(file)) continue
+  const match = /^tests\/(e2e|visual)\/.+\.spec\.ts$/.exec(file)
+  if (match?.[1]) browserSuites.delete(match[1])
+  else errors.push(`${file} 应使用 tests/<e2e|visual>/**/*.spec.ts`)
+}
+for (const suite of browserSuites) errors.push(`tests/${suite}/ 缺少 Playwright 用例`)
+
 if (errors.length) {
   console.error(errors.join('\n'))
   process.exitCode = 1
