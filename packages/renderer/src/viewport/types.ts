@@ -27,18 +27,57 @@ export interface WallSelectionProjection {
   error: string | null
 }
 
+export type OpeningResizeHandleId = 'start' | 'end' | 'bottom'
+
+export interface OpeningResizeHandleProjection {
+  id: OpeningResizeHandleId
+  kind: 'width' | 'bottom'
+  pos: Vec2
+  label: string
+  active?: boolean | undefined
+}
+
 export interface OpeningSelectionProjection {
   openingId: string
-  heightHandle: { pos: Vec2; heightCm: number }
+  heightHandle?: { pos: Vec2; heightCm: number } | undefined
+  resizeHandles: OpeningResizeHandleProjection[]
+  widthCm: number
+  heightCm: number
   sillHeightCm: number
   isWindow: boolean
+  resizing?: boolean | undefined
+  activeHandleId?: OpeningResizeHandleId | 'height' | undefined
   error: string | null
+}
+
+export type ItemResizeHandleId =
+  | 'left'
+  | 'right'
+  | 'front'
+  | 'back'
+  | 'fl'
+  | 'fr'
+  | 'bl'
+  | 'br'
+  | 'bottom'
+
+export interface ItemResizeHandleProjection {
+  id: ItemResizeHandleId
+  kind: 'edge' | 'corner' | 'bottom'
+  pos: Vec2
+  label: string
+  active?: boolean | undefined
 }
 
 export interface ItemSelectionProjection {
   itemId: string
-  mode: 'elevation' | 'height'
-  handle: { pos: Vec2; valueCm: number }
+  mode?: 'elevation' | 'height' | undefined
+  handle?: { pos: Vec2; valueCm: number } | undefined
+  resizeHandles: ItemResizeHandleProjection[]
+  dimensions: { width: number; depth: number; height: number }
+  elevationCm: number
+  resizing?: boolean | undefined
+  activeHandleId?: ItemResizeHandleId | 'vertical' | undefined
 }
 
 export interface OpeningPreview {

@@ -128,7 +128,8 @@ export function CanvasStage({ ref }: CanvasStageProps) {
         try {
           s.engine.modifyItem(input)
         } catch (err) {
-          s.showToast(err instanceof Error ? err.message : '家具高度调整失败')
+          viewportRef.current?.setDocument(s.doc)
+          s.showToast(err instanceof Error ? err.message : '家具尺寸调整失败')
         }
       },
       onAddWallCommit: (x1, y1, x2, y2) => {
@@ -215,11 +216,11 @@ export function CanvasStage({ ref }: CanvasStageProps) {
         return
       }
       if (e.key === 'Escape') {
-        viewportRef.current?.cancelItemInteraction()
+        const cancelledItem = viewportRef.current?.cancelItemInteraction() ?? false
+        const cancelledOpening = viewportRef.current?.cancelOpeningInteraction() ?? false
         viewportRef.current?.cancelWallInteraction()
-        viewportRef.current?.cancelOpeningInteraction()
         setTool('select')
-        setSelectedItemId(null)
+        if (!cancelledItem && !cancelledOpening) setSelectedItemId(null)
         return
       }
       if (e.key === '2') {
@@ -289,7 +290,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
           className={`pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-lg border bg-white/95 px-3 py-2 text-xs font-medium tabular-nums text-center whitespace-nowrap shadow-xs ${openingPreview?.error ? 'border-[#C44938] text-[#A83838]' : 'border-[#3D7A68] text-[#2B6251]'}`}
         >
           {measurements
-            ? `${measurements.label}${
+            ? `${measurements.label} · 宽 ${openingPreview?.opening.width} cm${
                 viewMode === '3d' && openingPreview
                   ? ` · 高 ${openingPreview.opening.height} cm${
                       openingPreview.opening.placementType === 'in_wall'
@@ -367,36 +368,87 @@ export function CanvasStage({ ref }: CanvasStageProps) {
 
       {openingSelection && (
         <div className="pointer-events-none absolute inset-0">
-          <span
-            aria-label="调整门窗高度"
-            style={{
-              left: openingSelection.heightHandle.pos.x,
-              top: openingSelection.heightHandle.pos.y,
-            }}
-            className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 bg-white px-2 py-0.5 font-mono text-[11px] font-semibold shadow-sm whitespace-nowrap ${
-              openingSelection.error
-                ? 'border-[#C44938] text-[#A83838]'
-                : 'border-[#347862] text-[#24654F]'
-            }`}
-          >
-            ↕ 高 {openingSelection.heightHandle.heightCm} cm
-            {openingSelection.isWindow ? ` · 窗台 ${openingSelection.sillHeightCm}` : ''}
-          </span>
+          {openingSelection.resizeHandles.map((h) => (
+            <span
+              key={h.id}
+              aria-label={h.label}
+              style={{
+                left: h.pos.x,
+                top: h.pos.y,
+              }}
+              className={`absolute -translate-x-1/2 -translate-y-1/2 size-2.5 rounded-[2px] border-2 shadow-sm transition-transform ${
+                openingSelection.error
+                  ? 'border-[#C44938] bg-[#FDF2F2]'
+                  : h.active
+                    ? 'scale-125 border-[#347862] bg-[#347862]'
+                    : 'border-[#347862] bg-white'
+              }`}
+            />
+          ))}
+          {openingSelection.heightHandle && (
+            <span
+              aria-label="调整门窗高度"
+              style={{
+                left: openingSelection.heightHandle.pos.x,
+                top: openingSelection.heightHandle.pos.y,
+              }}
+              className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 px-2 py-0.5 font-mono text-[11px] font-semibold shadow-sm whitespace-nowrap ${
+                openingSelection.error
+                  ? 'border-[#C44938] bg-white text-[#A83838]'
+                  : openingSelection.activeHandleId === 'height'
+                    ? 'border-[#347862] bg-[#347862] text-white'
+                    : 'border-[#347862] bg-white text-[#24654F]'
+              }`}
+            >
+              ↕ 高 {openingSelection.heightHandle.heightCm} cm
+              {openingSelection.isWindow ? ` · 窗台 ${openingSelection.sillHeightCm}` : ''}
+            </span>
+          )}
         </div>
       )}
 
       {itemSelection && (
         <div className="pointer-events-none absolute inset-0">
-          <span
-            aria-label={itemSelection.mode === 'elevation' ? '调整离地高度' : '调整家具高度'}
-            style={{
-              left: itemSelection.handle.pos.x,
-              top: itemSelection.handle.pos.y,
-            }}
-            className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#347862] bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-[#24654F] shadow-sm whitespace-nowrap"
-          >
-            ↕ {itemSelection.mode === 'elevation' ? '离地' : '高'} {itemSelection.handle.valueCm} cm
-          </span>
+          {itemSelection.resizeHandles.map((h) => (
+            <span
+              key={h.id}
+              aria-label={h.label}
+              style={{
+                left: h.pos.x,
+                top: h.pos.y,
+              }}
+              className={`absolute -translate-x-1/2 -translate-y-1/2 border-2 border-[#347862] shadow-sm transition-transform ${
+                h.kind === 'corner' ? 'size-2.5 rounded-full' : 'size-2.5 rounded-[2px]'
+              } ${h.active ? 'scale-125 bg-[#347862]' : 'bg-white'}`}
+            />
+          ))}
+          {itemSelection.handle && itemSelection.mode && (
+            <span
+              aria-label={itemSelection.mode === 'elevation' ? '调整离地高度' : '调整家具高度'}
+              style={{
+                left: itemSelection.handle.pos.x,
+                top: itemSelection.handle.pos.y,
+              }}
+              className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#347862] px-2 py-0.5 font-mono text-[11px] font-semibold shadow-sm whitespace-nowrap ${
+                itemSelection.activeHandleId === 'vertical'
+                  ? 'bg-[#347862] text-white'
+                  : 'bg-white text-[#24654F]'
+              }`}
+            >
+              ↕ {itemSelection.mode === 'elevation' ? '离地' : '高'} {itemSelection.handle.valueCm}{' '}
+              cm
+            </span>
+          )}
+          {itemSelection.resizing && (
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 rounded-full border border-[#3D7A68] bg-white/95 px-3 py-1 font-mono text-xs font-medium text-[#2B6251] whitespace-nowrap shadow-xs">
+              宽 {itemSelection.dimensions.width} × 深 {itemSelection.dimensions.depth} × 高{' '}
+              {itemSelection.dimensions.height} cm
+              {itemSelection.elevationCm > 0 && ` · 离地 ${itemSelection.elevationCm} cm`}
+              <span className="ml-1.5 font-sans text-[11px] text-[#5B7A6F]">
+                · Shift 1 cm 微调 · Esc 取消
+              </span>
+            </div>
+          )}
         </div>
       )}
 

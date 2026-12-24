@@ -93,8 +93,9 @@ export function OpeningInspector({ opening }: { opening: Opening }) {
         </div>
         {field('offsetCm', `中心距${measurements.start}端墙角`, 0)}
         <p className="text-[11px] text-[#787066]">
-          两侧距离从洞口边缘量到墙角，沿墙拖动可调整；3D
-          全高墙下可直接拖动顶部手柄调高度，上下拖窗体调窗台高度。
+          两侧距离从洞口边缘量到墙角，沿墙拖动可调整位置；在 2D/3D
+          中可拖动门窗左右手柄直接调宽度（默认 5 cm 步进，按住 Shift 1 cm 微调）；3D
+          全高墙下可拖顶部手柄调高度、拖窗户底边或窗体调窗台高度。
         </p>
       </div>
       <div className="space-y-2 rounded-lg border border-[#E2DACB] bg-white p-3">

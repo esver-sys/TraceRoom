@@ -155,17 +155,64 @@ export class ItemLayer {
   }
 
   previewHeight(id: string, height: number): boolean {
+    return this.previewResize(id, { height })
+  }
+
+  previewResize(
+    id: string,
+    patch: {
+      x?: number
+      y?: number
+      z?: number
+      width?: number
+      depth?: number
+      height?: number
+    },
+  ): boolean {
     const entry = this.entries.get(id)
     if (!entry) return false
-    const baseHeight = Math.max(0.5, entry.original.dimensions.height)
-    const nextHeight = quantize(Math.max(1, height), 0.1)
-    entry.group.scale.y = Math.max(0.05, nextHeight / baseHeight)
-    entry.item = { ...entry.item, dimensions: { ...entry.item.dimensions, height: nextHeight } }
+    const orig = entry.original
+    const nextX = patch.x !== undefined ? quantize(patch.x, 0.1) : entry.item.transform.x
+    const nextY = patch.y !== undefined ? quantize(patch.y, 0.1) : entry.item.transform.y
+    const nextZ =
+      patch.z !== undefined ? quantize(Math.max(0, patch.z), 0.1) : entry.item.transform.z
+    const nextW =
+      patch.width !== undefined
+        ? quantize(Math.max(1, patch.width), 0.1)
+        : entry.item.dimensions.width
+    const nextD =
+      patch.depth !== undefined
+        ? quantize(Math.max(1, patch.depth), 0.1)
+        : entry.item.dimensions.depth
+    const nextH =
+      patch.height !== undefined
+        ? quantize(Math.max(0.5, patch.height), 0.1)
+        : entry.item.dimensions.height
+
+    const baseY = orig.placementType === 'floor_mat' ? 0.12 : nextZ
+    entry.group.position.set(nextX, baseY, nextY)
+    entry.group.scale.set(
+      Math.max(0.05, nextW / Math.max(0.5, orig.dimensions.width)),
+      Math.max(0.05, nextH / Math.max(0.2, orig.dimensions.height)),
+      Math.max(0.05, nextD / Math.max(0.5, orig.dimensions.depth)),
+    )
+    entry.item = {
+      ...entry.item,
+      transform: { ...entry.item.transform, x: nextX, y: nextY, z: nextZ },
+      dimensions: { width: nextW, depth: nextD, height: nextH },
+    }
+    const dx = nextX - orig.transform.x
+    const dy = nextY - orig.transform.y
     for (const child of this.entries.values()) {
-      if (child.item.host.type === 'item' && child.item.host.itemId === id) {
-        const childZ = quantize(entry.item.transform.z + nextHeight, 0.1)
-        child.group.position.y = childZ
-        child.item = { ...child.item, transform: { ...child.item.transform, z: childZ } }
+      if (child.original.host.type === 'item' && child.original.host.itemId === id) {
+        const cx = quantize(child.original.transform.x + dx, 0.1)
+        const cy = quantize(child.original.transform.y + dy, 0.1)
+        const cz = quantize(nextZ + nextH, 0.1)
+        child.group.position.set(cx, cz, cy)
+        child.item = {
+          ...child.item,
+          transform: { ...child.item.transform, x: cx, y: cy, z: cz },
+        }
       }
     }
     return true

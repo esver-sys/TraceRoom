@@ -12,7 +12,13 @@ import * as THREE from 'three'
 import { createWideEdges, createWideLineFromSegments, disposeObject3D } from '../materials.js'
 import { CUTAWAY_HEIGHT, type WallLayer } from '../wall-layer.js'
 import type { ItemLayer } from './item-layer.js'
-import type { InteractionTool, OpeningPreview, ViewMode } from './types.js'
+import type {
+  InteractionTool,
+  ItemResizeHandleId,
+  OpeningPreview,
+  OpeningResizeHandleId,
+  ViewMode,
+} from './types.js'
 
 export class OverlayLayer {
   readonly group = new THREE.Group()
@@ -31,9 +37,11 @@ export class OverlayLayer {
     this.selectedWallIds = id ? [id] : []
   }
   selectedOpeningId: string | null = null
+  activeOpeningHandleId: OpeningResizeHandleId | 'height' | null = null
   openingPreview: OpeningPreview | null = null
   private openingOverlay: THREE.Group | null = null
   selectedItemId: string | null = null
+  activeItemHandleId: ItemResizeHandleId | 'vertical' | null = null
   selectedRoomId: string | null = null
   highlightedAddedIds = new Set<string>()
   drawWallStart: Vec2 | null = null
@@ -54,6 +62,7 @@ export class OverlayLayer {
     if (
       this.openingOverlay &&
       previous?.opening.wallId === preview.opening.wallId &&
+      previous.opening.width === preview.opening.width &&
       previous.error === preview.error &&
       (mode === '2d' ||
         (previous.opening.height === preview.opening.height &&

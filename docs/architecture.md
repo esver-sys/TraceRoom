@@ -114,7 +114,7 @@ flowchart TD
 | 模块 | 职责 |
 | --- | --- |
 | `viewport.ts`、`viewport/types.ts` | 公开方法与回调类型、WebGL 画布、帧循环、尺寸监听和销毁 |
-| `viewport/camera.ts`、`viewport/labels.ts` | 双相机取景、平移、缩放、环绕和插值，将房间名称、面积及墙端点投影到屏幕 |
+| `viewport/camera.ts`、`viewport/labels.ts`、`viewport/item-handles.ts`、`viewport/opening-handles.ts` | 双相机取景、平移、缩放、环绕和插值，将房间名称、面积、墙端点、门窗与家具缩放手柄投影到屏幕 |
 | `viewport/pointer.ts` | 绑定与解绑事件，计算拾取射线，分发手势，区分家具拖动、房间点选和视角操作 |
 | `viewport/plan-editor.ts`、`plan-interaction.ts` | 画墙吸附、角点与墙身拖动、门窗放置和移动。拾取与拖动投影保留为独立几何函数 |
 | `viewport/scene.ts` | 组合图层，按相机方向联动墙身、角柱、壁挂物品和日光可见性，更新宽线分辨率 |
@@ -124,7 +124,7 @@ flowchart TD
 
 **交互与提交**
 
-在 2D 选择模式下，依次检查已选墙端点、门窗、家具、墙身和房间；在 3D 选择模式下，优先检查已选墙体、门窗与家具的投影高度手柄（`↕`）以及墙体端点 `A/B` 和已选门窗，未拖动的点击按深度依次拾取家具、门窗、墙体和房间，拖动未选墙体或地面仍触发 3D 环绕视角。墙体支持单击选中单段、双击选中整条共线墙链及 `Shift+点击` 增减多选，工作台属性栏也提供单段与共线整选切换。3D 垂直调高基于过手柄的竖直平面（窗户本体支持在墙体竖直平面内同时平移与调窗台高度），拖动期间仅更新预览，松手提交一次，Esc 恢复原状。画墙支持连续折线绘制与回到起点/接入已有墙体时自动闭合，画墙与角点拖动均提供 0°/45°/90° 角度吸附（按住 Shift 解除吸附）。以拖动墙身为例，`pointer.ts` 将屏幕坐标投到对应编辑高度平面，`plan-editor.ts` 调用内核的 `previewWallEdit()` 或 `previewWallGroupEdit()`。预览期间保留原场景，只在叠加层绘制受影响的墙段与门窗，并同步尺寸和面积。松开时按最终位置校验，通过后触发 `onWallEditCommit` 或 `onWallGroupEditCommit`。工作台调用 `TraceRoomEngine.modifyWall()` / `modifyWalls()`，再用 `setDocument()` 同步结果。取消或校验失败时清除预览，不写入历史。
+在 2D 选择模式下，依次检查已选家具缩放手柄、已选门窗宽度手柄、已选墙端点、门窗、家具、墙身和房间；在 3D 选择模式下，优先检查已选墙体、门窗与家具的投影高度手柄（`↕`）、已选门窗的左右宽/窗底手柄、已选家具的边/角/挂件缩放手柄以及墙体端点 `A/B` 和已选门窗，未拖动的点击按深度依次拾取家具、门窗、墙体和房间，拖动未选墙体或地面仍触发 3D 环绕视角。墙体支持单击选中单段、双击选中整条共线墙链及 `Shift+点击` 增减多选，工作台属性栏也提供单段与共线整选切换。门窗缩放复用 `opening-handles.ts` 与 `resolveOpening()` 实时校验，在 2D/3D 拖动左右手柄固定对侧边调宽，在 3D 全高墙拖动顶/底手柄调高与固定窗顶调窗台，冲突或超界时以红框提示不提交。家具缩放统一复用 `item-handles.ts` 投影控制点与 `ItemLayer.previewResize()` 实时预览（落地与靠墙家具固定对边/对角，台面物品居中并限制在宿主台面内，挂件支持左右拉宽与 3D 底边固定顶边调高），松手通过 `onModifyItemCommit` 一次提交并重建精确参数化几何体。3D 垂直调高基于过手柄的竖直平面（窗户本体支持在墙体竖直平面内同时平移与调窗台高度），拖动期间仅更新预览，松手提交一次，Esc 恢复原状。画墙支持连续折线绘制与回到起点/接入已有墙体时自动闭合，画墙与角点拖动均提供 0°/45°/90° 角度吸附（按住 Shift 解除吸附）。以拖动墙身为例，`pointer.ts` 将屏幕坐标投到对应编辑高度平面，`plan-editor.ts` 调用内核的 `previewWallEdit()` 或 `previewWallGroupEdit()`。预览期间保留原场景，只在叠加层绘制受影响的墙段与门窗，并同步尺寸和面积。松开时按最终位置校验，通过后触发 `onWallEditCommit` 或 `onWallGroupEditCommit`。工作台调用 `TraceRoomEngine.modifyWall()` / `modifyWalls()`，再用 `setDocument()` 同步结果。取消或校验失败时清除预览，不写入历史。
 
 **渲染与资源管理**
 
