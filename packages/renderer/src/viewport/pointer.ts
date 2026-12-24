@@ -46,6 +46,8 @@ export class ViewportPointer {
       ((e.clientX - rect.left) / rect.width) * 2 - 1,
       -((e.clientY - rect.top) / rect.height) * 2 + 1,
     )
+    this.camera.active.updateMatrixWorld()
+    this.scene.scene.updateMatrixWorld()
     this.raycaster.setFromCamera(ndc, this.camera.active)
     const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -y)
     const hit = new THREE.Vector3()

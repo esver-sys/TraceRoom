@@ -352,7 +352,8 @@ describe('TraceRoomViewport', () => {
       corner: { id: expect.any(String), x: -40, y: 0 },
     })
 
-    // Clicking a 3D door selects it, and dragging the selected door slides it along the wall.
+    // Clicking a 3D door selects it even right after a document rebuild before the next frame.
+    vp.setDocument(doc)
     pointer('pointerdown', 95, 0, {}, 100)
     pointer('pointerup', 95, 0, {}, 100)
     expect(onSelectOpening).toHaveBeenCalledWith(door.id)

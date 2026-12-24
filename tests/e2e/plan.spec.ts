@@ -1,4 +1,11 @@
-import { drawPartition, expect, openPlan, startWindow, test } from '../helpers/studio.js'
+import {
+  drawPartition,
+  expect,
+  openPlan,
+  renderFrame,
+  startWindow,
+  test,
+} from '../helpers/studio.js'
 
 test('墙角拖动可取消，确认后可撤销、重做并精调厚度', async ({ page }) => {
   const plan = await openPlan(page)
@@ -166,9 +173,11 @@ test('3D 视图支持点选并编辑墙体和门窗，且切换 2D/3D 保留选�
   await plan.click(310, 0)
   await expect(page.getByText('墙体尺寸（cm）')).toBeVisible()
 
-  // 切回 3D 后保留墙体选中并显示 3D 端点 A/B
+  // 切回 3D 后等待视图与投影刷新，保留墙体选中并显示 3D 端点 A/B
   await page.keyboard.press('3')
+  await expect(page.getByText(/左键拖家具/)).toBeVisible()
   await expect(page.getByText('墙体尺寸（cm）')).toBeVisible()
+  await renderFrame(page)
   const handleA = page.getByText('A', { exact: true })
   const handleB = page.getByText('B', { exact: true })
   await expect(handleA).toBeVisible()
@@ -180,6 +189,7 @@ test('3D 视图支持点选并编辑墙体和门窗，且切换 2D/3D 保留选�
   const ay = boxA.y + boxA.height / 2
   const bx = boxB.x + boxB.width / 2
   const by = boxB.y + boxB.height / 2
+  expect(Math.abs(by - ay)).toBeGreaterThan(20)
 
   // 取消选中后，直接在 3D 画布上点击该墙体应重新选中，并支持编辑厚度与拖动 3D 端点 A
   await page.keyboard.press('Escape')
@@ -192,6 +202,7 @@ test('3D 视图支持点选并编辑墙体和门窗，且切换 2D/3D 保留选�
   await thickness.fill('22')
   await thickness.press('Enter')
   await expect(thickness).toHaveValue('22')
+  await renderFrame(page)
 
   const length = page.getByLabel('长度 A → B')
   await page.mouse.move(ax, ay)
@@ -202,7 +213,7 @@ test('3D 视图支持点选并编辑墙体和门窗，且切换 2D/3D 保留选�
   await page.keyboard.press('Control+z')
   await expect(length).toHaveValue('520')
 
-  // 在 3D 画布上直接点击北墙单开门门扇中部，打开门窗属性面板并修改宽度与撤销
+  // 撤销重建场景后直接点击北墙单开门门扇中部，应稳定命中门窗并支持修改宽度与撤销
   const doorClickX = ax + (bx - ax) * 0.165
   const doorClickY = ay + (by - ay) * 0.165 + 125
   await page.mouse.click(doorClickX, doorClickY)
