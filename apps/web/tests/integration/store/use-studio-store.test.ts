@@ -29,7 +29,7 @@ describe('Studio selection and editing', () => {
     expect(state().selectedOpeningId).toBeNull()
   })
 
-  it('exits constrained placement and clears wall selection on a 3D switch', () => {
+  it('exits constrained placement while preserving wall and opening selection on a 3D switch', () => {
     state().setSelectedWallId(wall.id)
     state().setTool({ catalogId: 'window_standard', wallId: wall.id })
     expect(state()).toMatchObject({
@@ -42,7 +42,10 @@ describe('Studio selection and editing', () => {
     state().setViewMode('2d')
     state().setSelectedWallId(wall.id)
     state().setViewMode('3d')
-    expect(state().selectedWallId).toBeNull()
+    expect(state().selectedWallId).toBe(wall.id)
+    state().setSelectedOpeningId(opening.id)
+    state().setViewMode('2d')
+    expect(state().selectedOpeningId).toBe(opening.id)
   })
 
   it('refreshes areas and clears obsolete selections on engine changes', () => {

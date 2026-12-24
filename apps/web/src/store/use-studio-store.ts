@@ -179,12 +179,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
       })
     },
 
-    setViewMode: (viewMode) =>
-      set(
-        viewMode === '3d'
-          ? { viewMode, tool: 'select', selectedWallId: null, selectedOpeningId: null }
-          : { viewMode },
-      ),
+    setViewMode: (viewMode) => set(viewMode === '3d' ? { viewMode, tool: 'select' } : { viewMode }),
     setWallCutawayMode: (wallCutawayMode) => set({ wallCutawayMode }),
     setTool: (tool) =>
       set(

@@ -101,10 +101,22 @@ export class ItemLayer {
     return item.colors[slot] ?? item.colors.primary ?? palette.wallFill
   }
 
-  pick(raycaster: THREE.Raycaster): string | null {
+  pickHit(raycaster: THREE.Raycaster): { id: string; distance: number } | null {
     const hits = raycaster.intersectObjects(this.group.children, true)
-    const hit = hits.find((h) => h.object.visible && h.object.userData.itemId)
-    return hit ? String(hit.object.userData.itemId) : null
+    const hit = hits.find((h) => {
+      if (!h.object.userData.itemId) return false
+      let cur: THREE.Object3D | null = h.object
+      while (cur) {
+        if (!cur.visible) return false
+        cur = cur.parent
+      }
+      return true
+    })
+    return hit ? { id: String(hit.object.userData.itemId), distance: hit.distance } : null
+  }
+
+  pick(raycaster: THREE.Raycaster): string | null {
+    return this.pickHit(raycaster)?.id ?? null
   }
 
   // Only move render entries. The host application commits the final position on release.

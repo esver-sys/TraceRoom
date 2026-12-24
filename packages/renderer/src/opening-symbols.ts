@@ -25,6 +25,7 @@ export class OpeningSymbols {
     })
     const opGroup = new THREE.Group()
     opGroup.position.set(op.offsetCm, op.sillHeight, 0)
+    opGroup.userData.openingId = op.id
     for (const part of parts) {
       const box = new THREE.BoxGeometry(part.width, part.height, part.depth)
       const color =
@@ -33,6 +34,7 @@ export class OpeningSymbols {
           : def.defaultColors.primary
       const mesh = new THREE.Mesh(box, createThreeToneMaterial(color, 1))
       mesh.position.set(part.x, part.z + part.height / 2, part.y)
+      mesh.userData.openingId = op.id
       const edges = createWideEdges(
         box,
         part.edgeLevel === 'primary' ? palette.primaryLine : palette.detailLine,
@@ -58,10 +60,21 @@ export class OpeningSymbols {
       const glass = new THREE.Mesh(glassGeom, glassMat)
       glass.position.set(0, op.height / 2, 0)
       glass.renderOrder = 3
+      glass.userData.openingId = op.id
       opGroup.add(glass)
     }
 
     wallLocalGroup.add(opGroup)
+  }
+
+  public addDoorSwingArcLocal(
+    wallLocalGroup: THREE.Group,
+    op: Opening,
+    wallThickness: number,
+    palette: ThemePalette,
+  ): void {
+    if (op.catalogId !== 'door_single') return
+    this.addDoorPlanSymbolLocal(wallLocalGroup, op, wallThickness, palette, 0.25, false)
   }
 
   public addCutawayOpeningSymbol(
@@ -78,7 +91,9 @@ export class OpeningSymbols {
       const sillH = 6
       const sillGeom = new THREE.BoxGeometry(op.width, sillH, wallThickness - 2)
       sillGeom.translate(op.offsetCm, sillH / 2, 0)
-      wallLocalGroup.add(new THREE.Mesh(sillGeom, createThreeToneMaterial('#E3EFF4', 1)))
+      const sillMesh = new THREE.Mesh(sillGeom, createThreeToneMaterial('#E3EFF4', 1))
+      sillMesh.userData.openingId = op.id
+      wallLocalGroup.add(sillMesh)
       const verts = [
         s,
         sillH + 0.08,

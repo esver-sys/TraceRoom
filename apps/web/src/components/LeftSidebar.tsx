@@ -184,7 +184,9 @@ export function LeftSidebar() {
           type="button"
           onClick={() => {
             setTool('draw_wall')
-            showToast('已切至 2D 画墙模式：点击起点与终点即可绘制墙体，Esc 退出')
+            showToast(
+              '已切至 2D 画墙模式：连续点击绘制折线并自动闭合，双击终点、右键或按 Enter 结束，Esc 退出',
+            )
           }}
           className={`flex-1 flex items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition ${
             tool === 'draw_wall'

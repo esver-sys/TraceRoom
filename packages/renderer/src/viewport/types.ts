@@ -13,6 +13,8 @@ export interface WallSelectionProjection {
   end: Vec2
   label: Vec2
   lengthCm: number
+  angleDeg?: number | undefined
+  snapped?: boolean | undefined
   error: string | null
 }
 
@@ -34,6 +36,8 @@ export interface DrawWallPreview {
   start: Vec2
   end: Vec2
   lengthCm: number
+  chained?: boolean | undefined
+  closing?: boolean | undefined
 }
 
 export interface ViewportCallbacks {
@@ -47,7 +51,7 @@ export interface ViewportCallbacks {
   onSelectItem?: (itemId: string | null) => void
   onSelectRoom?: (roomId: string | null) => void
   onMoveItemCommit?: (itemId: string, x: number, y: number) => void
-  onAddWallCommit?: (x1: number, y1: number, x2: number, y2: number) => void
+  onAddWallCommit?: (x1: number, y1: number, x2: number, y2: number) => boolean | undefined
   onRoomLabelsChange?: (labels: RoomLabelProjection[]) => void
   onDrawPreviewChange?: (preview: DrawWallPreview | null) => void
 }

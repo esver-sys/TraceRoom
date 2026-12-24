@@ -1,18 +1,26 @@
-import { type Vec2, quantize } from '@traceroom/core'
+import { type Vec2, type WallGeometry, quantize } from '@traceroom/core'
 import * as THREE from 'three'
+import { CUTAWAY_HEIGHT } from '../wall-layer.js'
 import type { ViewportCamera } from './camera.js'
+import type { ViewportLabels } from './labels.js'
 import type { PlanEditor } from './plan-editor.js'
 import type { ViewportScene } from './scene.js'
 import type { ViewportCallbacks } from './types.js'
 
+type Pending3DPick =
+  | { kind: 'opening'; id: string }
+  | { kind: 'wall'; id: string }
+  | { kind: 'room'; id: string | null }
+
 export class ViewportPointer {
   private readonly raycaster = new THREE.Raycaster()
-  private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
   private isPanning = false
+  private panMoved = false
+  private panButton = -1
   private isOrbiting = false
   private orbitMoved = false
   private orbitStartClient = new THREE.Vector2()
-  private pendingFloorRoomId: string | null = null
+  private pending3DPick: Pending3DPick | null = null
   private panStartClient = new THREE.Vector2()
   private draggingItemId: string | null = null
   private dragOffset = new THREE.Vector2()
@@ -25,29 +33,87 @@ export class ViewportPointer {
     private readonly scene: ViewportScene,
     private readonly camera: ViewportCamera,
     private readonly plan: PlanEditor,
+    private readonly labels: ViewportLabels,
     private readonly callbacks: ViewportCallbacks,
   ) {
     this.overlay = scene.overlay
   }
 
   // Furniture, floor and plan picking share the same ray for a pointer event.
-  private castPointer(e: PointerEvent): Vec2 | null {
+  private castPointerAtY(e: PointerEvent, y = 0): Vec2 | null {
     const rect = this.dom.getBoundingClientRect()
     const ndc = new THREE.Vector2(
       ((e.clientX - rect.left) / rect.width) * 2 - 1,
       -((e.clientY - rect.top) / rect.height) * 2 + 1,
     )
     this.raycaster.setFromCamera(ndc, this.camera.active)
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -y)
     const hit = new THREE.Vector3()
-    if (!this.raycaster.ray.intersectPlane(this.groundPlane, hit)) return null
+    if (!this.raycaster.ray.intersectPlane(plane, hit)) return null
     return { x: hit.x, y: hit.z }
   }
 
+  private castPointer(e: PointerEvent): Vec2 | null {
+    return this.castPointerAtY(e, 0)
+  }
+
+  private pickSelectedWallHandle3D(
+    e: PointerEvent,
+  ): { geom: WallGeometry; corner: WallGeometry['start']; planeY: number } | null {
+    const wallId = this.overlay.selectedWallId
+    if (!wallId) return null
+    const geom = this.scene.walls.entries.find((entry) => entry.wallId === wallId)?.geom
+    if (!geom) return null
+    const rect = this.dom.getBoundingClientRect()
+    const localX = e.clientX - rect.left
+    const localY = e.clientY - rect.top
+    const planeY = this.scene.walls.getWallDisplayHeight(wallId, geom.wall.height)
+    this.camera.active.updateMatrixWorld()
+
+    let best: { corner: WallGeometry['start']; distPx: number } | null = null
+    for (const corner of [geom.start, geom.end]) {
+      const v = new THREE.Vector3(corner.x, planeY, corner.y).project(this.camera.active)
+      if (v.z > 1) continue
+      const sx = ((v.x + 1) * rect.width) / 2
+      const sy = ((1 - v.y) * rect.height) / 2
+      const d = Math.hypot(localX - sx, localY - sy)
+      if (d <= 14 && (!best || d < best.distPx)) {
+        best = { corner, distPx: d }
+      }
+    }
+    return best ? { geom, corner: best.corner, planeY } : null
+  }
+
+  private selectWall(id: string): void {
+    this.overlay.selectedWallId = id
+    this.overlay.selectedOpeningId = null
+    this.overlay.selectedItemId = null
+    this.overlay.selectedRoomId = null
+    this.callbacks.onSelectWall?.(id)
+    this.labels.emitWallSelection()
+    this.overlay.rebuild(this.scene.doc, this.camera.mode)
+  }
+
+  private selectOpening(id: string): void {
+    const hadWall = this.overlay.selectedWallId !== null
+    this.overlay.selectedWallId = null
+    this.overlay.selectedOpeningId = id
+    this.overlay.selectedItemId = null
+    this.overlay.selectedRoomId = null
+    this.callbacks.onSelectOpening?.(id)
+    if (hadWall) this.labels.emitWallSelection()
+    this.overlay.rebuild(this.scene.doc, this.camera.mode)
+  }
+
   private selectRoom(id: string | null): void {
+    const hadWall = this.overlay.selectedWallId !== null
+    this.overlay.selectedWallId = null
+    this.overlay.selectedOpeningId = null
     this.overlay.selectedItemId = null
     this.overlay.selectedRoomId = id
     this.callbacks.onSelectItem?.(null)
     this.callbacks.onSelectRoom?.(id)
+    if (hadWall) this.labels.emitWallSelection()
     this.overlay.rebuild(this.scene.doc, this.camera.mode)
   }
 
@@ -60,6 +126,8 @@ export class ViewportPointer {
     if (e.button === 1 || e.button === 2 || (e.button === 0 && e.altKey)) {
       this.plan.cancelOpeningInteraction()
       this.isPanning = true
+      this.panMoved = false
+      this.panButton = e.button
       this.panStartClient.set(e.clientX, e.clientY)
       this.camera.startPan()
       dom.style.cursor = 'grabbing'
@@ -74,13 +142,61 @@ export class ViewportPointer {
     }
     if (this.camera.mode === '2d' && (!pt || this.plan.beginEdit(pt, e.pointerId))) return
 
-    const itemId = this.scene.items.pick(this.raycaster)
-    if (itemId !== null) {
+    if (this.camera.mode === '3d') {
+      const handleHit = this.pickSelectedWallHandle3D(e)
+      if (handleHit) {
+        const pt3d = this.castPointerAtY(e, handleHit.planeY)
+        if (pt3d) {
+          this.plan.beginCornerDrag3D(
+            handleHit.geom,
+            handleHit.corner,
+            pt3d,
+            e.pointerId,
+            handleHit.planeY,
+          )
+          return
+        }
+      }
+    }
+
+    const itemHit = this.scene.items.pickHit(this.raycaster)
+    const wallOrOpeningHit =
+      this.camera.mode === '3d'
+        ? this.scene.walls.pick3D(this.raycaster, this.scene.doc?.openings ?? [], pt)
+        : null
+
+    if (
+      this.camera.mode === '3d' &&
+      wallOrOpeningHit?.kind === 'opening' &&
+      wallOrOpeningHit.id === this.overlay.selectedOpeningId &&
+      (!itemHit || wallOrOpeningHit.distance <= itemHit.distance + 2)
+    ) {
+      const op = this.scene.doc?.openings.find((o) => o.id === wallOrOpeningHit.id)
+      const geom = op
+        ? this.scene.walls.entries.find((entry) => entry.wallId === op.wallId)?.geom
+        : undefined
+      if (op && geom) {
+        const isCutaway = this.scene.walls.isWallCutaway(op.wallId)
+        const dragY = isCutaway ? CUTAWAY_HEIGHT / 2 : op.sillHeight + op.height / 2
+        const pt3d = this.castPointerAtY(e, dragY)
+        if (pt3d) {
+          this.plan.beginOpeningDrag3D(op, geom, pt3d, e.pointerId, dragY)
+          return
+        }
+      }
+    }
+
+    if (itemHit !== null && (!wallOrOpeningHit || itemHit.distance <= wallOrOpeningHit.distance)) {
+      const itemId = itemHit.id
       const entry = this.scene.items.entries.get(itemId)
+      const hadWall = this.overlay.selectedWallId !== null
+      this.overlay.selectedWallId = null
+      this.overlay.selectedOpeningId = null
       this.overlay.selectedItemId = itemId
       this.overlay.selectedRoomId = null
       this.callbacks.onSelectItem?.(itemId)
       this.callbacks.onSelectRoom?.(null)
+      if (hadWall) this.labels.emitWallSelection()
       this.overlay.rebuild(this.scene.doc, this.camera.mode)
 
       if (pt && entry && !entry.item.locked && entry.item.placementType !== 'surface') {
@@ -95,14 +211,16 @@ export class ViewportPointer {
 
     if (this.camera.mode === '2d' && pt && this.plan.beginWall(pt, e.pointerId)) return
 
-    // 3D clicks select a room on release so dragging the floor can orbit.
+    // 3D clicks select walls, openings or rooms on release so dragging can orbit freely.
     const clickedRoomId = this.scene.floors.pickRoom(this.raycaster)
     if (this.camera.mode === '3d') {
       this.isOrbiting = true
       this.orbitMoved = false
       this.orbitStartClient.set(e.clientX, e.clientY)
       this.camera.startOrbit()
-      this.pendingFloorRoomId = clickedRoomId
+      this.pending3DPick = wallOrOpeningHit
+        ? { kind: wallOrOpeningHit.kind, id: wallOrOpeningHit.id }
+        : { kind: 'room', id: clickedRoomId }
       dom.style.cursor = 'grab'
       return
     }
@@ -113,7 +231,11 @@ export class ViewportPointer {
     const owner = this.plan.activePointerId
     if (owner !== undefined && e.pointerId !== owner) return
     if (this.plan.draggingWall) {
-      this.plan.moveWallPreview(this.castPointer(e))
+      this.plan.moveWallPreview(this.castPointerAtY(e, this.plan.dragPlaneY), e.shiftKey)
+      return
+    }
+    if (this.plan.draggingOpening) {
+      this.plan.moveOpeningPreview(this.castPointerAtY(e, this.plan.dragPlaneY))
       return
     }
     if (this.isOrbiting && this.camera.mode === '3d') {
@@ -130,6 +252,7 @@ export class ViewportPointer {
     if (this.isPanning) {
       const dx = e.clientX - this.panStartClient.x
       const dy = e.clientY - this.panStartClient.y
+      if (Math.hypot(dx, dy) > 3) this.panMoved = true
       this.camera.pan(dx, dy)
       return
     }
@@ -154,6 +277,23 @@ export class ViewportPointer {
       this.dragMoved =
         Math.abs(nx - this.dragOriginalPos.x) > 1 || Math.abs(ny - this.dragOriginalPos.y) > 1
       this.overlay.rebuild(this.scene.doc, this.camera.mode)
+      return
+    }
+
+    if (this.camera.mode === '3d') {
+      if (this.pickSelectedWallHandle3D(e)) {
+        this.dom.style.cursor = 'grab'
+        return
+      }
+      const pt = this.castPointer(e)
+      const hit = this.scene.walls.pick3D(this.raycaster, this.scene.doc?.openings ?? [], pt)
+      if (hit?.kind === 'opening' && hit.id === this.overlay.selectedOpeningId) {
+        this.dom.style.cursor = 'grab'
+      } else if (hit) {
+        this.dom.style.cursor = 'pointer'
+      } else {
+        this.dom.style.cursor = 'default'
+      }
     }
   }
 
@@ -164,23 +304,33 @@ export class ViewportPointer {
     }
 
     if (this.plan.activePointerId === e.pointerId) {
-      this.plan.finishDrag(this.castPointer(e))
+      this.plan.finishDrag(this.castPointerAtY(e, this.plan.dragPlaneY), e.shiftKey)
       return
     }
 
     if (this.isOrbiting) {
       const wasClick = !this.orbitMoved
-      const roomId = this.pendingFloorRoomId
+      const pick = this.pending3DPick
       this.isOrbiting = false
       this.orbitMoved = false
-      this.pendingFloorRoomId = null
+      this.pending3DPick = null
       dom.style.cursor = this.overlay.tool === 'draw_wall' ? 'crosshair' : 'default'
-      if (wasClick) this.selectRoom(roomId)
+      if (wasClick && pick) {
+        if (pick.kind === 'opening') this.selectOpening(pick.id)
+        else if (pick.kind === 'wall') this.selectWall(pick.id)
+        else this.selectRoom(pick.id)
+      }
     }
 
     if (this.isPanning) {
+      const wasRightClick = this.panButton === 2 && !this.panMoved
       this.isPanning = false
+      this.panMoved = false
+      this.panButton = -1
       dom.style.cursor = this.overlay.tool === 'select' ? 'default' : 'crosshair'
+      if (wasRightClick && this.plan.isDrawingChain) {
+        this.plan.finishDrawChain()
+      }
     }
 
     if (this.draggingItemId) {
