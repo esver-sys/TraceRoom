@@ -311,6 +311,7 @@ export const PlaceRelativeToInputSchema = z.object({
 export type PlaceRelativeToInput = z.input<typeof PlaceRelativeToInputSchema>
 
 export const PlaceAtPositionInputSchema = z.object({
+  surfaceHostId: z.string().min(1).optional(),
   catalogId: z.string().min(1),
   roomId: z.string().min(1).optional(),
   x: z.number().finite(),

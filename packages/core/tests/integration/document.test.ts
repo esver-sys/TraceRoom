@@ -54,10 +54,27 @@ describe('Scene documents', () => {
     expect(engine.updateRoomStyle({ roomId: 'missing', name: 'absent' })).toBe(false)
     engine.setTheme(before.meta.theme)
     engine.setTitle('   ')
+    engine.setTitle(before.meta.title)
     expect(engine.getDocument()).toEqual(before)
     expect(engine.getRevision()).toBe(1)
     expect(engine.canUndo()).toBe(false)
     expect(notify).not.toHaveBeenCalled()
+
+    const roomEngine = new TraceRoomEngine(createBlankRoomDoc())
+    const room = roomEngine.getDocument().floorplan.rooms[0]
+    if (!room) throw new Error('Expected room')
+    const rev = roomEngine.getRevision()
+    expect(
+      roomEngine.updateRoomStyle({
+        roomId: room.id,
+        name: `  ${room.name}  `,
+        role: room.role,
+        floorColor: room.floorColor,
+        floorPattern: room.floorPattern,
+      }),
+    ).toBe(true)
+    expect(roomEngine.getRevision()).toBe(rev)
+    expect(roomEngine.canUndo()).toBe(false)
   })
 
   it('publishes quantized daylight changes immediately without adding a history entry', () => {

@@ -12,9 +12,15 @@ import {
   type SceneDocument,
   type SceneItem,
 } from '@traceroom/schema'
-import { frontVectorToRotationDeg, localToWorld2D, normalizeAngleDeg, quantize } from '../math.js'
-import { findRoomContainingPoint, getWallRoomSide } from '../topology.js'
-import { syncSurfaceChildren } from '../walls.js'
+import {
+  EPSILON,
+  frontVectorToRotationDeg,
+  localToWorld2D,
+  normalizeAngleDeg,
+  quantize,
+} from '../math.js'
+import { findRoomContainingPoint, getWallGeometry, getWallRoomSide } from '../topology.js'
+import { surfaceOffset, syncSurfaceChildren } from '../walls.js'
 import { type CommandResult, nextShortId } from './command.js'
 
 function mergeColors(base: ColorSlots, patch: ModifyItemInput['colors']): ColorSlots {
@@ -191,6 +197,16 @@ export function placeAtPosition(
   const def = requireItem(input.catalogId)
   const dims = clampDimensions(def, input.dimensions)
   const pos = { x: quantize(input.x, 0.1), y: quantize(input.y, 0.1) }
+  let host: SceneItem['host'] = { type: 'none' }
+  let z = input.z ?? def.defaultElevation ?? 0
+  if (input.surfaceHostId) {
+    const target = doc.items.find((i) => i.id === input.surfaceHostId)
+    if (!target) throw new Error('未找到台面宿主')
+    const offset = surfaceOffset(target, pos, dims, input.rotationDeg)
+    if (!offset) throw new Error('物品超出台面范围')
+    host = { type: 'item', itemId: target.id, ...offset }
+    z = quantize(target.transform.z + target.dimensions.height)
+  }
   const room = input.roomId
     ? doc.floorplan.rooms.find((r) => r.id === input.roomId)
     : findRoomContainingPoint(doc, pos)
@@ -200,13 +216,13 @@ export function placeAtPosition(
     def,
     input,
     {
-      placementType: def.placementType,
+      placementType: host.type === 'item' ? 'surface' : def.placementType,
       roomId: room?.id,
-      host: { type: 'none' },
+      host,
       transform: {
         x: pos.x,
         y: pos.y,
-        z: input.z ?? def.defaultElevation ?? 0,
+        z,
         rotationDeg: normalizeAngleDeg(input.rotationDeg),
       },
       dimensions: dims,
@@ -215,24 +231,111 @@ export function placeAtPosition(
   )
 }
 
+const WALL_ATTACH_TOLERANCE_CM = 5
+const WALL_ANGLE_TOLERANCE_DEG = 15
+
+function angleDiffDeg(a: number, b: number): number {
+  const diff = Math.abs(normalizeAngleDeg(a) - normalizeAngleDeg(b))
+  return Math.min(diff, 360 - diff)
+}
+
+function measureWallAttachment(
+  doc: SceneDocument,
+  wallId: string,
+  side: 'front' | 'back',
+  item: SceneItem,
+): number | null {
+  const geom = getWallGeometry(doc, wallId)
+  if (!geom) return null
+  const normal = side === 'front' ? geom.frontNormal : geom.backNormal
+  const expectedRot = frontVectorToRotationDeg(normal.x, normal.y)
+  if (angleDiffDeg(item.transform.rotationDeg, expectedRot) > WALL_ANGLE_TOLERANCE_DEG) {
+    return null
+  }
+  const dx = item.transform.x - geom.start.x
+  const dy = item.transform.y - geom.start.y
+  const along = dx * geom.tangent.x + dy * geom.tangent.y
+  if (along < -EPSILON || along > geom.length + EPSILON) return null
+  const normalDist = dx * normal.x + dy * normal.y
+  const expectedPush = geom.wall.thickness / 2 + item.dimensions.depth / 2 + 0.5
+  const normalError = Math.abs(normalDist - expectedPush)
+  return normalError <= WALL_ATTACH_TOLERANCE_CM ? normalError : null
+}
+
+function findMatchingWallHost(
+  doc: SceneDocument,
+  item: SceneItem,
+): Extract<SceneItem['host'], { type: 'wall' }> | null {
+  let best: { host: Extract<SceneItem['host'], { type: 'wall' }>; error: number } | null = null
+  for (const wall of doc.floorplan.walls) {
+    for (const side of ['front', 'back'] as const) {
+      const error = measureWallAttachment(doc, wall.id, side, item)
+      if (error !== null && (!best || error < best.error)) {
+        best = { host: { type: 'wall', wallId: wall.id, side }, error }
+      }
+    }
+  }
+  return best ? best.host : null
+}
+
+function reconcileHostAfterTransform(
+  doc: SceneDocument,
+  item: SceneItem,
+  movedXY: boolean,
+  rotated: boolean,
+): void {
+  if (item.placementType === 'wall_mounted') {
+    if (!movedXY && !rotated) return
+    if (
+      item.host.type === 'wall' &&
+      measureWallAttachment(doc, item.host.wallId, item.host.side, item) !== null
+    ) {
+      return
+    }
+    item.host = findMatchingWallHost(doc, item) ?? { type: 'none' }
+    return
+  }
+
+  if (!movedXY) return
+  if (item.host.type === 'wall') {
+    if (measureWallAttachment(doc, item.host.wallId, item.host.side, item) === null) {
+      item.host = { type: 'none' }
+    }
+  } else if (item.host.type === 'corner') {
+    item.host = { type: 'none' }
+  }
+}
+
 export function modifyItem(
   doc: SceneDocument,
   rawInput: ModifyItemInput,
 ): CommandResult<SceneItem> {
   const input = ModifyItemInputSchema.parse(rawInput)
+  const original = doc.items.find((i) => i.id === input.itemId)
+  if (!original) throw new Error(`未找到物品 ${input.itemId}`)
+  if (original.locked && input.locked !== false) {
+    throw new Error(`物品「${original.name}」已锁定`)
+  }
+
   const next = structuredClone(doc)
   const item = next.items.find((i) => i.id === input.itemId)
   if (!item) throw new Error(`未找到物品 ${input.itemId}`)
-  if (item.locked && input.locked !== false) {
-    throw new Error(`物品「${item.name}」已锁定`)
-  }
 
   const def = getCatalogItem(item.catalogId)
-  if (input.x !== undefined) item.transform.x = quantize(input.x, 0.1)
-  if (input.y !== undefined) item.transform.y = quantize(input.y, 0.1)
+  const nextX = input.x !== undefined ? quantize(input.x, 0.1) : item.transform.x
+  const nextY = input.y !== undefined ? quantize(input.y, 0.1) : item.transform.y
+  const nextRot =
+    input.rotationDeg !== undefined
+      ? normalizeAngleDeg(input.rotationDeg)
+      : item.transform.rotationDeg
+  const movedXY = nextX !== item.transform.x || nextY !== item.transform.y
+  const rotated = nextRot !== item.transform.rotationDeg
+
+  if (input.x !== undefined) item.transform.x = nextX
+  if (input.y !== undefined) item.transform.y = nextY
   if (input.z !== undefined) item.transform.z = quantize(input.z, 0.1)
   if (input.rotationDeg !== undefined) {
-    item.transform.rotationDeg = normalizeAngleDeg(input.rotationDeg)
+    item.transform.rotationDeg = nextRot
   }
   if (input.dimensions) {
     const dimensions = {
@@ -245,13 +348,20 @@ export function modifyItem(
   if (input.colors) {
     item.colors = mergeColors(item.colors, input.colors)
   }
-  if (input.name !== undefined) item.name = input.name
+  if (input.name !== undefined) {
+    const trimmed = input.name.trim()
+    if (trimmed) item.name = trimmed
+  }
   if (input.locked !== undefined) item.locked = input.locked
 
-  // Update room membership if moved
-  if (input.x !== undefined || input.y !== undefined) {
+  if (movedXY) {
     const r = findRoomContainingPoint(next, { x: item.transform.x, y: item.transform.y })
     if (r) item.roomId = r.id
+  }
+  reconcileHostAfterTransform(next, item, movedXY, rotated)
+
+  if (JSON.stringify(original) === JSON.stringify(item)) {
+    return { value: structuredClone(original) }
   }
 
   syncSurfaceChildren(next, item)

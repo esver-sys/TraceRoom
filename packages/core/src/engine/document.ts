@@ -40,22 +40,43 @@ export function updateRoomStyle(
   const next = structuredClone(doc)
   const room = next.floorplan.rooms.find((r) => r.id === input.roomId)
   if (!room) return { value: false }
-  if (input.name !== undefined) room.name = input.name
-  if (input.role !== undefined) room.role = input.role
-  if (input.floorColor !== undefined) room.floorColor = input.floorColor
-  if (input.floorPattern !== undefined) room.floorPattern = input.floorPattern
+  let changed = false
+  if (input.name !== undefined) {
+    const trimmed = input.name.trim()
+    if (trimmed && trimmed !== room.name) {
+      room.name = trimmed
+      changed = true
+    }
+  }
+  if (input.role !== undefined && input.role !== room.role) {
+    room.role = input.role
+    changed = true
+  }
+  if (input.floorColor !== undefined && input.floorColor !== room.floorColor) {
+    room.floorColor = input.floorColor
+    changed = true
+  }
+  if (input.floorPattern !== undefined && input.floorPattern !== room.floorPattern) {
+    room.floorPattern = input.floorPattern
+    changed = true
+  }
   if (input.wallColor !== undefined) {
     const roomWalls = getRoomWalls(next, room)
     for (const w of roomWalls) {
       const sideInfo = getWallRoomSide(next, w.id, room.id)
       if (!sideInfo) continue
       if (sideInfo.side === 'front') {
-        w.frontSurface.color = input.wallColor
-      } else {
+        if (w.frontSurface.color !== input.wallColor) {
+          w.frontSurface.color = input.wallColor
+          changed = true
+        }
+      } else if (w.backSurface.color !== input.wallColor) {
         w.backSurface.color = input.wallColor
+        changed = true
       }
     }
   }
+  if (!changed) return { value: true }
   return { next, label: `更新房间「${room.name}」样式`, value: true }
 }
 
@@ -79,7 +100,7 @@ export function withSunSettings(
 
 export function setTitle(doc: SceneDocument, title: string): CommandResult<void> {
   const trimmed = title.trim()
-  if (!trimmed) return { value: undefined }
+  if (!trimmed || trimmed === doc.meta.title) return { value: undefined }
   const next = structuredClone(doc)
   next.meta.title = trimmed
   return { next, label: '重命名方案', value: undefined }

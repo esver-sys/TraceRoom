@@ -93,4 +93,81 @@ describe('Furniture commands', () => {
     engine.undo()
     expect(engine.getDocument().items).toHaveLength(2)
   })
+
+  it('keeps wall hosting on slides along the same wall and detaches once moved away', () => {
+    const engine = new TraceRoomEngine(createBlankRoomDoc())
+    const room = engine.getDigest().rooms[0]
+    const west = room?.walls.find((w) => w.direction === 'W')
+    if (!room || !west) throw new Error('Expected room and west wall')
+
+    const sofa = engine.placeAgainstWall({
+      catalogId: 'sofa_3seat',
+      roomId: room.id,
+      wallId: west.wallId,
+      align: 'center',
+    })
+    expect(sofa.host).toMatchObject({ type: 'wall', wallId: west.wallId })
+
+    // Sliding along the same wall (even with minor grid quantization) keeps wall hosting.
+    const slid = engine.modifyItem({
+      itemId: sofa.id,
+      x: Math.round(sofa.transform.x / 5) * 5,
+      y: sofa.transform.y + 30,
+    })
+    expect(slid.host).toEqual(sofa.host)
+
+    // In-place edits also preserve wall hosting.
+    const resized = engine.modifyItem({
+      itemId: sofa.id,
+      dimensions: { width: 200 },
+      name: '布艺沙发',
+    })
+    expect(resized.host).toEqual(sofa.host)
+
+    // No-op edits do not advance revision or push history.
+    const revBeforeNoop = engine.getRevision()
+    const historyCountBeforeNoop = engine.getHistoryMeta().count
+    engine.modifyItem({ itemId: sofa.id, x: resized.transform.x, y: resized.transform.y })
+    expect(engine.getRevision()).toBe(revBeforeNoop)
+    expect(engine.getHistoryMeta().count).toBe(historyCountBeforeNoop)
+
+    // Dragging the item to the middle of the room detaches wall hosting.
+    const moved = engine.modifyItem({ itemId: sofa.id, x: 260, y: 200 })
+    expect(moved.host).toEqual({ type: 'none' })
+
+    // Shifting the original wall afterwards must not pull the detached sofa.
+    engine.modifyWall({ wallId: west.wallId, shiftCm: -30 })
+    const afterWallShift = engine.getDocument().items.find((i) => i.id === sofa.id)
+    expect(afterWallShift?.transform).toEqual(moved.transform)
+  })
+
+  it('keeps wall_mounted items bound along their wall, rebinds on another wall, and detaches in open space', () => {
+    const engine = new TraceRoomEngine(createBlankRoomDoc())
+    const room = engine.getDigest().rooms[0]
+    const west = room?.walls.find((w) => w.direction === 'W')
+    const north = room?.walls.find((w) => w.direction === 'N')
+    if (!room || !west || !north) throw new Error('Expected room with west and north walls')
+
+    const art = engine.placeAgainstWall({
+      catalogId: 'wall_art',
+      roomId: room.id,
+      wallId: west.wallId,
+      align: 'center',
+    })
+    expect(art.host).toMatchObject({ type: 'wall', wallId: west.wallId })
+
+    // Nudging along the west wall preserves the original wall host (keeping 3D cutaway sync).
+    const nudged = engine.modifyItem({ itemId: art.id, x: 10, y: art.transform.y + 40 })
+    expect(nudged.host).toEqual(art.host)
+
+    // Moving onto the north wall first (still facing East) detaches, then rotating to face South rebinds to north wall.
+    const onNorthWrongRot = engine.modifyItem({ itemId: art.id, x: 300, y: 11.5 })
+    expect(onNorthWrongRot.host).toEqual({ type: 'none' })
+    const rebound = engine.modifyItem({ itemId: art.id, rotationDeg: 0 })
+    expect(rebound.host).toEqual({ type: 'wall', wallId: north.wallId, side: north.side })
+
+    // Moving into open space detaches cleanly.
+    const detached = engine.modifyItem({ itemId: art.id, x: 250, y: 200 })
+    expect(detached.host).toEqual({ type: 'none' })
+  })
 })

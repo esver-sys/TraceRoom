@@ -3,10 +3,21 @@ import {
   TraceRoomEngine,
   createBlankRoomDoc,
   createStarterStudioDoc,
+  getOrientedBoxCorners,
+  getRoomPolygon,
+  localToWorld2D,
+  pointInPolygon,
   runLocalSmartLayout,
+  surfaceOffset,
 } from '@traceroom/core'
 import type { InteractionTool, ViewMode, WallCutawayMode } from '@traceroom/renderer'
-import type { BomSummary, SceneDocument, ThemeId, ValidationIssue } from '@traceroom/schema'
+import type {
+  BomSummary,
+  SceneDocument,
+  SceneItem,
+  ThemeId,
+  ValidationIssue,
+} from '@traceroom/schema'
 import { create } from 'zustand'
 import type { SavedProjectRecord } from '../lib/storage.js'
 
@@ -48,6 +59,7 @@ interface StudioState {
   setWallCutawayMode: (mode: WallCutawayMode) => void
   setTool: (tool: InteractionTool) => void
   removeSelectedWall: () => void
+  duplicateSelectedItem: () => SceneItem | null
   setSelectedWallId: (id: string) => void
   setSelectedOpeningId: (id: string | null) => void
   setSelectedItemId: (id: string | null) => void
@@ -77,7 +89,7 @@ interface StudioState {
 const engine = new TraceRoomEngine(createStarterStudioDoc())
 let bridgeSocket: WebSocket | null = null
 let suppressBridgePush = false
-let toastTimer: number | null = null
+let toastTimer: ReturnType<typeof setTimeout> | null = null
 
 export const useStudioStore = create<StudioState>((set, get) => {
   const pushToBridgeIfConnected = (doc: SceneDocument, revision: number, label?: string) => {
@@ -89,7 +101,19 @@ export const useStudioStore = create<StudioState>((set, get) => {
 
   engine.subscribe((doc, revision, label) => {
     const history = engine.getHistoryMeta()
-    const { selectedWallId, selectedOpeningId, tool } = get()
+    const {
+      selectedWallId,
+      selectedOpeningId,
+      selectedItemId,
+      selectedRoomId,
+      highlightedAddedIds,
+      tool,
+    } = get()
+    const itemIds = new Set(doc.items.map((item) => item.id))
+    const nextHighlighted =
+      highlightedAddedIds.length > 0
+        ? highlightedAddedIds.filter((id) => itemIds.has(id))
+        : highlightedAddedIds
     set({
       selectedWallId: doc.floorplan.walls.some((w) => w.id === selectedWallId)
         ? selectedWallId
@@ -97,6 +121,11 @@ export const useStudioStore = create<StudioState>((set, get) => {
       selectedOpeningId: doc.openings.some((op) => op.id === selectedOpeningId)
         ? selectedOpeningId
         : null,
+      selectedItemId: selectedItemId && itemIds.has(selectedItemId) ? selectedItemId : null,
+      selectedRoomId: doc.floorplan.rooms.some((r) => r.id === selectedRoomId)
+        ? selectedRoomId
+        : null,
+      highlightedAddedIds: nextHighlighted,
       tool: typeof tool === 'object' ? 'select' : tool,
       doc,
       revision,
@@ -182,6 +211,98 @@ export const useStudioStore = create<StudioState>((set, get) => {
         showToast(err instanceof Error ? err.message : '删除墙体失败')
       }
     },
+    duplicateSelectedItem: () => {
+      const { selectedItemId, doc, setSelectedItemId, showToast } = get()
+      if (!selectedItemId) return null
+      const source = doc.items.find((item) => item.id === selectedItemId)
+      if (!source) return null
+
+      const offsets: ReadonlyArray<readonly [number, number]> = [
+        [25, 25],
+        [-25, 25],
+        [25, -25],
+        [-25, -25],
+        [0, 25],
+        [25, 0],
+        [-25, 0],
+        [0, -25],
+      ]
+      const room = source.roomId
+        ? doc.floorplan.rooms.find((r) => r.id === source.roomId)
+        : undefined
+      const poly = room ? getRoomPolygon(doc, room) : []
+      let chosen: readonly [number, number] = [25, 25]
+      const host = source.host
+      if (host.type === 'item') {
+        const target = doc.items.find((i) => i.id === host.itemId)
+        const { width, depth } = source.dimensions
+        // Step along the object's own axes so the copy clears the original.
+        const fit =
+          target &&
+          (
+            [
+              [width + 1, 0],
+              [-width - 1, 0],
+              [0, depth + 1],
+              [0, -depth - 1],
+            ] as const
+          )
+            .map(([x, y]) => localToWorld2D({ x: 0, y: 0 }, source.transform.rotationDeg, x, y))
+            .find((delta) =>
+              surfaceOffset(
+                target,
+                { x: source.transform.x + delta.x, y: source.transform.y + delta.y },
+                source.dimensions,
+                source.transform.rotationDeg,
+              ),
+            )
+        if (!fit) {
+          showToast('原台面没有合适的复制位置')
+          return null
+        }
+        chosen = [fit.x, fit.y]
+      } else if (poly.length >= 3) {
+        const fit = offsets.find(([dx, dy]) => {
+          const corners = getOrientedBoxCorners(
+            { x: source.transform.x + dx, y: source.transform.y + dy },
+            source.dimensions.width,
+            source.dimensions.depth,
+            source.transform.rotationDeg,
+            0.5,
+          )
+          return corners.every((pt) => pointInPolygon(pt, poly, 3.5))
+        })
+        if (fit) chosen = fit
+      }
+
+      try {
+        let duplicated: SceneItem | null = null
+        engine.runBatch(`复制「${source.name}」`, (e) => {
+          duplicated = e.placeAtPosition({
+            catalogId: source.catalogId,
+            ...(host.type === 'item' ? { surfaceHostId: host.itemId } : {}),
+            name: source.name,
+            ...(source.roomId !== undefined ? { roomId: source.roomId } : {}),
+            x: source.transform.x + chosen[0],
+            y: source.transform.y + chosen[1],
+            z: source.transform.z,
+            rotationDeg: source.transform.rotationDeg,
+            dimensions: source.dimensions,
+            colors: source.colors,
+          })
+        })
+        if (duplicated) {
+          const created = duplicated as SceneItem
+          setSelectedItemId(created.id)
+          showToast(`已复制「${created.name}」`)
+          return created
+        }
+        return null
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '复制家具失败')
+        return null
+      }
+    },
     setSelectedWallId: (selectedWallId) =>
       set({
         selectedWallId,
@@ -215,9 +336,9 @@ export const useStudioStore = create<StudioState>((set, get) => {
     setRightTab: (rightTab) => set({ rightTab }),
 
     showToast: (msg) => {
-      if (toastTimer !== null) window.clearTimeout(toastTimer)
+      if (toastTimer !== null) globalThis.clearTimeout(toastTimer)
       set({ toast: msg })
-      toastTimer = window.setTimeout(() => {
+      toastTimer = globalThis.setTimeout(() => {
         set({ toast: null })
       }, 2600)
     },
