@@ -41,6 +41,7 @@ export async function openPlan(page: Page) {
   ]
   return {
     click: (x: number, y: number) => page.mouse.click(...point(x, y)),
+    dblclick: (x: number, y: number) => page.mouse.dblclick(...point(x, y)),
     hover: (x: number, y: number) => page.mouse.move(...point(x, y)),
     async drag(x: number, y: number, toX: number, toY: number) {
       await page.mouse.move(...point(x, y))

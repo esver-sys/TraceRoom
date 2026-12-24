@@ -1,6 +1,13 @@
 import { getCatalogItem } from '@traceroom/catalog'
-import { getRoomWalls, getWallGeometry, getWallRoomSide, quantize } from '@traceroom/core'
-import { AddOpeningInputSchema, type ModifyWallInput } from '@traceroom/schema'
+import {
+  getCollinearChainGeometry,
+  getCollinearWallIds,
+  getRoomWalls,
+  getWallGeometry,
+  getWallRoomSide,
+  quantize,
+} from '@traceroom/core'
+import { AddOpeningInputSchema, type ModifyWallGroupInput } from '@traceroom/schema'
 import { Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useStudioStore } from '../store/use-studio-store.js'
@@ -46,42 +53,141 @@ function WallColors({
 }
 
 export function WallInspector({ wallId }: { wallId: string }) {
-  const { doc, engine, showToast, setTool, removeSelectedWall } = useStudioStore()
+  const {
+    doc,
+    engine,
+    showToast,
+    setTool,
+    removeSelectedWall,
+    selectedWallIds,
+    setSelectedWallIds,
+  } = useStudioStore()
   const geom = getWallGeometry(doc, wallId)
   if (!geom) return null
+
+  const activeIds = selectedWallIds.length > 0 ? selectedWallIds : [wallId]
+  const activeSet = new Set(activeIds)
+  const activeWalls = doc.floorplan.walls.filter((w) => activeSet.has(w.id))
+  const isMulti = activeIds.length > 1
+  const collinearIds = getCollinearWallIds(doc, wallId)
+  const chain = getCollinearChainGeometry(doc, activeIds)
+  const isFullCollinear =
+    collinearIds.length > 1 &&
+    activeIds.length === collinearIds.length &&
+    collinearIds.every((id) => activeSet.has(id))
+
   const { wall, length } = geom
-  const update = (patch: Omit<ModifyWallInput, 'wallId'>) => {
+  const update = (patch: Omit<ModifyWallGroupInput, 'wallIds'>) => {
     try {
-      engine.modifyWall({ wallId, ...patch })
+      if (isMulti) {
+        engine.modifyWalls({ wallIds: activeIds, ...patch })
+      } else {
+        engine.modifyWall({ wallId, ...patch })
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : '墙体编辑失败')
     }
   }
-  const rooms = doc.floorplan.rooms.filter((r) => getRoomWalls(doc, r).some((w) => w.id === wallId))
-  const sides = rooms.map((room) => ({
-    name: room.name,
-    side: getWallRoomSide(doc, wallId, room.id)?.side,
-  }))
-  const count = doc.openings.filter((o) => o.wallId === wallId).length
+
+  const rooms = doc.floorplan.rooms.filter((r) =>
+    getRoomWalls(doc, r).some((w) => activeSet.has(w.id)),
+  )
+  const sides = !isMulti
+    ? rooms.map((room) => ({
+        name: room.name,
+        side: getWallRoomSide(doc, wallId, room.id)?.side,
+      }))
+    : []
+  const count = doc.openings.filter((o) => activeSet.has(o.wallId)).length
+  const mixedThickness =
+    isMulti && activeWalls.some((w) => w.thickness !== activeWalls[0]?.thickness)
+  const mixedHeight = isMulti && activeWalls.some((w) => w.height !== activeWalls[0]?.height)
+  const allStructural = activeWalls.length > 0 && activeWalls.every((w) => w.isStructural)
+  const allNonStructural = activeWalls.length > 0 && activeWalls.every((w) => !w.isStructural)
+  const colorKey = activeWalls
+    .map((w) => `${w.id}:${w.frontSurface.color}:${w.backSurface.color}`)
+    .join('|')
+
   return (
     <section className="space-y-3 text-xs text-[#524C44]">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-[#2A2723]">
-          墙体 <span className="font-mono text-xs text-[#827A6F]">{wallId}</span>
+          {isMulti ? (
+            <>
+              {chain ? '共线墙体' : '多选墙体'}{' '}
+              <span className="font-mono text-xs text-[#827A6F]">({activeIds.length} 段)</span>
+            </>
+          ) : (
+            <>
+              墙体 <span className="font-mono text-xs text-[#827A6F]">{wallId}</span>
+            </>
+          )}
         </h3>
-        <span className="text-[11px] text-[#787066]">
+        <span className="text-[11px] text-[#787066] truncate">
           {rooms.map((r) => r.name).join(' / ') || '独立墙'}
         </span>
       </div>
+
+      {(collinearIds.length > 1 || isMulti) && (
+        <div className={card}>
+          <div className="flex items-center justify-between">
+            <span className="font-medium">选择范围</span>
+            <span className="text-[10px] text-[#787066]">双击共线 · Shift 多选</span>
+          </div>
+          {collinearIds.length > 1 ? (
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                className={button}
+                aria-pressed={!isMulti}
+                onClick={() => setSelectedWallIds([wallId])}
+              >
+                仅当前段
+              </button>
+              <button
+                type="button"
+                className={button}
+                aria-pressed={isFullCollinear}
+                onClick={() => setSelectedWallIds(collinearIds)}
+              >
+                整条共线墙 ({collinearIds.length} 段)
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className={`${button} w-full`}
+              onClick={() => setSelectedWallIds([wallId])}
+            >
+              仅保留当前段（{wallId}）
+            </button>
+          )}
+          {isMulti && !chain && (
+            <p className="text-[11px] leading-relaxed text-[#787066]">
+              已自由多选 {activeIds.length} 段非共线墙体，可统一修改厚度、高度、承重与墙色。
+            </p>
+          )}
+        </div>
+      )}
+
       <div className={card}>
-        <div className="font-medium">墙体尺寸（cm）</div>
-        <DimensionField
-          label="长度 A → B"
-          value={quantize(length)}
-          min={10}
-          step={0.1}
-          onCommit={(lengthCm) => update({ lengthCm })}
-        />
+        <div className="flex items-center justify-between">
+          <span className="font-medium">
+            {isMulti && chain ? '共线墙尺寸（cm）' : '墙体尺寸（cm）'}
+          </span>
+          {(mixedThickness || mixedHeight) && (
+            <span className="text-[10px] text-[#8B6B2E]">各段不同，输入将统一</span>
+          )}
+        </div>
+        {(!isMulti || chain) && (
+          <DimensionField
+            label="长度 A → B"
+            value={quantize(chain ? chain.length : length)}
+            min={10}
+            step={0.1}
+            onCommit={(lengthCm) => update({ lengthCm })}
+          />
+        )}
         <div className="grid grid-cols-2 gap-2">
           <DimensionField
             label="厚度"
@@ -99,61 +205,74 @@ export function WallInspector({ wallId }: { wallId: string }) {
           />
         </div>
         <p className="text-[11px] leading-relaxed text-[#787066]">
-          输入长度时固定 A 点。2D 可拖墙身平移，2D/3D 均可拖 A 或 B 调整墙角（默认 0°/45°/90°
-          吸附，按住 Shift 自由角度）。按 Esc 取消。
+          {isMulti && chain
+            ? '输入长度时固定外侧 A 点。2D 拖动任一段可整条共线平移，2D/3D 均可拖外侧 A/B 调角点，3D 全高墙可拖顶部「墙高」统一调高。'
+            : isMulti
+              ? '3D 全高墙可上下拖动顶部「墙高」手柄统一调整高度；Shift+点击可增减墙体。'
+              : '输入长度时固定 A 点。2D 可拖墙身平移，2D/3D 均可拖 A 或 B 调整墙角（默认 0°/45°/90° 吸附，按住 Shift 自由角度）；3D 全高墙可上下拖动顶部「墙高」手柄。按 Esc 取消。'}
         </p>
       </div>
       <div className={card}>
         <div className="grid grid-cols-2 gap-2">
-          {[true, false].map((isStructural) => (
-            <button
-              key={String(isStructural)}
-              type="button"
-              className={button}
-              aria-pressed={wall.isStructural === isStructural}
-              onClick={() => update({ isStructural })}
-            >
-              {isStructural ? '承重墙' : '非承重墙'}
-            </button>
-          ))}
+          <button
+            type="button"
+            className={button}
+            aria-pressed={allStructural}
+            onClick={() => update({ isStructural: true })}
+          >
+            承重墙
+          </button>
+          <button
+            type="button"
+            className={button}
+            aria-pressed={allNonStructural}
+            onClick={() => update({ isStructural: false })}
+          >
+            非承重墙
+          </button>
         </div>
         <div className="pt-1 font-medium">墙面颜色</div>
         <WallColors
-          key={`${wall.frontSurface.color}-${wall.backSurface.color}`}
+          key={colorKey}
           front={wall.frontSurface.color}
           back={wall.backSurface.color}
           onApply={(frontColor, backColor) => update({ frontColor, backColor })}
         />
         <p className="text-[11px] leading-relaxed text-[#787066]">
-          {sides
-            .map(({ side, name }) => `${side === 'front' ? '正面' : '背面'}朝向${name}。`)
-            .join('') || '从 A 看向 B，右手侧为正面。'}
+          {isMulti
+            ? '批量改色将按统一朝向对齐各段墙体的正背面。'
+            : sides
+                .map(({ side, name }) => `${side === 'front' ? '正面' : '背面'}朝向${name}。`)
+                .join('') || '从 A 看向 B，右手侧为正面。'}
           在素纸原木主题的 3D 视图查看墙色。
         </p>
       </div>
-      <div className={card}>
-        <div className="font-medium">在这面墙上添加门窗</div>
-        <div className="grid grid-cols-2 gap-2">
-          {AddOpeningInputSchema.shape.catalogId.options.map((catalogId) => (
-            <button
-              key={catalogId}
-              type="button"
-              className={`${button} flex items-center justify-center gap-1`}
-              onClick={() => setTool({ catalogId, wallId })}
-            >
-              <Plus className="size-3" />
-              {getCatalogItem(catalogId)?.name}
-            </button>
-          ))}
+      {!isMulti && (
+        <div className={card}>
+          <div className="font-medium">在这面墙上添加门窗</div>
+          <div className="grid grid-cols-2 gap-2">
+            {AddOpeningInputSchema.shape.catalogId.options.map((catalogId) => (
+              <button
+                key={catalogId}
+                type="button"
+                className={`${button} flex items-center justify-center gap-1`}
+                onClick={() => setTool({ catalogId, wallId })}
+              >
+                <Plus className="size-3" />
+                {getCatalogItem(catalogId)?.name}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
       <button
         type="button"
         className="flex w-full items-center justify-center gap-1 rounded border border-[#E6C5C5] bg-white py-2 text-[#A83838] hover:bg-[#FDF2F2]"
         onClick={removeSelectedWall}
       >
         <Trash2 className="size-3.5" />
-        删除墙体{count > 0 && `及 ${count} 个门窗`}
+        {isMulti ? `删除已选 ${activeIds.length} 段墙体` : '删除墙体'}
+        {count > 0 && `及 ${count} 个门窗`}
       </button>
     </section>
   )

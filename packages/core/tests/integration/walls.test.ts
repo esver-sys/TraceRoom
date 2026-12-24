@@ -3,8 +3,11 @@ import {
   TraceRoomEngine,
   createBlankRoomDoc,
   createStarterStudioDoc,
+  getCollinearChainGeometry,
+  getCollinearWallIds,
   getWallGeometry,
   previewWallEdit,
+  previewWallGroupEdit,
 } from '../../src/index.js'
 
 describe('T junctions and wall editing', () => {
@@ -158,5 +161,101 @@ describe('T junctions and wall editing', () => {
     }
     engine.removeWall(wallId)
     expect(engine.getDocument().items.find((i) => i.id === parent.id)?.host.type).toBe('none')
+  })
+
+  it('detects collinear wall chains and commits group shift, length, height and aligned finishes atomically', () => {
+    const engine = new TraceRoomEngine(createStarterStudioDoc())
+    const before = engine.getDocument()
+    const digest = engine.getDigest()
+    const livingNorthId = digest.rooms
+      .find((r) => r.name === '起居客厅')
+      ?.walls.find((w) => w.direction === 'N')?.wallId
+    const bedNorthId = digest.rooms
+      .find((r) => r.name === '静谧主卧')
+      ?.walls.find((w) => w.direction === 'N')?.wallId
+    const westWallId = digest.rooms
+      .find((r) => r.name === '起居客厅')
+      ?.walls.find((w) => w.direction === 'W')?.wallId
+    if (!livingNorthId || !bedNorthId || !westWallId) throw new Error('missing starter walls')
+
+    const collinearIds = getCollinearWallIds(before, livingNorthId)
+    expect(collinearIds).toEqual([livingNorthId, bedNorthId])
+    expect(getCollinearWallIds(before, bedNorthId)).toEqual([livingNorthId, bedNorthId])
+
+    const chain = getCollinearChainGeometry(before, [bedNorthId, livingNorthId])
+    expect(chain).toMatchObject({
+      wallIds: [livingNorthId, bedNorthId],
+      startWallId: livingNorthId,
+      endWallId: bedNorthId,
+      length: 900,
+    })
+
+    // Collinear group shift moves both segments together without skewing the shared divider.
+    const shiftPreview = previewWallGroupEdit(before, { wallIds: collinearIds, shiftCm: -30 })
+    expect(engine.getDocument()).toEqual(before)
+    const rev = engine.getRevision()
+    engine.modifyWalls({ wallIds: collinearIds, shiftCm: -30 })
+    expect(engine.getRevision()).toBe(rev + 1)
+    expect(engine.getDocument()).toEqual(shiftPreview)
+    for (const id of collinearIds) {
+      const g = getWallGeometry(engine.getDocument(), id)
+      expect(g?.start.y).toBe(-30)
+      expect(g?.end.y).toBe(-30)
+    }
+    engine.undo()
+    expect(engine.getDocument()).toEqual(before)
+
+    // Total length fixes outer A and extends outer B; shared dimensions and finishes update all walls.
+    engine.modifyWalls({
+      wallIds: collinearIds,
+      lengthCm: 940,
+      height: 310,
+      thickness: 20,
+      isStructural: false,
+      frontColor: '#D0D8D4',
+      backColor: '#B8C2BC',
+    })
+    const afterEdit = engine.getDocument()
+    expect(getCollinearChainGeometry(afterEdit, collinearIds)?.length).toBe(940)
+    for (const id of collinearIds) {
+      const wall = afterEdit.floorplan.walls.find((w) => w.id === id)
+      expect(wall).toMatchObject({
+        height: 310,
+        thickness: 20,
+        isStructural: false,
+        frontSurface: { color: '#D0D8D4' },
+        backSurface: { color: '#B8C2BC' },
+      })
+    }
+    engine.undo()
+    expect(engine.getDocument()).toEqual(before)
+
+    // Non-collinear selection rejects shift/length but accepts shared height/thickness/finishes.
+    const nonCollinear = [livingNorthId, westWallId]
+    expect(getCollinearChainGeometry(before, nonCollinear)).toBeUndefined()
+    expect(() => engine.modifyWalls({ wallIds: nonCollinear, shiftCm: 20 })).toThrow('共线')
+    expect(() => engine.modifyWalls({ wallIds: nonCollinear, lengthCm: 600 })).toThrow('共线')
+    engine.modifyWalls({ wallIds: nonCollinear, height: 300 })
+    for (const id of nonCollinear) {
+      expect(engine.getDocument().floorplan.walls.find((w) => w.id === id)?.height).toBe(300)
+    }
+  })
+
+  it('aligns front/back colors across collinear segments with opposite start-to-end directions', () => {
+    const engine = new TraceRoomEngine()
+    const first = engine.addWall(0, 0, 200, 0)
+    const second = engine.addWall(400, 0, 200, 0)
+    const ids = getCollinearWallIds(engine.getDocument(), first.wallId)
+    expect(ids).toEqual([first.wallId, second.wallId])
+
+    engine.modifyWalls({ wallIds: ids, frontColor: '#112233', backColor: '#445566' })
+    const doc = engine.getDocument()
+    const w1 = doc.floorplan.walls.find((w) => w.id === first.wallId)
+    const w2 = doc.floorplan.walls.find((w) => w.id === second.wallId)
+    expect(w1?.frontSurface.color).toBe('#112233')
+    expect(w1?.backSurface.color).toBe('#445566')
+    // Second wall is reversed relative to chain tangent, so its backSurface faces the chain front.
+    expect(w2?.backSurface.color).toBe('#112233')
+    expect(w2?.frontSurface.color).toBe('#445566')
   })
 })

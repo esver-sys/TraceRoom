@@ -15,11 +15,14 @@ import type {
 export type {
   DrawWallPreview,
   InteractionTool,
+  ItemSelectionProjection,
   OpeningPreview,
+  OpeningSelectionProjection,
   RoomLabelProjection,
   ViewMode,
   ViewportCallbacks,
   WallCutawayMode,
+  WallSelectOptions,
   WallSelectionProjection,
 } from './viewport/types.js'
 export { getWallRoomSide, pointInPolygon, pointToSegmentDistance } from '@traceroom/core'
@@ -71,6 +74,7 @@ export class TraceRoomViewport {
   }
 
   public setDocument(doc: SceneDocument, fitCamera = false): void {
+    this.pointer.cancelItemInteraction()
     this.cancelWallInteraction()
     this.cancelOpeningInteraction()
     this.layers.build(doc, this.camera.mode)
@@ -80,6 +84,7 @@ export class TraceRoomViewport {
 
   public setViewMode(mode: ViewMode): void {
     if (this.camera.mode === mode) return
+    this.pointer.cancelItemInteraction()
     this.cancelWallInteraction()
     this.cancelOpeningInteraction()
     this.plan.finishDrawChain()
@@ -96,6 +101,8 @@ export class TraceRoomViewport {
     this.layers.wallCutawayMode = mode
     this.layers.updateWallCutaway(this.camera.mode, this.camera.active.position)
     this.labels.emitWallSelection()
+    this.labels.emitOpeningSelection()
+    this.labels.emitItemSelection()
   }
 
   public setTool(tool: InteractionTool): void {
@@ -107,12 +114,15 @@ export class TraceRoomViewport {
     roomId: string | null = null,
     openingId: string | null = null,
     wallId: string | null = null,
+    wallIds?: readonly string[],
   ): void {
-    this.layers.overlay.selectedWallId = wallId
-    this.labels.emitWallSelection()
+    this.layers.overlay.selectedWallIds = wallIds ? [...wallIds] : wallId ? [wallId] : []
     this.layers.overlay.selectedOpeningId = openingId
     this.layers.overlay.selectedItemId = itemId
     this.layers.overlay.selectedRoomId = roomId
+    this.labels.emitWallSelection()
+    this.labels.emitOpeningSelection()
+    this.labels.emitItemSelection()
     this.layers.overlay.rebuild(this.layers.doc, this.camera.mode)
   }
 
@@ -127,6 +137,10 @@ export class TraceRoomViewport {
 
   public cancelOpeningInteraction(): void {
     this.plan.cancelOpeningInteraction()
+  }
+
+  public cancelItemInteraction(): void {
+    this.pointer.cancelItemInteraction()
   }
 
   public finishWallDrawing(): void {

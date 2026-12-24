@@ -8,8 +8,16 @@ import { OpeningInspector } from './OpeningInspector.js'
 import { WallInspector } from './WallInspector.js'
 
 export function RightPanel() {
-  const { doc, rightTab, setRightTab, selectedOpeningId, selectedWallId, selectedItemId, tool } =
-    useStudioStore()
+  const {
+    doc,
+    rightTab,
+    setRightTab,
+    selectedOpeningId,
+    selectedWallId,
+    selectedWallIds,
+    selectedItemId,
+    tool,
+  } = useStudioStore()
   const selectedOpening = doc.openings.find((op) => op.id === selectedOpeningId)
   const selectedItem = doc.items.find((i) => i.id === selectedItemId) ?? null
   return (
@@ -45,7 +53,10 @@ export function RightPanel() {
         {/* Tab 1: Inspector */}
         {rightTab === 'inspector' &&
           (selectedWallId ? (
-            <WallInspector key={selectedWallId} wallId={selectedWallId} />
+            <WallInspector
+              key={`${selectedWallId}:${selectedWallIds.join(',')}`}
+              wallId={selectedWallId}
+            />
           ) : selectedOpening ? (
             <OpeningInspector key={selectedOpening.id} opening={selectedOpening} />
           ) : typeof tool === 'object' ? (
@@ -60,8 +71,10 @@ export function RightPanel() {
             <div className="rounded-lg border border-dashed border-[#D6CEBE] bg-white/60 p-4 text-center space-y-1.5">
               <div className="text-xs font-medium text-[#524C44]">未选中对象</div>
               <p className="text-[11px] text-[#8B8377] leading-relaxed">
-                在 2D 平面或 3D 白描画布中点击墙体、门窗或家具即可编辑参数：拖墙角支持 0°/45°/90°
-                吸附（按住 Shift 自由角度），已选墙角 A/B 与门窗可在 3D 中直接拖动，家具可按快捷键{' '}
+                在 2D 平面或 3D
+                白描画布中点击墙体、门窗或家具即可编辑参数：单击选单段墙、双击选整条共线墙、
+                Shift+点击多选墙体；拖墙角支持 0°/45°/90° 吸附（按住 Shift 自由角度），已选墙角 A/B
+                与门窗可在 3D 中直接拖动，家具可按快捷键{' '}
                 <kbd className="rounded border border-[#D4CCB9] bg-[#F4EFE6] px-1">R</kbd> 旋转
                 90°。
               </p>

@@ -1,16 +1,37 @@
-import { type Vec2, type WallGeometry, quantize } from '@traceroom/core'
+import { getCatalogItem } from '@traceroom/catalog'
+import {
+  type Vec2,
+  type WallGeometry,
+  getCollinearChainGeometry,
+  getCollinearWallIds,
+  quantize,
+} from '@traceroom/core'
+import type { Opening } from '@traceroom/schema'
 import * as THREE from 'three'
 import { CUTAWAY_HEIGHT } from '../wall-layer.js'
 import type { ViewportCamera } from './camera.js'
 import type { ViewportLabels } from './labels.js'
 import type { PlanEditor } from './plan-editor.js'
 import type { ViewportScene } from './scene.js'
-import type { ViewportCallbacks } from './types.js'
+import type { ViewportCallbacks, WallSelectOptions } from './types.js'
 
 type Pending3DPick =
   | { kind: 'opening'; id: string }
   | { kind: 'wall'; id: string }
   | { kind: 'room'; id: string | null }
+
+interface ItemHeightDrag {
+  itemId: string
+  mode: 'elevation' | 'height'
+  anchor: THREE.Vector3
+  originY: number
+  originalValue: number
+  currentValue: number
+  min: number
+  max: number
+  moved: boolean
+  pointerId: number
+}
 
 export class ViewportPointer {
   private readonly raycaster = new THREE.Raycaster()
@@ -26,6 +47,8 @@ export class ViewportPointer {
   private dragOffset = new THREE.Vector2()
   private dragOriginalPos = new THREE.Vector2()
   private dragMoved = false
+  private itemHeightDrag: ItemHeightDrag | null = null
+  private lastWallClick3D: { id: string; time: number; x: number; y: number } | null = null
   private readonly overlay
 
   constructor(
@@ -39,8 +62,7 @@ export class ViewportPointer {
     this.overlay = scene.overlay
   }
 
-  // Furniture, floor and plan picking share the same ray for a pointer event.
-  private castPointerAtY(e: PointerEvent, y = 0): Vec2 | null {
+  private setRayFromEvent(e: PointerEvent): void {
     const rect = this.dom.getBoundingClientRect()
     const ndc = new THREE.Vector2(
       ((e.clientX - rect.left) / rect.width) * 2 - 1,
@@ -49,6 +71,11 @@ export class ViewportPointer {
     this.camera.active.updateMatrixWorld()
     this.scene.scene.updateMatrixWorld()
     this.raycaster.setFromCamera(ndc, this.camera.active)
+  }
+
+  // Furniture, floor and plan picking share the same ray for a pointer event.
+  private castPointerAtY(e: PointerEvent, y = 0): Vec2 | null {
+    this.setRayFromEvent(e)
     const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -y)
     const hit = new THREE.Vector3()
     if (!this.raycaster.ray.intersectPlane(plane, hit)) return null
@@ -59,44 +86,228 @@ export class ViewportPointer {
     return this.castPointerAtY(e, 0)
   }
 
+  private castPointerOnVerticalPlane(
+    e: PointerEvent,
+    anchor: { x: number; y: number; z: number },
+  ): number | null {
+    this.setRayFromEvent(e)
+    const camPos = this.camera.active.position
+    const normal = new THREE.Vector3(camPos.x - anchor.x, 0, camPos.z - anchor.z)
+    if (normal.lengthSq() < 1e-4) normal.set(0, 0, 1)
+    else normal.normalize()
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(
+      normal,
+      new THREE.Vector3(anchor.x, anchor.y, anchor.z),
+    )
+    const hit = new THREE.Vector3()
+    if (!this.raycaster.ray.intersectPlane(plane, hit)) return null
+    return hit.y
+  }
+
+  private castPointerOnWallPlane(
+    e: PointerEvent,
+    geom: WallGeometry,
+  ): { along: number; y: number } | null {
+    this.setRayFromEvent(e)
+    const normal = new THREE.Vector3(geom.frontNormal.x, 0, geom.frontNormal.y)
+    if (Math.abs(this.raycaster.ray.direction.dot(normal)) < 0.08) return null
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(
+      normal,
+      new THREE.Vector3(geom.start.x, 0, geom.start.y),
+    )
+    const hit = new THREE.Vector3()
+    if (!this.raycaster.ray.intersectPlane(plane, hit)) return null
+    const along = (hit.x - geom.start.x) * geom.tangent.x + (hit.z - geom.start.y) * geom.tangent.y
+    return { along, y: hit.y }
+  }
+
+  private screenOffsetToWorld3D(e: PointerEvent, p: THREE.Vector3): Vec2 | null {
+    const rect = this.dom.getBoundingClientRect()
+    this.camera.active.updateMatrixWorld()
+    const v = p.clone().project(this.camera.active)
+    if (v.z > 1) return null
+    const sx = ((v.x + 1) * rect.width) / 2
+    const sy = ((1 - v.y) * rect.height) / 2
+    return { x: e.clientX - rect.left - sx, y: e.clientY - rect.top - sy }
+  }
+
+  private hitHeightPill(e: PointerEvent, p: THREE.Vector3): boolean {
+    const off = this.screenOffsetToWorld3D(e, p)
+    return off !== null && Math.abs(off.x) <= 52 && Math.abs(off.y) <= 16
+  }
+
+  private pickSelectedWallHeightHandle3D(e: PointerEvent): {
+    wallIds: string[]
+    anchor: { x: number; y: number; z: number }
+    originalHeight: number
+  } | null {
+    const wallIds = this.overlay.selectedWallIds
+    if (wallIds.length === 0 || !this.scene.doc) return null
+    const chain = getCollinearChainGeometry(this.scene.doc, wallIds)
+    if (chain) {
+      if (chain.wallIds.every((id) => this.scene.walls.isWallCutaway(id))) return null
+      const anchor = {
+        x: (chain.start.x + chain.end.x) / 2,
+        y: chain.maxHeight,
+        z: (chain.start.y + chain.end.y) / 2,
+      }
+      return this.hitHeightPill(e, new THREE.Vector3(anchor.x, anchor.y, anchor.z))
+        ? { wallIds: chain.wallIds, anchor, originalHeight: chain.maxHeight }
+        : null
+    }
+    const geoms = wallIds
+      .map((id) => this.scene.walls.entries.find((entry) => entry.wallId === id)?.geom)
+      .filter((g): g is WallGeometry => g !== undefined)
+    if (geoms.length === 0 || geoms.every((g) => this.scene.walls.isWallCutaway(g.wall.id))) {
+      return null
+    }
+    const originalHeight = Math.max(...geoms.map((g) => g.wall.height))
+    const anchor = {
+      x: geoms.reduce((s, g) => s + (g.start.x + g.end.x) / 2, 0) / geoms.length,
+      y: originalHeight,
+      z: geoms.reduce((s, g) => s + (g.start.y + g.end.y) / 2, 0) / geoms.length,
+    }
+    return this.hitHeightPill(e, new THREE.Vector3(anchor.x, anchor.y, anchor.z))
+      ? { wallIds: [...wallIds], anchor, originalHeight }
+      : null
+  }
+
   private pickSelectedWallHandle3D(
     e: PointerEvent,
   ): { geom: WallGeometry; corner: WallGeometry['start']; planeY: number } | null {
-    const wallId = this.overlay.selectedWallId
-    if (!wallId) return null
-    const geom = this.scene.walls.entries.find((entry) => entry.wallId === wallId)?.geom
-    if (!geom) return null
-    const rect = this.dom.getBoundingClientRect()
-    const localX = e.clientX - rect.left
-    const localY = e.clientY - rect.top
-    const planeY = this.scene.walls.getWallDisplayHeight(wallId, geom.wall.height)
-    this.camera.active.updateMatrixWorld()
+    if (this.overlay.selectedWallIds.length === 0 || !this.scene.doc) return null
+    const chain = getCollinearChainGeometry(this.scene.doc, this.overlay.selectedWallIds)
+    if (!chain) return null
+    const allCutaway = chain.wallIds.every((id) => this.scene.walls.isWallCutaway(id))
+    const planeY = allCutaway ? CUTAWAY_HEIGHT : chain.maxHeight
 
-    let best: { corner: WallGeometry['start']; distPx: number } | null = null
-    for (const corner of [geom.start, geom.end]) {
-      const v = new THREE.Vector3(corner.x, planeY, corner.y).project(this.camera.active)
-      if (v.z > 1) continue
-      const sx = ((v.x + 1) * rect.width) / 2
-      const sy = ((1 - v.y) * rect.height) / 2
-      const d = Math.hypot(localX - sx, localY - sy)
-      if (d <= 14 && (!best || d < best.distPx)) {
-        best = { corner, distPx: d }
+    const candidates: Array<{ wallId: string; corner: WallGeometry['start'] }> = [
+      { wallId: chain.startWallId, corner: chain.start },
+      { wallId: chain.endWallId, corner: chain.end },
+    ]
+    let best: { geom: WallGeometry; corner: WallGeometry['start']; distPx: number } | null = null
+    for (const { wallId, corner } of candidates) {
+      const geom = this.scene.walls.entries.find((entry) => entry.wallId === wallId)?.geom
+      if (!geom) continue
+      const off = this.screenOffsetToWorld3D(e, new THREE.Vector3(corner.x, planeY, corner.y))
+      const d = off ? Math.hypot(off.x, off.y) : null
+      if (d !== null && d <= 14 && (!best || d < best.distPx)) {
+        best = { geom, corner, distPx: d }
       }
     }
-    return best ? { geom, corner: best.corner, planeY } : null
+    return best ? { geom: best.geom, corner: best.corner, planeY } : null
   }
 
-  private selectWall(id: string): void {
-    this.overlay.selectedWallId = id
+  private pickSelectedOpeningHeightHandle3D(
+    e: PointerEvent,
+  ): { opening: Opening; geom: WallGeometry; anchor: { x: number; y: number; z: number } } | null {
+    const opId = this.overlay.selectedOpeningId
+    if (!opId || !this.scene.doc) return null
+    const opening = this.scene.doc.openings.find((o) => o.id === opId)
+    if (!opening || this.scene.walls.isWallCutaway(opening.wallId)) return null
+    const geom = this.scene.walls.entries.find((entry) => entry.wallId === opening.wallId)?.geom
+    if (!geom) return null
+    const anchor = {
+      x: geom.start.x + geom.tangent.x * opening.offsetCm,
+      y: opening.sillHeight + opening.height,
+      z: geom.start.y + geom.tangent.y * opening.offsetCm,
+    }
+    return this.hitHeightPill(e, new THREE.Vector3(anchor.x, anchor.y, anchor.z))
+      ? { opening, geom, anchor }
+      : null
+  }
+
+  private pickSelectedItemHeightHandle3D(e: PointerEvent): {
+    itemId: string
+    mode: 'elevation' | 'height'
+    anchor: THREE.Vector3
+    originalValue: number
+    min: number
+    max: number
+  } | null {
+    const itemId = this.overlay.selectedItemId
+    if (!itemId || !this.scene.doc) return null
+    const entry = this.scene.items.entries.get(itemId)
+    if (!entry || !entry.group.visible) return null
+    const { item } = entry
+    if (item.locked || item.placementType === 'floor_mat' || item.placementType === 'surface') {
+      return null
+    }
+    const anchor = new THREE.Vector3(
+      item.transform.x,
+      item.transform.z + item.dimensions.height,
+      item.transform.y,
+    )
+    if (!this.hitHeightPill(e, anchor)) return null
+
+    if (item.placementType === 'wall_mounted') {
+      const host = item.host
+      const hostWall =
+        host.type === 'wall'
+          ? this.scene.doc.floorplan.walls.find((w) => w.id === host.wallId)
+          : undefined
+      const maxWallH = hostWall?.height ?? this.scene.doc.meta.defaultWallHeight
+      return {
+        itemId,
+        mode: 'elevation',
+        anchor,
+        originalValue: item.transform.z,
+        min: 0,
+        max: Math.max(0, maxWallH - item.dimensions.height),
+      }
+    }
+
+    const def = getCatalogItem(item.catalogId)
+    if (!def || def.constraints.maxHeight <= def.constraints.minHeight) return null
+    return {
+      itemId,
+      mode: 'height',
+      anchor,
+      originalValue: item.dimensions.height,
+      min: def.constraints.minHeight,
+      max: def.constraints.maxHeight,
+    }
+  }
+
+  public cancelItemInteraction(): void {
+    if (!this.itemHeightDrag) return
+    const id = this.itemHeightDrag.itemId
+    this.itemHeightDrag = null
+    this.scene.items.restorePreview(id)
+    this.dom.style.cursor = 'default'
+    this.overlay.rebuild(this.scene.doc, this.camera.mode)
+    this.labels.emitItemSelection()
+  }
+
+  private selectWall(id: string, options?: WallSelectOptions): void {
+    if (options?.chain && this.scene.doc) {
+      const chain = getCollinearWallIds(this.scene.doc, id)
+      this.overlay.selectedWallIds = chain.length > 0 ? chain : [id]
+    } else if (options?.toggle) {
+      const existing = this.overlay.selectedWallIds
+      if (existing.includes(id)) {
+        this.overlay.selectedWallIds =
+          existing.length > 1 ? existing.filter((w) => w !== id) : existing
+      } else {
+        this.overlay.selectedWallIds = [...existing, id]
+      }
+    } else {
+      this.overlay.selectedWallIds = [id]
+    }
     this.overlay.selectedOpeningId = null
     this.overlay.selectedItemId = null
     this.overlay.selectedRoomId = null
-    this.callbacks.onSelectWall?.(id)
+    if (options) this.callbacks.onSelectWall?.(id, options)
+    else this.callbacks.onSelectWall?.(id)
     this.labels.emitWallSelection()
+    this.labels.emitOpeningSelection()
+    this.labels.emitItemSelection()
     this.overlay.rebuild(this.scene.doc, this.camera.mode)
   }
 
   private selectOpening(id: string): void {
+    this.lastWallClick3D = null
+    this.plan.clearLastWallClick()
     const hadWall = this.overlay.selectedWallId !== null
     this.overlay.selectedWallId = null
     this.overlay.selectedOpeningId = id
@@ -104,10 +315,14 @@ export class ViewportPointer {
     this.overlay.selectedRoomId = null
     this.callbacks.onSelectOpening?.(id)
     if (hadWall) this.labels.emitWallSelection()
+    this.labels.emitOpeningSelection()
+    this.labels.emitItemSelection()
     this.overlay.rebuild(this.scene.doc, this.camera.mode)
   }
 
   private selectRoom(id: string | null): void {
+    this.lastWallClick3D = null
+    this.plan.clearLastWallClick()
     const hadWall = this.overlay.selectedWallId !== null
     this.overlay.selectedWallId = null
     this.overlay.selectedOpeningId = null
@@ -116,11 +331,13 @@ export class ViewportPointer {
     this.callbacks.onSelectItem?.(null)
     this.callbacks.onSelectRoom?.(id)
     if (hadWall) this.labels.emitWallSelection()
+    this.labels.emitOpeningSelection()
+    this.labels.emitItemSelection()
     this.overlay.rebuild(this.scene.doc, this.camera.mode)
   }
 
   private onPointerDown = (e: PointerEvent): void => {
-    if (this.plan.activePointerId !== undefined) return
+    if (this.plan.activePointerId !== undefined || this.itemHeightDrag !== null) return
     const dom = this.dom
     dom.setPointerCapture(e.pointerId)
 
@@ -145,10 +362,27 @@ export class ViewportPointer {
     if (this.camera.mode === '2d' && (!pt || this.plan.beginEdit(pt, e.pointerId))) return
 
     if (this.camera.mode === '3d') {
+      const wallHeightHit = this.pickSelectedWallHeightHandle3D(e)
+      if (wallHeightHit) {
+        const hitY = this.castPointerOnVerticalPlane(e, wallHeightHit.anchor)
+        if (hitY !== null) {
+          this.lastWallClick3D = null
+          this.plan.beginWallHeightDrag3D(
+            wallHeightHit.wallIds,
+            wallHeightHit.anchor,
+            hitY,
+            wallHeightHit.originalHeight,
+            e.pointerId,
+          )
+          return
+        }
+      }
+
       const handleHit = this.pickSelectedWallHandle3D(e)
       if (handleHit) {
         const pt3d = this.castPointerAtY(e, handleHit.planeY)
         if (pt3d) {
+          this.lastWallClick3D = null
           this.plan.beginCornerDrag3D(
             handleHit.geom,
             handleHit.corner,
@@ -156,6 +390,37 @@ export class ViewportPointer {
             e.pointerId,
             handleHit.planeY,
           )
+          return
+        }
+      }
+
+      const openingHeightHit = this.pickSelectedOpeningHeightHandle3D(e)
+      if (openingHeightHit) {
+        const hitY = this.castPointerOnVerticalPlane(e, openingHeightHit.anchor)
+        if (hitY !== null) {
+          this.plan.beginOpeningHeightDrag3D(
+            openingHeightHit.opening,
+            openingHeightHit.geom,
+            openingHeightHit.anchor,
+            hitY,
+            e.pointerId,
+          )
+          return
+        }
+      }
+
+      const itemHeightHit = this.pickSelectedItemHeightHandle3D(e)
+      if (itemHeightHit) {
+        const hitY = this.castPointerOnVerticalPlane(e, itemHeightHit.anchor)
+        if (hitY !== null) {
+          this.itemHeightDrag = {
+            ...itemHeightHit,
+            originY: hitY,
+            currentValue: itemHeightHit.originalValue,
+            moved: false,
+            pointerId: e.pointerId,
+          }
+          dom.style.cursor = 'ns-resize'
           return
         }
       }
@@ -179,6 +444,13 @@ export class ViewportPointer {
         : undefined
       if (op && geom) {
         const isCutaway = this.scene.walls.isWallCutaway(op.wallId)
+        if (!isCutaway && op.placementType === 'in_wall') {
+          const wallHit = this.castPointerOnWallPlane(e, geom)
+          if (wallHit) {
+            this.plan.beginOpeningWallPlaneDrag3D(op, geom, wallHit, e.pointerId)
+            return
+          }
+        }
         const dragY = isCutaway ? CUTAWAY_HEIGHT / 2 : op.sillHeight + op.height / 2
         const pt3d = this.castPointerAtY(e, dragY)
         if (pt3d) {
@@ -189,6 +461,8 @@ export class ViewportPointer {
     }
 
     if (itemHit !== null && (!wallOrOpeningHit || itemHit.distance <= wallOrOpeningHit.distance)) {
+      this.lastWallClick3D = null
+      this.plan.clearLastWallClick()
       const itemId = itemHit.id
       const entry = this.scene.items.entries.get(itemId)
       const hadWall = this.overlay.selectedWallId !== null
@@ -199,6 +473,8 @@ export class ViewportPointer {
       this.callbacks.onSelectItem?.(itemId)
       this.callbacks.onSelectRoom?.(null)
       if (hadWall) this.labels.emitWallSelection()
+      this.labels.emitOpeningSelection()
+      this.labels.emitItemSelection()
       this.overlay.rebuild(this.scene.doc, this.camera.mode)
 
       if (pt && entry && !entry.item.locked && entry.item.placementType !== 'surface') {
@@ -211,7 +487,7 @@ export class ViewportPointer {
       return
     }
 
-    if (this.camera.mode === '2d' && pt && this.plan.beginWall(pt, e.pointerId)) return
+    if (this.camera.mode === '2d' && pt && this.plan.beginWall(pt, e.pointerId, e.shiftKey)) return
 
     // 3D clicks select walls, openings or rooms on release so dragging can orbit freely.
     const clickedRoomId = this.scene.floors.pickRoom(this.raycaster)
@@ -230,21 +506,66 @@ export class ViewportPointer {
   }
 
   private onPointerMove = (e: PointerEvent): void => {
-    const owner = this.plan.activePointerId
+    const owner = this.itemHeightDrag?.pointerId ?? this.plan.activePointerId
     if (owner !== undefined && e.pointerId !== owner) return
+
+    if (this.itemHeightDrag) {
+      const hitY = this.castPointerOnVerticalPlane(e, this.itemHeightDrag.anchor)
+      if (hitY === null) return
+      const delta = hitY - this.itemHeightDrag.originY
+      if (!this.itemHeightDrag.moved && Math.abs(delta) < 2) return
+      const step = e.shiftKey ? 1 : 5
+      const raw = quantize(this.itemHeightDrag.originalValue + delta, step)
+      const clamped = Math.max(this.itemHeightDrag.min, Math.min(this.itemHeightDrag.max, raw))
+      this.itemHeightDrag.moved = true
+      if (clamped === this.itemHeightDrag.currentValue) return
+      this.itemHeightDrag.currentValue = clamped
+      if (this.itemHeightDrag.mode === 'elevation') {
+        this.scene.items.previewElevation(this.itemHeightDrag.itemId, clamped)
+      } else {
+        this.scene.items.previewHeight(this.itemHeightDrag.itemId, clamped)
+      }
+      this.overlay.rebuild(this.scene.doc, this.camera.mode)
+      this.labels.emitItemSelection()
+      return
+    }
+
     if (this.plan.draggingWall) {
-      this.plan.moveWallPreview(this.castPointerAtY(e, this.plan.dragPlaneY), e.shiftKey)
+      if (this.plan.draggingWallHeight) {
+        const anchor = this.plan.wallHeightAnchor
+        if (anchor) {
+          this.plan.moveWallHeightPreview(this.castPointerOnVerticalPlane(e, anchor), e.shiftKey)
+        }
+      } else {
+        this.plan.moveWallPreview(this.castPointerAtY(e, this.plan.dragPlaneY), e.shiftKey)
+      }
       return
     }
+
     if (this.plan.draggingOpening) {
-      this.plan.moveOpeningPreview(this.castPointerAtY(e, this.plan.dragPlaneY))
+      const mode = this.plan.openingDragMode
+      if (mode === 'height') {
+        const anchor = this.plan.openingHeightAnchor
+        if (anchor) {
+          this.plan.moveOpeningHeightPreview(this.castPointerOnVerticalPlane(e, anchor), e.shiftKey)
+        }
+      } else if (mode === 'wall_plane') {
+        const geom = this.plan.openingDragGeom
+        if (geom) {
+          this.plan.moveOpeningWallPlanePreview(this.castPointerOnWallPlane(e, geom), e.shiftKey)
+        }
+      } else {
+        this.plan.moveOpeningPreview(this.castPointerAtY(e, this.plan.dragPlaneY))
+      }
       return
     }
+
     if (this.isOrbiting && this.camera.mode === '3d') {
       const dx = e.clientX - this.orbitStartClient.x
       const dy = e.clientY - this.orbitStartClient.y
       if (Math.hypot(dx, dy) > 3) {
         this.orbitMoved = true
+        this.lastWallClick3D = null
         this.dom.style.cursor = 'grabbing'
       }
       this.camera.orbit(dx, dy)
@@ -279,10 +600,19 @@ export class ViewportPointer {
       this.dragMoved =
         Math.abs(nx - this.dragOriginalPos.x) > 1 || Math.abs(ny - this.dragOriginalPos.y) > 1
       this.overlay.rebuild(this.scene.doc, this.camera.mode)
+      this.labels.emitItemSelection()
       return
     }
 
     if (this.camera.mode === '3d') {
+      if (
+        this.pickSelectedWallHeightHandle3D(e) ||
+        this.pickSelectedOpeningHeightHandle3D(e) ||
+        this.pickSelectedItemHeightHandle3D(e)
+      ) {
+        this.dom.style.cursor = 'ns-resize'
+        return
+      }
       if (this.pickSelectedWallHandle3D(e)) {
         this.dom.style.cursor = 'grab'
         return
@@ -305,8 +635,46 @@ export class ViewportPointer {
       dom.releasePointerCapture(e.pointerId)
     }
 
+    if (this.itemHeightDrag?.pointerId === e.pointerId) {
+      const drag = this.itemHeightDrag
+      this.itemHeightDrag = null
+      dom.style.cursor = 'default'
+      if (drag.moved && drag.currentValue !== drag.originalValue) {
+        this.callbacks.onModifyItemCommit?.(
+          drag.mode === 'elevation'
+            ? { itemId: drag.itemId, z: drag.currentValue }
+            : { itemId: drag.itemId, dimensions: { height: drag.currentValue } },
+        )
+      } else {
+        this.scene.items.restorePreview(drag.itemId)
+        this.overlay.rebuild(this.scene.doc, this.camera.mode)
+        this.labels.emitItemSelection()
+      }
+      return
+    }
+
     if (this.plan.activePointerId === e.pointerId) {
-      this.plan.finishDrag(this.castPointerAtY(e, this.plan.dragPlaneY), e.shiftKey)
+      if (this.plan.draggingWallHeight) {
+        const anchor = this.plan.wallHeightAnchor
+        this.plan.finishWallHeightDrag(
+          anchor ? this.castPointerOnVerticalPlane(e, anchor) : null,
+          e.shiftKey,
+        )
+      } else if (this.plan.openingDragMode === 'height') {
+        const anchor = this.plan.openingHeightAnchor
+        this.plan.finishOpeningHeightDrag(
+          anchor ? this.castPointerOnVerticalPlane(e, anchor) : null,
+          e.shiftKey,
+        )
+      } else if (this.plan.openingDragMode === 'wall_plane') {
+        const geom = this.plan.openingDragGeom
+        this.plan.finishOpeningWallPlaneDrag(
+          geom ? this.castPointerOnWallPlane(e, geom) : null,
+          e.shiftKey,
+        )
+      } else {
+        this.plan.finishDrag(this.castPointerAtY(e, this.plan.dragPlaneY), e.shiftKey)
+      }
       return
     }
 
@@ -318,9 +686,33 @@ export class ViewportPointer {
       this.pending3DPick = null
       dom.style.cursor = this.overlay.tool === 'draw_wall' ? 'crosshair' : 'default'
       if (wasClick && pick) {
-        if (pick.kind === 'opening') this.selectOpening(pick.id)
-        else if (pick.kind === 'wall') this.selectWall(pick.id)
-        else this.selectRoom(pick.id)
+        if (pick.kind === 'opening') {
+          this.lastWallClick3D = null
+          this.selectOpening(pick.id)
+        } else if (pick.kind === 'wall') {
+          if (e.shiftKey) {
+            this.lastWallClick3D = null
+            this.selectWall(pick.id, { toggle: true })
+          } else {
+            const now = Date.now()
+            const prev = this.lastWallClick3D
+            if (
+              prev &&
+              prev.id === pick.id &&
+              now - prev.time <= 320 &&
+              Math.hypot(e.clientX - prev.x, e.clientY - prev.y) <= 8
+            ) {
+              this.lastWallClick3D = null
+              this.selectWall(pick.id, { chain: true })
+            } else {
+              this.lastWallClick3D = { id: pick.id, time: now, x: e.clientX, y: e.clientY }
+              this.selectWall(pick.id)
+            }
+          }
+        } else {
+          this.lastWallClick3D = null
+          this.selectRoom(pick.id)
+        }
       }
     }
 
@@ -363,6 +755,7 @@ export class ViewportPointer {
   }
 
   private onPointerCancel = (): void => {
+    this.cancelItemInteraction()
     this.plan.cancelWallInteraction()
     this.plan.cancelOpeningInteraction()
   }

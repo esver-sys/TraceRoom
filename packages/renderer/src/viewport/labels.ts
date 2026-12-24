@@ -1,5 +1,7 @@
+import { getCatalogItem } from '@traceroom/catalog'
 import {
   type Vec2,
+  getCollinearChainGeometry,
   getRoomPolygon,
   getWallGeometry,
   polygonCentroid,
@@ -21,6 +23,8 @@ export class ViewportLabels {
 
   emitRoomLabels(): void {
     this.emitWallSelection()
+    this.emitOpeningSelection()
+    this.emitItemSelection()
     const doc = this.scene.overlay.wallPreview ?? this.scene.doc
     if (!doc || !this.callbacks.onRoomLabelsChange) return
     const width = this.resolution.x
@@ -47,18 +51,14 @@ export class ViewportLabels {
 
   emitWallSelection(): void {
     const doc = this.scene.overlay.wallPreview ?? this.scene.doc
-    const g =
-      doc && this.scene.overlay.selectedWallId
-        ? getWallGeometry(doc, this.scene.overlay.selectedWallId)
-        : undefined
-    if (!g) {
+    const wallIds = this.scene.overlay.selectedWallIds
+    if (!doc || wallIds.length === 0) {
       this.callbacks.onWallSelectionChange?.(null)
       return
     }
     this.camera.active.updateMatrixWorld()
     const is3d = this.camera.mode === '3d'
-    const y = is3d ? this.scene.walls.getWallDisplayHeight(g.wall.id, g.wall.height) : 0
-    const project = (p: Vec2, height = y) => {
+    const project = (p: Vec2, height: number) => {
       const v = new THREE.Vector3(p.x, height, p.y).project(this.camera.active)
       return {
         x: ((v.x + 1) * this.resolution.x) / 2,
@@ -66,35 +66,193 @@ export class ViewportLabels {
         behind: v.z > 1,
       }
     }
-    const start = project(g.start)
-    const end = project(g.end)
-    if (is3d && start.behind && end.behind) {
-      this.callbacks.onWallSelectionChange?.(null)
+
+    const chain = getCollinearChainGeometry(doc, wallIds)
+    if (chain) {
+      const fullIds = chain.wallIds.filter((id) => !this.scene.walls.isWallCutaway(id))
+      const allCutaway = is3d && fullIds.length === 0
+      const displayH = is3d
+        ? allCutaway
+          ? this.scene.walls.getWallDisplayHeight(chain.wallIds[0] ?? '', chain.maxHeight)
+          : chain.maxHeight
+        : 0
+      const start = project(chain.start, displayH)
+      const end = project(chain.end, displayH)
+      if (is3d && start.behind && end.behind) {
+        this.callbacks.onWallSelectionChange?.(null)
+        return
+      }
+
+      let labelX: number
+      let labelY: number
+      let heightHandle: { pos: Vec2; heightCm: number } | undefined
+      if (is3d) {
+        const midPt = { x: (chain.start.x + chain.end.x) / 2, y: (chain.start.y + chain.end.y) / 2 }
+        if (!allCutaway) {
+          const topMid = project(midPt, displayH)
+          if (!topMid.behind) {
+            heightHandle = {
+              pos: { x: topMid.x, y: topMid.y },
+              heightCm: quantize(chain.maxHeight, 0.1),
+            }
+          }
+        }
+        const mid = project(midPt, displayH + (heightHandle ? 36 : 18))
+        labelX = mid.x
+        labelY = mid.y
+      } else {
+        const gap = 23 + chain.maxThickness / (2 * this.camera.planCmPerPixel)
+        labelX = (start.x + end.x) / 2 - chain.frontNormal.x * gap
+        labelY = (start.y + end.y) / 2 - chain.frontNormal.y * gap
+      }
+
+      this.callbacks.onWallSelectionChange?.({
+        start: { x: start.x, y: start.y },
+        end: { x: end.x, y: end.y },
+        lengthCm: quantize(chain.length),
+        segmentCount: chain.wallIds.length,
+        heightHandle,
+        angleDeg: this.scene.overlay.wallAngleDeg,
+        snapped: this.scene.overlay.wallAngleSnapped,
+        error: this.scene.overlay.wallError,
+        label: {
+          x: Math.max(40, Math.min(this.resolution.x - 40, labelX)),
+          y: Math.max(16, Math.min(this.resolution.y - 16, labelY)),
+        },
+      })
       return
     }
 
-    let labelX: number
-    let labelY: number
-    if (is3d) {
-      const mid = project({ x: (g.start.x + g.end.x) / 2, y: (g.start.y + g.end.y) / 2 }, y + 18)
-      labelX = mid.x
-      labelY = mid.y
-    } else {
-      const gap = 23 + g.wall.thickness / (2 * this.camera.planCmPerPixel)
-      labelX = (start.x + end.x) / 2 - g.frontNormal.x * gap
-      labelY = (start.y + end.y) / 2 - g.frontNormal.y * gap
+    // Arbitrary multi-selected non-collinear walls: project centroid badge and 3D shared height handle.
+    const geoms = wallIds
+      .map((id) => getWallGeometry(doc, id))
+      .filter((g): g is NonNullable<typeof g> => g !== undefined)
+    if (geoms.length === 0) {
+      this.callbacks.onWallSelectionChange?.(null)
+      return
     }
-
+    const midPt = {
+      x: geoms.reduce((s, g) => s + (g.start.x + g.end.x) / 2, 0) / geoms.length,
+      y: geoms.reduce((s, g) => s + (g.start.y + g.end.y) / 2, 0) / geoms.length,
+    }
+    const totalLen = geoms.reduce((s, g) => s + g.length, 0)
+    const maxH = Math.max(...geoms.map((g) => g.wall.height))
+    const hasFull = geoms.some((g) => !this.scene.walls.isWallCutaway(g.wall.id))
+    const displayH = is3d ? (hasFull ? maxH : 18) : 0
+    const handleProj = is3d && hasFull ? project(midPt, displayH) : null
+    const labelProj = project(midPt, is3d ? displayH + (handleProj ? 36 : 18) : 0)
+    if (is3d && labelProj.behind) {
+      this.callbacks.onWallSelectionChange?.(null)
+      return
+    }
     this.callbacks.onWallSelectionChange?.({
-      start: { x: start.x, y: start.y },
-      end: { x: end.x, y: end.y },
-      lengthCm: quantize(g.length),
-      angleDeg: this.scene.overlay.wallAngleDeg,
-      snapped: this.scene.overlay.wallAngleSnapped,
+      lengthCm: quantize(totalLen),
+      segmentCount: geoms.length,
+      heightHandle:
+        handleProj && !handleProj.behind
+          ? { pos: { x: handleProj.x, y: handleProj.y }, heightCm: quantize(maxH, 0.1) }
+          : undefined,
       error: this.scene.overlay.wallError,
       label: {
-        x: Math.max(40, Math.min(this.resolution.x - 40, labelX)),
-        y: Math.max(16, Math.min(this.resolution.y - 16, labelY)),
+        x: Math.max(40, Math.min(this.resolution.x - 40, labelProj.x)),
+        y: Math.max(16, Math.min(this.resolution.y - 16, labelProj.y)),
+      },
+    })
+  }
+
+  emitOpeningSelection(): void {
+    const doc = this.scene.doc
+    if (this.camera.mode !== '3d' || !doc) {
+      this.callbacks.onOpeningSelectionChange?.(null)
+      return
+    }
+    const preview = this.scene.overlay.openingPreview
+    const op =
+      preview?.opening ?? doc.openings.find((o) => o.id === this.scene.overlay.selectedOpeningId)
+    if (!op || !op.wallId || this.scene.walls.isWallCutaway(op.wallId)) {
+      this.callbacks.onOpeningSelectionChange?.(null)
+      return
+    }
+    const geom = getWallGeometry(doc, op.wallId)
+    if (!geom) {
+      this.callbacks.onOpeningSelectionChange?.(null)
+      return
+    }
+    this.camera.active.updateMatrixWorld()
+    const cx = geom.start.x + geom.tangent.x * op.offsetCm
+    const cy = geom.start.y + geom.tangent.y * op.offsetCm
+    const topY = op.sillHeight + op.height
+    const v = new THREE.Vector3(cx, topY, cy).project(this.camera.active)
+    if (v.z > 1) {
+      this.callbacks.onOpeningSelectionChange?.(null)
+      return
+    }
+    this.callbacks.onOpeningSelectionChange?.({
+      openingId: op.id,
+      heightHandle: {
+        pos: {
+          x: ((v.x + 1) * this.resolution.x) / 2,
+          y: ((1 - v.y) * this.resolution.y) / 2,
+        },
+        heightCm: quantize(op.height, 0.1),
+      },
+      sillHeightCm: quantize(op.sillHeight, 0.1),
+      isWindow: op.placementType === 'in_wall',
+      error: preview?.error ?? null,
+    })
+  }
+
+  emitItemSelection(): void {
+    const doc = this.scene.doc
+    const selectedId = this.scene.overlay.selectedItemId
+    if (this.camera.mode !== '3d' || !doc || !selectedId) {
+      this.callbacks.onItemSelectionChange?.(null)
+      return
+    }
+    const entry = this.scene.items.entries.get(selectedId)
+    if (!entry || !entry.group.visible) {
+      this.callbacks.onItemSelectionChange?.(null)
+      return
+    }
+    const { item } = entry
+    if (item.locked || item.placementType === 'floor_mat' || item.placementType === 'surface') {
+      this.callbacks.onItemSelectionChange?.(null)
+      return
+    }
+
+    let mode: 'elevation' | 'height'
+    let valueCm: number
+    if (item.placementType === 'wall_mounted') {
+      mode = 'elevation'
+      valueCm = quantize(item.transform.z, 0.1)
+    } else {
+      const def = getCatalogItem(item.catalogId)
+      if (!def || def.constraints.maxHeight <= def.constraints.minHeight) {
+        this.callbacks.onItemSelectionChange?.(null)
+        return
+      }
+      mode = 'height'
+      valueCm = quantize(item.dimensions.height, 0.1)
+    }
+
+    this.camera.active.updateMatrixWorld()
+    const topY = item.transform.z + item.dimensions.height
+    const v = new THREE.Vector3(item.transform.x, topY, item.transform.y).project(
+      this.camera.active,
+    )
+    if (v.z > 1) {
+      this.callbacks.onItemSelectionChange?.(null)
+      return
+    }
+    this.callbacks.onItemSelectionChange?.({
+      itemId: item.id,
+      mode,
+      handle: {
+        pos: {
+          x: ((v.x + 1) * this.resolution.x) / 2,
+          y: ((1 - v.y) * this.resolution.y) / 2,
+        },
+        valueCm,
       },
     })
   }

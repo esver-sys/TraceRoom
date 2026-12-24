@@ -1,14 +1,22 @@
 import {
+  type CollinearWallChain,
   type Vec2,
   type WallGeometry,
   createOpeningDraft,
   dist,
+  getCollinearChainGeometry,
   pointToSegmentDistance,
   previewWallEdit,
+  previewWallGroupEdit,
   quantize,
   resolveOpening,
 } from '@traceroom/core'
-import type { ModifyWallInput, Opening } from '@traceroom/schema'
+import type {
+  ModifyOpeningInput,
+  ModifyWallGroupInput,
+  ModifyWallInput,
+  Opening,
+} from '@traceroom/schema'
 import {
   nearestWall,
   pickOpening,
@@ -26,25 +34,68 @@ interface SnappedDrawPoint {
   onStructure: boolean
 }
 
+type WallDragState =
+  | {
+      mode: 'plan'
+      geom: WallGeometry
+      corner: WallGeometry['start'] | undefined
+      origin: Vec2
+      pointerId: number
+      planeY: number
+      input?: ModifyWallInput
+    }
+  | {
+      mode: 'group_shift'
+      wallIds: string[]
+      chain: CollinearWallChain
+      origin: Vec2
+      pointerId: number
+      narrowToWallId: string
+      input?: ModifyWallGroupInput
+    }
+  | {
+      mode: 'height'
+      wallIds: string[]
+      anchor: { x: number; y: number; z: number }
+      originY: number
+      originalHeight: number
+      pointerId: number
+      input?: ModifyWallGroupInput
+    }
+
+type OpeningDragState =
+  | {
+      mode: 'slide'
+      opening: Opening
+      geom: WallGeometry
+      grabOffset: number
+      pointerId: number
+      planeY: number
+    }
+  | {
+      mode: 'wall_plane'
+      opening: Opening
+      geom: WallGeometry
+      grabOffset: number
+      grabY: number
+      pointerId: number
+    }
+  | {
+      mode: 'height'
+      opening: Opening
+      geom: WallGeometry
+      anchor: { x: number; y: number; z: number }
+      originY: number
+      pointerId: number
+    }
+
 export class PlanEditor {
-  private wallDrag: {
-    geom: WallGeometry
-    corner: WallGeometry['start'] | undefined
-    origin: Vec2
-    pointerId: number
-    planeY: number
-    input?: ModifyWallInput
-  } | null = null
-  private openingDrag: {
-    opening: Opening
-    geom: WallGeometry
-    grabOffset: number
-    pointerId: number
-    planeY: number
-  } | null = null
+  private wallDrag: WallDragState | null = null
+  private openingDrag: OpeningDragState | null = null
   private drawChainOrigin: Vec2 | null = null
   private drawChainSegments = 0
   private drawChainStartedOnStructure = false
+  private lastWallClick: { id: string; time: number; x: number; y: number } | null = null
   private readonly overlay
 
   constructor(
@@ -65,12 +116,34 @@ export class PlanEditor {
     return this.wallDrag !== null
   }
 
+  get draggingWallHeight() {
+    return this.wallDrag?.mode === 'height'
+  }
+
+  get wallHeightAnchor() {
+    return this.wallDrag?.mode === 'height' ? this.wallDrag.anchor : null
+  }
+
   get draggingOpening() {
     return this.openingDrag !== null
   }
 
+  get openingDragMode() {
+    return this.openingDrag?.mode ?? null
+  }
+
+  get openingDragGeom() {
+    return this.openingDrag?.geom ?? null
+  }
+
+  get openingHeightAnchor() {
+    return this.openingDrag?.mode === 'height' ? this.openingDrag.anchor : null
+  }
+
   get dragPlaneY() {
-    return this.wallDrag?.planeY ?? this.openingDrag?.planeY ?? 0
+    if (this.wallDrag?.mode === 'plan') return this.wallDrag.planeY
+    if (this.openingDrag?.mode === 'slide') return this.openingDrag.planeY
+    return 0
   }
 
   get isDrawingChain() {
@@ -78,6 +151,7 @@ export class PlanEditor {
   }
 
   public setTool(tool: InteractionTool): void {
+    this.lastWallClick = null
     this.cancelWallInteraction()
     this.cancelOpeningInteraction()
     this.clearDrawState()
@@ -85,6 +159,10 @@ export class PlanEditor {
     this.overlay.rebuild(this.scene.doc, this.camera.mode)
     this.callbacks.onDrawPreviewChange?.(null)
     this.dom.style.cursor = tool === 'select' ? 'default' : 'crosshair'
+  }
+
+  public clearLastWallClick(): void {
+    this.lastWallClick = null
   }
 
   private clearDrawState(): void {
@@ -226,17 +304,23 @@ export class PlanEditor {
       }
       return true
     }
-    const selected = this.scene.walls.entries.find(
-      (w) => w.wallId === this.overlay.selectedWallId,
-    )?.geom
-    if (selected) {
-      const corner = [selected.start, selected.end].find(
-        (c) => dist(c, pt) <= 11 * this.camera.planCmPerPixel,
-      )
-      if (corner) {
-        this.wallDrag = { geom: selected, corner, origin: pt, pointerId, planeY: 0 }
-        this.dom.style.cursor = 'grabbing'
-        return true
+    const chain =
+      this.scene.doc && this.overlay.selectedWallIds.length > 0
+        ? getCollinearChainGeometry(this.scene.doc, this.overlay.selectedWallIds)
+        : undefined
+    if (chain) {
+      const hitStart = dist(chain.start, pt) <= 11 * this.camera.planCmPerPixel
+      const hitEnd = dist(chain.end, pt) <= 11 * this.camera.planCmPerPixel
+      if (hitStart || hitEnd) {
+        const wallId = hitStart ? chain.startWallId : chain.endWallId
+        const corner = hitStart ? chain.start : chain.end
+        const selected = this.scene.walls.entries.find((w) => w.wallId === wallId)?.geom
+        if (selected) {
+          this.lastWallClick = null
+          this.wallDrag = { mode: 'plan', geom: selected, corner, origin: pt, pointerId, planeY: 0 }
+          this.dom.style.cursor = 'grabbing'
+          return true
+        }
       }
     }
     const hit = pickOpening(
@@ -246,7 +330,8 @@ export class PlanEditor {
       this.camera.planCmPerPixel,
     )
     if (hit) {
-      this.openingDrag = { ...hit, pointerId, planeY: 0 }
+      this.lastWallClick = null
+      this.openingDrag = { mode: 'slide', ...hit, pointerId, planeY: 0 }
       this.callbacks.onSelectOpening?.(hit.opening.id)
       this.dom.style.cursor = 'grabbing'
       return true
@@ -261,8 +346,26 @@ export class PlanEditor {
     pointerId: number,
     planeY: number,
   ): void {
-    this.wallDrag = { geom, corner, origin, pointerId, planeY }
+    this.wallDrag = { mode: 'plan', geom, corner, origin, pointerId, planeY }
     this.dom.style.cursor = 'grabbing'
+  }
+
+  beginWallHeightDrag3D(
+    wallIds: readonly string[],
+    anchor: { x: number; y: number; z: number },
+    originY: number,
+    originalHeight: number,
+    pointerId: number,
+  ): void {
+    this.wallDrag = {
+      mode: 'height',
+      wallIds: [...wallIds],
+      anchor,
+      originY,
+      originalHeight,
+      pointerId,
+    }
+    this.dom.style.cursor = 'ns-resize'
   }
 
   beginOpeningDrag3D(
@@ -274,6 +377,7 @@ export class PlanEditor {
   ): void {
     const along = (pt.x - geom.start.x) * geom.tangent.x + (pt.y - geom.start.y) * geom.tangent.y
     this.openingDrag = {
+      mode: 'slide',
       opening,
       geom,
       grabOffset: along - opening.offsetCm,
@@ -283,15 +387,83 @@ export class PlanEditor {
     this.dom.style.cursor = 'grabbing'
   }
 
-  beginWall(pt: Vec2, pointerId: number): boolean {
+  beginOpeningWallPlaneDrag3D(
+    opening: Opening,
+    geom: WallGeometry,
+    hit: { along: number; y: number },
+    pointerId: number,
+  ): void {
+    this.openingDrag = {
+      mode: 'wall_plane',
+      opening,
+      geom,
+      grabOffset: hit.along - opening.offsetCm,
+      grabY: hit.y,
+      pointerId,
+    }
+    this.dom.style.cursor = 'grabbing'
+  }
+
+  beginOpeningHeightDrag3D(
+    opening: Opening,
+    geom: WallGeometry,
+    anchor: { x: number; y: number; z: number },
+    originY: number,
+    pointerId: number,
+  ): void {
+    this.openingDrag = {
+      mode: 'height',
+      opening,
+      geom,
+      anchor,
+      originY,
+      pointerId,
+    }
+    this.dom.style.cursor = 'ns-resize'
+  }
+
+  beginWall(pt: Vec2, pointerId: number, shiftKey = false): boolean {
     const geom = nearestWall(this.scene.walls.entries, pt, 4 * this.camera.planCmPerPixel)?.geom
-    if (geom) {
-      this.wallDrag = { geom, corner: undefined, origin: pt, pointerId, planeY: 0 }
-      this.callbacks.onSelectWall?.(geom.wall.id)
-      this.dom.style.cursor = 'grabbing'
+    if (!geom) return false
+
+    const wallId = geom.wall.id
+    if (shiftKey) {
+      this.lastWallClick = null
+      this.callbacks.onSelectWall?.(wallId, { toggle: true })
       return true
     }
-    return false
+
+    const now = Date.now()
+    const prev = this.lastWallClick
+    if (prev && prev.id === wallId && now - prev.time <= 320 && dist(prev, pt) <= 12) {
+      this.lastWallClick = null
+      this.callbacks.onSelectWall?.(wallId, { chain: true })
+      return true
+    }
+    this.lastWallClick = { id: wallId, time: now, x: pt.x, y: pt.y }
+
+    if (this.overlay.selectedWallIds.length > 1 && this.overlay.selectedWallIds.includes(wallId)) {
+      const chain = this.scene.doc
+        ? getCollinearChainGeometry(this.scene.doc, this.overlay.selectedWallIds)
+        : undefined
+      if (chain) {
+        this.wallDrag = {
+          mode: 'group_shift',
+          wallIds: [...chain.wallIds],
+          chain,
+          origin: pt,
+          pointerId,
+          narrowToWallId: wallId,
+        }
+        this.dom.style.cursor = 'grabbing'
+        return true
+      }
+    }
+
+    this.wallDrag = { mode: 'plan', geom, corner: undefined, origin: pt, pointerId, planeY: 0 }
+    this.callbacks.onSelectWall?.(wallId)
+    this.dom.style.cursor = 'grabbing'
+    return true
   }
 
   hover(pt: Vec2): void {
@@ -310,6 +482,7 @@ export class PlanEditor {
 
   public cancelWallInteraction(): void {
     if (!this.wallDrag) return
+    this.lastWallClick = null
     this.wallDrag = null
     this.overlay.wallPreview = null
     this.overlay.wallError = null
@@ -323,6 +496,26 @@ export class PlanEditor {
   moveWallPreview(pt: Vec2 | null, freeAngle = false): void {
     const drag = this.wallDrag
     if (!this.scene.doc || !drag || !pt) return
+    if (drag.mode === 'group_shift') {
+      const minMove = 3 * this.camera.planCmPerPixel
+      if (!drag.input && dist(drag.origin, pt) < minMove) return
+      const dx = pt.x - drag.origin.x
+      const dy = pt.y - drag.origin.y
+      const shiftCm = quantize(dx * drag.chain.frontNormal.x + dy * drag.chain.frontNormal.y, 0.5)
+      drag.input = { wallIds: drag.wallIds, shiftCm }
+      try {
+        this.overlay.wallPreview = previewWallGroupEdit(this.scene.doc, drag.input)
+        this.overlay.wallError = null
+      } catch (error) {
+        this.overlay.wallPreview = null
+        this.overlay.wallError = error instanceof Error ? error.message : '无法调整墙体'
+      }
+      this.dom.style.cursor = this.overlay.wallError ? 'not-allowed' : 'grabbing'
+      this.overlay.rebuild(this.scene.doc, this.camera.mode)
+      this.labels.emitRoomLabels()
+      return
+    }
+    if (drag.mode !== 'plan') return
     const { origin, geom, corner } = drag
     const minMove = this.camera.mode === '2d' ? 3 * this.camera.planCmPerPixel : 3
     if (!drag.input && dist(origin, pt) < minMove) return
@@ -348,9 +541,60 @@ export class PlanEditor {
     this.labels.emitRoomLabels()
   }
 
+  moveWallHeightPreview(hitY: number | null, fineStep = false): void {
+    const drag = this.wallDrag
+    if (!this.scene.doc || !drag || drag.mode !== 'height' || hitY === null) return
+    const delta = hitY - drag.originY
+    if (!drag.input && Math.abs(delta) < 2) return
+    const step = fineStep ? 1 : 5
+    const height = Math.max(20, quantize(drag.originalHeight + delta, step))
+    drag.input = { wallIds: drag.wallIds, height }
+    try {
+      this.overlay.wallPreview = previewWallGroupEdit(this.scene.doc, drag.input)
+      this.overlay.wallError = null
+    } catch (error) {
+      this.overlay.wallPreview = null
+      this.overlay.wallError = error instanceof Error ? error.message : '无法调整墙高'
+    }
+    this.dom.style.cursor = this.overlay.wallError ? 'not-allowed' : 'ns-resize'
+    this.overlay.rebuild(this.scene.doc, this.camera.mode)
+    this.labels.emitRoomLabels()
+  }
+
   moveOpeningPreview(pt: Vec2 | null): void {
-    if (!this.openingDrag || !pt) return
+    if (this.openingDrag?.mode !== 'slide' || !pt) return
     this.previewOpening(pt)
+  }
+
+  moveOpeningWallPlanePreview(
+    hit: { along: number; y: number } | null,
+    fineStep = false,
+  ): OpeningPreview | null {
+    const drag = this.openingDrag
+    if (!this.scene.doc || !drag || drag.mode !== 'wall_plane' || !hit) return null
+    const { opening, geom, grabOffset, grabY } = drag
+    const deltaY = hit.y - grabY
+    const step = fineStep ? 1 : 5
+    const maxSill = Math.max(0, geom.wall.height - opening.height)
+    const sillHeight =
+      Math.abs(deltaY) >= (fineStep ? 1 : 4)
+        ? Math.max(0, Math.min(maxSill, quantize(opening.sillHeight + deltaY, step)))
+        : opening.sillHeight
+    return this.applyOpeningDraft(
+      { ...opening, offsetCm: hit.along - grabOffset, sillHeight },
+      true,
+      'grabbing',
+    )
+  }
+
+  moveOpeningHeightPreview(hitY: number | null, fineStep = false): OpeningPreview | null {
+    const drag = this.openingDrag
+    if (!this.scene.doc || !drag || drag.mode !== 'height' || hitY === null) return null
+    const delta = hitY - drag.originY
+    if (!this.overlay.openingPreview && Math.abs(delta) < 2) return null
+    const step = fineStep ? 1 : 5
+    const nextHeight = Math.max(10, quantize(drag.opening.height + delta, step))
+    return this.applyOpeningDraft({ ...drag.opening, height: nextHeight }, false, 'ns-resize')
   }
 
   public cancelOpeningInteraction(): void {
@@ -359,15 +603,33 @@ export class PlanEditor {
       this.overlay.openingPreview = null
       this.callbacks.onOpeningPreviewChange?.(null)
       this.overlay.rebuild(this.scene.doc, this.camera.mode)
+      this.labels.emitOpeningSelection()
     }
     this.dom.style.cursor = this.overlay.tool === 'select' ? 'default' : 'crosshair'
+  }
+
+  private applyOpeningDraft(
+    draft: Opening,
+    snapToEnds: boolean,
+    validCursor: string,
+    cursor?: Vec2,
+  ): OpeningPreview | null {
+    if (!this.scene.doc) return null
+    const preview = draft.wallId
+      ? resolveOpening(this.scene.doc, draft, snapToEnds, this.scene.walls.trims)
+      : { opening: draft, error: null, ...(cursor ? { cursor } : {}) }
+    if (!this.overlay.updateOpening(preview, this.scene.doc, this.camera.mode)) return preview
+    this.callbacks.onOpeningPreviewChange?.(preview)
+    this.labels.emitOpeningSelection()
+    this.dom.style.cursor = preview.error ? 'not-allowed' : validCursor
+    return preview
   }
 
   private previewOpening(point: Vec2): OpeningPreview | null {
     if (!this.scene.doc) return null
     const drag = this.openingDrag
     let draft: Opening
-    if (drag) {
+    if (drag?.mode === 'slide') {
       const { geom, grabOffset } = drag
       const along =
         (point.x - geom.start.x) * geom.tangent.x + (point.y - geom.start.y) * geom.tangent.y
@@ -386,32 +648,101 @@ export class PlanEditor {
       })
     } else return null
 
-    const preview = draft.wallId
-      ? resolveOpening(this.scene.doc, draft, true, this.scene.walls.trims)
-      : { opening: draft, error: null, cursor: point }
-    if (!this.overlay.updateOpening(preview, this.scene.doc, this.camera.mode)) return preview
-    this.callbacks.onOpeningPreviewChange?.(preview)
-    this.dom.style.cursor = preview.error ? 'not-allowed' : drag ? 'grabbing' : 'crosshair'
-    return preview
+    return this.applyOpeningDraft(draft, true, drag ? 'grabbing' : 'crosshair', point)
+  }
+
+  private commitOpeningResult(original: Opening, result: OpeningPreview | null): void {
+    if (!result || result.error) return
+    const offsetChanged = result.opening.offsetCm !== original.offsetCm
+    const heightChanged = result.opening.height !== original.height
+    const sillChanged = result.opening.sillHeight !== original.sillHeight
+    if (!offsetChanged && !heightChanged && !sillChanged) return
+
+    if ((heightChanged || sillChanged) && this.callbacks.onOpeningEditCommit) {
+      const patch: ModifyOpeningInput = {
+        openingId: original.id,
+        ...(offsetChanged ? { offsetCm: result.opening.offsetCm } : {}),
+        ...(heightChanged ? { height: result.opening.height } : {}),
+        ...(sillChanged ? { sillHeight: result.opening.sillHeight } : {}),
+      }
+      this.callbacks.onOpeningEditCommit(patch)
+      return
+    }
+    if (offsetChanged) {
+      this.callbacks.onMoveOpeningCommit?.(original.id, result.opening.offsetCm)
+    }
+  }
+
+  finishWallHeightDrag(hitY: number | null, fineStep = false): void {
+    if (this.wallDrag?.mode !== 'height') return
+    if (this.wallDrag.input) this.moveWallHeightPreview(hitY, fineStep)
+    const input = this.wallDrag.input
+    const changed = input?.height !== undefined && input.height !== this.wallDrag.originalHeight
+    const valid = Boolean(this.overlay.wallPreview && !this.overlay.wallError)
+    this.cancelWallInteraction()
+    if (!valid || !changed || !input) return
+    if (input.wallIds.length === 1 && input.wallIds[0]) {
+      this.callbacks.onWallEditCommit?.({ wallId: input.wallIds[0], height: input.height })
+    } else {
+      this.callbacks.onWallGroupEditCommit?.(input)
+    }
+  }
+
+  finishOpeningWallPlaneDrag(hit: { along: number; y: number } | null, fineStep = false): void {
+    if (this.openingDrag?.mode !== 'wall_plane') return
+    const original = this.openingDrag.opening
+    const result =
+      hit && this.overlay.openingPreview
+        ? this.moveOpeningWallPlanePreview(hit, fineStep)
+        : this.overlay.openingPreview
+    this.cancelOpeningInteraction()
+    this.commitOpeningResult(original, result)
+  }
+
+  finishOpeningHeightDrag(hitY: number | null, fineStep = false): void {
+    if (this.openingDrag?.mode !== 'height') return
+    const original = this.openingDrag.opening
+    const result =
+      hitY !== null && this.overlay.openingPreview
+        ? this.moveOpeningHeightPreview(hitY, fineStep)
+        : this.overlay.openingPreview
+    this.cancelOpeningInteraction()
+    this.commitOpeningResult(original, result)
   }
 
   finishDrag(pt: Vec2 | null, freeAngle = false): void {
-    if (this.wallDrag) {
+    if (this.wallDrag?.mode === 'group_shift') {
+      const narrowToWallId = this.wallDrag.narrowToWallId
+      if (this.wallDrag.input) this.moveWallPreview(pt, freeAngle)
+      const input = this.wallDrag.input
+      const valid = Boolean(this.overlay.wallPreview && !this.overlay.wallError)
+      const prevClick = this.lastWallClick
+      this.cancelWallInteraction()
+      if (!input) {
+        this.lastWallClick = prevClick
+        this.callbacks.onSelectWall?.(narrowToWallId)
+      } else if (valid) {
+        this.callbacks.onWallGroupEditCommit?.(input)
+      }
+      return
+    }
+
+    if (this.wallDrag?.mode === 'plan') {
       if (this.wallDrag.input) this.moveWallPreview(pt, freeAngle)
       const input = this.wallDrag.input
       const valid = this.overlay.wallPreview && !this.overlay.wallError
+      const prevClick = this.lastWallClick
       this.cancelWallInteraction()
+      if (!input) this.lastWallClick = prevClick
       if (valid && input) this.callbacks.onWallEditCommit?.(input)
       return
     }
 
-    if (this.openingDrag) {
+    if (this.openingDrag?.mode === 'slide') {
       const original = this.openingDrag.opening
       const result = pt && this.overlay.openingPreview ? this.previewOpening(pt) : null
       this.cancelOpeningInteraction()
-      if (result && !result.error && result.opening.offsetCm !== original.offsetCm) {
-        this.callbacks.onMoveOpeningCommit?.(original.id, result.opening.offsetCm)
-      }
+      this.commitOpeningResult(original, result)
     }
   }
 }

@@ -66,8 +66,7 @@ export class ViewportScene {
   updateWallCutaway(mode: ViewMode, camPos: THREE.Vector3): void {
     if (!this.doc) return
     const is2dPlan = mode === '2d'
-    const trackedWallIds = new Set<string>()
-    if (this.overlay.selectedWallId) trackedWallIds.add(this.overlay.selectedWallId)
+    const trackedWallIds = new Set<string>(this.overlay.selectedWallIds)
     if (this.overlay.selectedOpeningId) {
       const op = this.doc.openings.find((o) => o.id === this.overlay.selectedOpeningId)
       if (op) trackedWallIds.add(op.wallId)

@@ -1,3 +1,4 @@
+import { getCollinearWallIds } from '@traceroom/core'
 import { afterEach, describe, expect, it } from 'vitest'
 import { useStudioStore } from '../../../src/store/use-studio-store.js'
 
@@ -130,6 +131,43 @@ describe('Studio selection and editing', () => {
     engine.undo()
     expect(state().doc.items).toHaveLength(beforeCount)
     expect(state().selectedItemId).toBeNull()
+    expect(state().doc).toEqual(initial.doc)
+  })
+
+  it('switches between single, collinear chain and Shift-toggled multi-wall selections and deletes atomically', () => {
+    const { engine } = state()
+    const collinearIds = getCollinearWallIds(state().doc, wall.id)
+    expect(collinearIds).toHaveLength(2)
+    const secondId = collinearIds.find((id) => id !== wall.id)
+    if (!secondId) throw new Error('Expected collinear neighbor wall')
+
+    // Single select -> collinear chain select keeps clicked anchor while selecting all collinear segments.
+    state().selectWall(secondId)
+    expect(state().selectedWallId).toBe(secondId)
+    expect(state().selectedWallIds).toEqual([secondId])
+
+    state().selectWall(secondId, { chain: true })
+    expect(state().selectedWallId).toBe(secondId)
+    expect(state().selectedWallIds).toEqual(collinearIds)
+
+    // Switch back to single segment via inspector helper, then toggle second segment with Shift.
+    state().setSelectedWallIds([secondId])
+    expect(state().selectedWallIds).toEqual([secondId])
+
+    state().selectWall(wall.id, { toggle: true })
+    expect(state().selectedWallIds).toEqual([secondId, wall.id])
+    state().selectWall(wall.id, { toggle: true })
+    expect(state().selectedWallIds).toEqual([secondId])
+
+    // Deleting a multi-wall selection commits as a single undoable step.
+    state().setSelectedWallIds(collinearIds)
+    const beforeWalls = state().doc.floorplan.walls.length
+    state().removeSelectedWall()
+    expect(state().doc.floorplan.walls).toHaveLength(beforeWalls - 2)
+    expect(state().selectedWallId).toBeNull()
+    expect(state().selectedWallIds).toEqual([])
+    engine.undo()
+    expect(state().doc.floorplan.walls).toHaveLength(beforeWalls)
     expect(state().doc).toEqual(initial.doc)
   })
 })

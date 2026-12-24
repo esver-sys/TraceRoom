@@ -524,9 +524,7 @@ export class WallLayer {
   }
 
   public getWallDisplayHeight(wallId: string, fallbackHeight: number): number {
-    const entry = this.entries.find((e) => e.wallId === wallId)
-    if (!entry) return fallbackHeight
-    return this.isWallCutaway(wallId) ? CUTAWAY_HEIGHT : entry.geom.wall.height
+    return this.isWallCutaway(wallId) ? CUTAWAY_HEIGHT : fallbackHeight
   }
 
   public pick3D(

@@ -1,13 +1,15 @@
 import {
   type CreateRectRoomInput,
   CreateRectRoomInputSchema,
+  type ModifyWallGroupInput,
+  ModifyWallGroupInputSchema,
   type ModifyWallInput,
   ModifyWallInputSchema,
   type SceneDocument,
 } from '@traceroom/schema'
 import { dist, quantize } from '../math.js'
 import { findRoomContainingPoint } from '../topology.js'
-import { previewWallEdit, reconcileWallChange } from '../walls.js'
+import { previewWallEdit, previewWallGroupEdit, reconcileWallChange } from '../walls.js'
 import { type CommandResult, nextShortId } from './command.js'
 
 export function createRectRoom(
@@ -140,6 +142,20 @@ export function modifyWall(doc: SceneDocument, rawInput: ModifyWallInput): Comma
   const next = previewWallEdit(doc, input)
   if (next === doc) return { value: undefined }
   return { next, label: '编辑墙体', value: undefined }
+}
+
+export function modifyWalls(
+  doc: SceneDocument,
+  rawInput: ModifyWallGroupInput,
+): CommandResult<void> {
+  const input = ModifyWallGroupInputSchema.parse(rawInput)
+  const next = previewWallGroupEdit(doc, input)
+  if (next === doc) return { value: undefined }
+  return {
+    next,
+    label: input.wallIds.length > 1 ? `批量编辑 ${input.wallIds.length} 段墙体` : '编辑墙体',
+    value: undefined,
+  }
 }
 
 export function removeWall(doc: SceneDocument, wallId: string): CommandResult<boolean> {

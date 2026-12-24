@@ -360,6 +360,19 @@ export const ModifyWallInputSchema = ModifyWallBaseInputSchema.refine(
 )
 export type ModifyWallInput = z.input<typeof ModifyWallInputSchema>
 
+export const ModifyWallGroupInputSchema = ModifyWallBaseInputSchema.omit({
+  wallId: true,
+  corner: true,
+})
+  .extend({
+    wallIds: z.array(WallSchema.shape.id).min(1),
+  })
+  .refine(
+    (v) => [v.lengthCm, v.shiftCm].filter((x) => x !== undefined).length <= 1,
+    '一次只能调整总长或整体平移墙体',
+  )
+export type ModifyWallGroupInput = z.input<typeof ModifyWallGroupInputSchema>
+
 export const RemoveWallInputSchema = z.object({
   wallId: WallSchema.shape.id,
 })
