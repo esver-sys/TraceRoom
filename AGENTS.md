@@ -15,7 +15,7 @@
   - 参数化素材库公共入口 `packages/catalog/src/index.ts`，素材定义与注册见 `src/items/`，主题见 `src/themes/`，查询与尺寸限制见 `src/registry.ts` 和 `src/constraints.ts`（以上均在 catalog 包内）
   - 无头空间内核入口为 `packages/core/src/engine.ts`，内部命令与历史见 `packages/core/src/engine/`。拓扑、墙体和门窗计算分别见同级的 `topology.ts`、`walls.ts`、`openings.ts`。
   - 校验、摘要、导出、数学与场景模板见 `packages/core/src/{validator,digest,svg,math,templates}.ts`。
-  - 2D/3D 白描渲染器：`packages/renderer/src/{viewport,plan-interaction,wall-layer,opening-symbols,materials}.ts`
+  - 2D/3D 白描视口入口为 `packages/renderer/src/viewport.ts`，相机、交互与场景图层见 `src/viewport/`。平面拾取、墙体、门窗符号与材质见渲染器包的 `src/{plan-interaction,wall-layer,opening-symbols,materials}.ts`。
   - 外部 MCP 与本地桥接：`packages/mcp/src/{server,bridge,cli}.ts`
   - Web 工作台：`apps/web/src/store/use-studio-store.ts`、`apps/web/src/lib/ai-client.ts`、`apps/web/src/components/`
 
@@ -68,6 +68,11 @@
   1. 在 schema 包定义输入契约。按职责在 `src/engine/` 的 `floorplan.ts`、`openings.ts`、`items.ts` 或 `document.ts` 实现命令。复用 `src/walls.ts`、`src/openings.ts` 等模块的预览与约束逻辑。
   2. 只修改草稿。需要提交时返回 `{ next, label, value }`，无需提交时仅返回 `{ value }`。通过 `src/engine.ts` 公开方法调用 `this.apply(...)`。命令模块不操作历史栈、版本号或订阅者。
   3. 在 `tests/integration/` 通过公开 API 验证命令结果、拒绝路径、撤销重做与通知。修改事务规则时还要检查嵌套批次、失败回滚及日光设置的特殊行为，详见 `docs/architecture.md` 第 3.1 节。运行 `pnpm --filter @traceroom/core test`。
+- **修改视口**（以下路径相对 `packages/renderer/`）
+  1. Web 通过 `@traceroom/renderer` 使用 `TraceRoomViewport` 和公开类型。`src/viewport.ts` 负责公开方法、渲染循环与生命周期。内部类放在 `src/viewport/`，不从包入口导出。
+  2. 调整相机与标注投影时检查 `camera.ts`、`labels.ts`。指针分发在 `pointer.ts`，画墙和墙体、门窗编辑在 `plan-editor.ts`。预览只修改渲染状态，确认后通过回调交由工作台调用内核。
+  3. `scene.ts` 组合图层并联动剖切。临时高亮和预览放在 `overlay.ts`。新增图层要接入宽线分辨率更新和资源释放，详见 `docs/architecture.md` 第 3.3 节。
+  4. 运行 `pnpm --filter @traceroom/renderer test`。交互回归通过 `tests/integration/viewport.test.ts` 调用公开接口并派发指针事件。涉及工作台交互或显示效果时，在仓库根目录补充 Playwright 用例并运行 `pnpm test:browser`。
 - **新增 AI / MCP 语义工具**。先按上述流程实现 schema 契约与内核命令，再到 `packages/mcp/src/server.ts` 注册工具并补协议测试，最后同步 `apps/web/src/lib/ai-client.ts` 中的工具声明与执行器。
 - **新增空间校验规则**：先在 `packages/schema` 扩展 `ValidationCodeSchema`，再在 `packages/core/src/validator.ts` 实现并附带可读 `message` 与可执行 `suggestion`，最后在 `packages/core/tests/integration/validator.test.ts` 补齐正反例测试。
 
@@ -86,19 +91,26 @@
 
 - **依赖方向**。包内测试通过相对路径引用本包源码，跨包只使用公开入口。生产代码禁止引用测试、测试数据、模拟实现和测试框架。复用数据、辅助函数和模拟实现按需放入本包 `tests/fixtures/`、`tests/helpers/`、`tests/mocks/`。
 - **新包接入**。首次添加测试时，参考 `packages/core` 声明 Vitest 开发依赖与 `test` 脚本，复用根 `vitest.config.ts`。将 `tests/` 纳入严格类型检查与 Biome，库的 `tsconfig.build.json` 只编译 `src/`。禁止用空测试或 `--passWithNoTests` 掩盖漏跑。
-- **范围**。涉及整个产品的端到端、视觉回归和性能测试将来分别放在根目录 `tests/e2e/`、`tests/visual/`、`tests/performance/`，落地时同步接入运行器和门禁。按需创建目录。
 - **本地调试**。用 `pnpm --filter @traceroom/core test` 运行单包，`pnpm test:watch` 监听变更，`pnpm test:coverage` 生成全仓源码覆盖率报告 `coverage/index.html`。分类运行不能替代交付前的全量检查。
+
+### 浏览器测试（仓库根目录）
+
+- 端到端用例放在 `tests/e2e/**/*.spec.ts`，画布视觉用例放在 `tests/visual/**/*.spec.ts`。共享操作和浏览器错误检查见 `tests/helpers/studio.ts`。包内 Vitest 继续使用 `*.test.ts(x)`。
+- 通过页面操作、可访问名称和导出文件验证结果。禁止直接调用 Store 或内核改变场景。示范户型的厘米坐标统一通过 `openPlan()` 映射，只适用于初始取景。等待可见状态或渲染帧，避免固定延时。
+- 首次使用或升级 Playwright 后执行 `pnpm test:browser:install`。用 `pnpm test:e2e` 和 `pnpm test:visual` 分别排查，`pnpm test:report` 查看最近的 HTML 报告。
+- 视觉差异先检查期望图、实际图和差异图。仅在确认预期画面变化后，在 Windows 上执行 `pnpm test:visual:update`，逐张复核 `tests/visual/baselines/` 的 PNG，随对应改动纳入版本控制。禁止在 CI 中更新基线或通过放宽阈值掩盖回归。详细流程见 `docs/architecture.md` 第 4.2 节。
 
 ---
 
 ## 6. 代码约定与交付前必跑门禁
 
 - **编译与导入规范**：全仓启用 `strict`、`noUncheckedIndexedAccess`、`exactOptionalPropertyTypes`、`verbatimModuleSyntax`；ESM 相对导入统一带 `.js` 后缀，纯类型导入统一用 `import type`。
-- **交付前执行 `pnpm check`**，以下步骤必须全部以退出码 `0` 通过。可用 `pnpm check:tests` 单独检查测试位置、命名和包脚本。
+- **交付前执行 `pnpm check:ci`**。它先运行 `pnpm check` 的以下五步，再运行 `pnpm test:browser`。全部必须以退出码 `0` 通过。可用 `pnpm check:tests` 单独检查测试位置、命名和包脚本。
+- **仅主分支自动运行**。GitHub Actions 和 Vercel 只在 `main` 收到推送时自动运行。功能分支与 PR 不触发云端 CI 或预览部署。
 
 ```bash
 pnpm test         # 测试目录检查和各包全量测试
-pnpm typecheck    # 源码、测试、工程脚本与 Vitest 配置的严格类型检查
+pnpm typecheck    # 源码、测试、工程脚本与 Vitest、Playwright 配置的严格类型检查
 pnpm check:arch   # 测试目录、生产代码与测试隔离、架构分层检查
 pnpm lint         # Biome 静态分析与代码格式校验
 pnpm build        # 全仓编译与 Web 生产构建
@@ -111,4 +123,4 @@ pnpm build        # 全仓编译与 Web 生产构建
 1. **2D 画布精编**：拖拽角点变形墙体、点击墙面滑动门窗与切换开门方向。
 2. **多方案分支（Variants）**：共享户型底座派生多套装修分支，支持按 `roomId` 局部合并。
 3. **AI 协作增强**：画布套索圈选局部发给 AI、逐件落笔动效与手绘抖动笔触（Sketchy Mode）。
-4. **视觉回归测试**：引入 Playwright 校验标准户型 2D/2.5D 截图不退化。
+4. **扩展视觉回归**。新增户型、主题或剖切模式时，按需扩展 Playwright 画布基线。

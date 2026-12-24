@@ -1,4 +1,4 @@
-# TraceRoom · 描间
+# TraceRoom · 描间 v0.1.1
 
 > 3D 白描淡彩风格室内户型与布局设计平台（2D 正交建筑平面 ↔ 3D 透视自由视角），基于纯 TypeScript 无头空间内核，原生支持内置 AI 与外部 MCP 实时共创。
 
@@ -62,7 +62,7 @@ pnpm dev:mcp
 
 ## 工程化门禁命令
 
-提交前运行 `pnpm check`，依次执行以下五项检查。单独排查时可以按需运行。
+提交前运行 `pnpm check:ci`，先执行 `pnpm check` 的以下五项检查，再运行 Playwright。单独排查时可以按需运行。
 
 ```bash
 pnpm test         # 检查测试目录，运行各包全量测试
@@ -84,11 +84,26 @@ pnpm test:coverage      # 全量运行并生成 coverage/index.html
 pnpm check:tests        # 检查目录、文件命名和包测试脚本
 ```
 
-具体用例见[工程架构](docs/architecture.md)，新增测试请遵循 [AGENTS.md](AGENTS.md)。
+### Playwright 浏览器测试
+
+安装项目依赖后在仓库根目录运行。测试自动构建 Web 并在 `127.0.0.1:4173` 启动生产预览，请保持该端口空闲。
+
+```bash
+pnpm test:browser:install  # 首次使用或升级 Playwright 后安装配套 Chromium
+pnpm check:ci              # 全仓检查和浏览器测试
+pnpm test:browser          # 只运行两组浏览器测试
+pnpm test:e2e              # 只运行端到端操作
+pnpm test:visual           # 只比对画布基线
+pnpm test:report           # 打开最近的 HTML 报告
+```
+
+视觉基线以 Windows 上的 Chromium 软件渲染结果为准。基线复核与更新流程见[工程架构第 4.2 节](docs/architecture.md#42-playwright-浏览器回归)，新增测试请遵循 [AGENTS.md](AGENTS.md)。
 
 ## 推送与自动部署
 
-[GitHub 私有仓库](https://github.com/esver-sys/TraceRoom) 已接入 [Vercel 项目](https://vercel.com/lcoo-ya/traceroom)。推送到 `main` 时发布到[正式站点](https://traceroom-one.vercel.app)，其他分支使用预览部署。
+[GitHub 私有仓库](https://github.com/esver-sys/TraceRoom) 已接入 [Vercel 项目](https://vercel.com/lcoo-ya/traceroom)。仅推送或合并到 `main` 时触发自动检查和[正式站点](https://traceroom-one.vercel.app)部署。其他分支和拉取请求均不运行云端 CI，也不创建预览部署。
+
+[Browser tests 工作流](.github/workflows/browser-tests.yml) 在 `main` 更新后运行 `pnpm check:ci`，在 GitHub Actions 保留测试报告 7 天。它与 Vercel 并行运行，浏览器测试失败不会自动阻止发布。
 
 Vercel 在仓库根目录按 [vercel.json](vercel.json) 安装锁定依赖并执行 `pnpm check`。测试、类型检查、架构检查、Biome 或构建任一步失败，线上版本保持不变。可从 GitHub 提交状态进入对应的 Vercel 构建日志。升级 pnpm 时同步更新 `package.json` 和 `vercel.json` 中的版本。
 

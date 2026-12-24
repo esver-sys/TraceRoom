@@ -21,7 +21,7 @@ module.exports = {
       comment: 'Production code cannot import tests, fixtures, mocks or test frameworks.',
       from: { path: '^(packages|apps)/[^/]+/src/' },
       to: {
-        path: '(^|/)(tests?|__tests__|fixtures|mocks|__mocks__|vitest|@vitest|fast-check)(/|$)|\\.(test|spec)\\.[cm]?[jt]sx?$'
+        path: '(^|/)(tests?|__tests__|fixtures|mocks|__mocks__|vitest|@vitest|fast-check|@playwright|playwright|playwright-core)(/|$)|\\.(test|spec)\\.[cm]?[jt]sx?$'
       }
     },
     {

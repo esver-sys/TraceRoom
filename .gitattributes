@@ -1,0 +1,3 @@
+# Keep Biome's LF formatting on Windows checkouts as well.
+* text=auto eol=lf
+*.png binary
