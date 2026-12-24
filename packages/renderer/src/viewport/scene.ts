@@ -43,6 +43,7 @@ export class ViewportScene {
     this.walls.build(doc, palette)
     this.items.build(doc, palette)
     this.overlay.rebuild(doc, mode)
+    this.scene.updateMatrixWorld(true)
   }
 
   resizeLines(width: number, height: number): void {
