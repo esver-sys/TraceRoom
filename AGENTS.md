@@ -15,7 +15,7 @@
   - 参数化素材库公共入口 `packages/catalog/src/index.ts`，素材定义与注册见 `src/items/`，主题见 `src/themes/`，查询与尺寸限制见 `src/registry.ts` 和 `src/constraints.ts`（以上均在 catalog 包内）
   - 无头空间内核入口为 `packages/core/src/engine.ts`，内部命令与历史见 `packages/core/src/engine/`。拓扑、墙体和门窗计算分别见同级的 `topology.ts`、`walls.ts`、`openings.ts`。
   - 校验、摘要、导出、数学与场景模板见 `packages/core/src/{validator,digest,svg,math,templates}.ts`。
-  - 2D/3D 白描渲染器：`packages/renderer/src/{viewport,plan-interaction,wall-layer,opening-symbols,materials}.ts`
+  - 2D/3D 白描视口入口为 `packages/renderer/src/viewport.ts`，相机、交互与场景图层见 `src/viewport/`。平面拾取、墙体、门窗符号与材质见渲染器包的 `src/{plan-interaction,wall-layer,opening-symbols,materials}.ts`。
   - 外部 MCP 与本地桥接：`packages/mcp/src/{server,bridge,cli}.ts`
   - Web 工作台：`apps/web/src/store/use-studio-store.ts`、`apps/web/src/lib/ai-client.ts`、`apps/web/src/components/`
 
@@ -68,6 +68,11 @@
   1. 在 schema 包定义输入契约。按职责在 `src/engine/` 的 `floorplan.ts`、`openings.ts`、`items.ts` 或 `document.ts` 实现命令。复用 `src/walls.ts`、`src/openings.ts` 等模块的预览与约束逻辑。
   2. 只修改草稿。需要提交时返回 `{ next, label, value }`，无需提交时仅返回 `{ value }`。通过 `src/engine.ts` 公开方法调用 `this.apply(...)`。命令模块不操作历史栈、版本号或订阅者。
   3. 在 `tests/integration/` 通过公开 API 验证命令结果、拒绝路径、撤销重做与通知。修改事务规则时还要检查嵌套批次、失败回滚及日光设置的特殊行为，详见 `docs/architecture.md` 第 3.1 节。运行 `pnpm --filter @traceroom/core test`。
+- **修改视口**（以下路径相对 `packages/renderer/`）
+  1. Web 通过 `@traceroom/renderer` 使用 `TraceRoomViewport` 和公开类型。`src/viewport.ts` 负责公开方法、渲染循环与生命周期。内部类放在 `src/viewport/`，不从包入口导出。
+  2. 调整相机与标注投影时检查 `camera.ts`、`labels.ts`。指针分发在 `pointer.ts`，画墙和墙体、门窗编辑在 `plan-editor.ts`。预览只修改渲染状态，确认后通过回调交由工作台调用内核。
+  3. `scene.ts` 组合图层并联动剖切。临时高亮和预览放在 `overlay.ts`。新增图层要接入宽线分辨率更新和资源释放，详见 `docs/architecture.md` 第 3.3 节。
+  4. 运行 `pnpm --filter @traceroom/renderer test`。交互回归通过 `tests/integration/viewport.test.ts` 调用公开接口并派发指针事件。涉及显示效果时还需在浏览器核对 2D 和 3D。
 - **新增 AI / MCP 语义工具**。先按上述流程实现 schema 契约与内核命令，再到 `packages/mcp/src/server.ts` 注册工具并补协议测试，最后同步 `apps/web/src/lib/ai-client.ts` 中的工具声明与执行器。
 - **新增空间校验规则**：先在 `packages/schema` 扩展 `ValidationCodeSchema`，再在 `packages/core/src/validator.ts` 实现并附带可读 `message` 与可执行 `suggestion`，最后在 `packages/core/tests/integration/validator.test.ts` 补齐正反例测试。
 

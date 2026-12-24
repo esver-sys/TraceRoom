@@ -1,0 +1,127 @@
+import { type ThemePalette, getCatalogItem } from '@traceroom/catalog'
+import { degToRad } from '@traceroom/core'
+import type { SceneDocument, SceneItem } from '@traceroom/schema'
+import * as THREE from 'three'
+import { createThreeToneMaterial, createWideEdges, disposeObject3D } from '../materials.js'
+
+interface ItemRenderEntry {
+  item: SceneItem
+  group: THREE.Group
+}
+
+function moveEntry(entry: ItemRenderEntry, x: number, y: number) {
+  entry.group.position.x = x
+  entry.group.position.z = y
+  entry.item = { ...entry.item, transform: { ...entry.item.transform, x, y } }
+}
+
+export class ItemLayer {
+  readonly group = new THREE.Group()
+  readonly entries = new Map<string, ItemRenderEntry>()
+
+  constructor(private readonly resolution: THREE.Vector2) {}
+
+  build(doc: SceneDocument, palette: ThemePalette): void {
+    disposeObject3D(this.group)
+    this.group.clear()
+    this.entries.clear()
+    for (const item of doc.items) {
+      const group = new THREE.Group()
+      const baseY = item.placementType === 'floor_mat' ? 0.12 : item.transform.z
+      group.position.set(item.transform.x, baseY, item.transform.y)
+      group.rotation.y = -degToRad(item.transform.rotationDeg)
+      group.userData.itemId = item.id
+
+      const def = getCatalogItem(item.catalogId)
+      const parts = def
+        ? def.buildParts(item.dimensions)
+        : [
+            {
+              kind: 'box' as const,
+              x: 0,
+              y: 0,
+              z: 0,
+              width: item.dimensions.width,
+              depth: item.dimensions.depth,
+              height: item.dimensions.height,
+              colorSlot: 'primary' as const,
+              edgeLevel: 'primary' as const,
+            },
+          ]
+
+      for (const part of parts) {
+        const geometry =
+          part.kind === 'cylinder'
+            ? new THREE.CylinderGeometry(
+                Math.max(1, part.width / 2),
+                Math.max(1, part.width / 2),
+                Math.max(0.2, part.height),
+                14,
+              )
+            : new THREE.BoxGeometry(
+                Math.max(0.5, part.width),
+                Math.max(0.2, part.height),
+                Math.max(0.5, part.depth),
+              )
+        if (part.kind === 'cylinder' && Math.abs(part.width - part.depth) > 0.5) {
+          geometry.scale(1, 1, part.depth / Math.max(1, part.width))
+        }
+
+        const slotHex = this.resolveItemColor(item, part.colorSlot, doc.meta.theme, palette)
+        const mat = createThreeToneMaterial(slotHex, 1)
+        const mesh = new THREE.Mesh(geometry, mat)
+        mesh.position.set(part.x, part.z + part.height / 2, part.y)
+        mesh.userData.itemId = item.id
+        group.add(mesh)
+
+        const edgeColor = part.edgeLevel === 'primary' ? palette.primaryLine : palette.detailLine
+        const edgeWidth = part.edgeLevel === 'primary' ? 1.45 : 0.95
+        const edges = createWideEdges(geometry, edgeColor, edgeWidth, this.resolution)
+        edges.position.copy(mesh.position)
+        group.add(edges)
+      }
+
+      this.group.add(group)
+      this.entries.set(item.id, { item, group })
+    }
+  }
+
+  private resolveItemColor(
+    item: SceneItem,
+    slot: 'primary' | 'secondary' | 'accent' | 'frame',
+    theme: SceneDocument['meta']['theme'],
+    palette: ThemePalette,
+  ): string {
+    if (theme === 'blueprint') {
+      return slot === 'frame' ? '#275385' : '#214873'
+    }
+    if (theme === 'pure_ink') {
+      return slot === 'frame' ? '#E4E4E4' : slot === 'accent' ? '#EAEAEA' : '#F8F8F8'
+    }
+    return item.colors[slot] ?? item.colors.primary ?? palette.wallFill
+  }
+
+  pick(raycaster: THREE.Raycaster): string | null {
+    const hits = raycaster.intersectObjects(this.group.children, true)
+    const hit = hits.find((h) => h.object.visible && h.object.userData.itemId)
+    return hit ? String(hit.object.userData.itemId) : null
+  }
+
+  // Only move render entries. The host application commits the final position on release.
+  previewMove(id: string, x: number, y: number): boolean {
+    const entry = this.entries.get(id)
+    if (!entry) return false
+    const dx = x - entry.item.transform.x
+    const dy = y - entry.item.transform.y
+    moveEntry(entry, x, y)
+    if (dx !== 0 || dy !== 0) {
+      for (const child of this.entries.values()) {
+        const { host, transform } = child.item
+        if (host.type === 'item' && host.itemId === id) {
+          moveEntry(child, transform.x + dx, transform.y + dy)
+        }
+      }
+    }
+    return true
+  }
+}

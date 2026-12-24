@@ -1,0 +1,70 @@
+import { createBlankRoomDoc, createStarterStudioDoc } from '@traceroom/core'
+import { Mesh, Vector2, Vector3 } from 'three'
+import { describe, expect, it, vi } from 'vitest'
+import { ViewportScene } from '../../src/viewport/scene.js'
+
+describe('Viewport layers', () => {
+  it('cuts exterior walls facing the camera, keeps partitions and links corners and mounted items', () => {
+    const scene = new ViewportScene(new Vector2(800, 600))
+    const doc = createStarterStudioDoc()
+    scene.build(doc, '3d')
+    const art = Array.from(scene.items.entries.values()).find(
+      (e) => e.item.catalogId === 'wall_art',
+    )
+    const host = art?.item.host
+    if (!art || host?.type !== 'wall') throw new Error('missing wall art')
+    const wall = scene.walls.entries.find((e) => e.wallId === host.wallId)
+    const partition = scene.walls.entries.find((e) => !e.exteriorNormal)
+    const west = new Vector3(-900, 700, 220)
+    scene.updateWallCutaway('3d', west)
+    expect(wall?.cutawayGroup.visible).toBe(true)
+    expect(art.group.visible).toBe(false)
+    expect(partition?.fullGroup.visible).toBe(true)
+    expect(scene.walls.corners.every((c) => c.fullGroup.visible)).toBe(true)
+    scene.updateWallCutaway('3d', new Vector3(1800, 700, 220))
+    expect(art.group.visible).toBe(true)
+    scene.wallCutawayMode = 'half'
+    scene.updateWallCutaway('3d', west)
+    expect(scene.walls.corners.length).toBeGreaterThan(0)
+    expect(scene.walls.corners.every((c) => c.cutawayGroup.visible)).toBe(true)
+    expect(partition?.cutawayGroup.visible).toBe(true)
+    scene.wallCutawayMode = 'full'
+    scene.updateWallCutaway('3d', west)
+    expect(wall?.fullGroup.visible).toBe(true)
+    expect(art.group.visible).toBe(true)
+    scene.updateWallCutaway('2d', west)
+    expect(wall?.plan2dGroup.visible).toBe(true)
+    expect(wall?.fullGroup.visible).toBe(false)
+    expect(scene.floors.sunGroup.visible).toBe(false)
+    scene.dispose()
+  })
+
+  it('reuses opening geometry while sliding and disposes it on replacement and teardown', () => {
+    const scene = new ViewportScene(new Vector2(800, 600))
+    const doc = createBlankRoomDoc()
+    scene.build(doc, '2d')
+    const door = doc.openings.find((o) => o.catalogId === 'door_single')
+    if (!door) throw new Error('missing door')
+    const overlay = scene.overlay
+    overlay.updateOpening({ opening: door, error: null }, doc, '2d')
+    const group = overlay.group.children[0]
+    const mesh = group?.children[0]
+    if (!(mesh instanceof Mesh)) throw new Error('missing preview geometry')
+    const release = vi.fn()
+    mesh.geometry.addEventListener('dispose', release)
+    const opening = { ...door, offsetCm: 175 }
+    overlay.updateOpening({ opening, error: null }, doc, '2d')
+    expect(overlay.group.children[0]).toBe(group)
+    expect(group?.position.x).toBeCloseTo(175)
+    expect(release).not.toHaveBeenCalled()
+    overlay.updateOpening({ opening, error: 'invalid' }, doc, '2d')
+    expect(release).toHaveBeenCalledOnce()
+    const updated = overlay.group.children[0]?.children[0]
+    if (!(updated instanceof Mesh)) throw new Error('missing replacement geometry')
+    const materialRelease = vi.fn()
+    updated.material.addEventListener('dispose', materialRelease)
+    scene.dispose()
+    expect(materialRelease).toHaveBeenCalledOnce()
+    expect(release).toHaveBeenCalledOnce()
+  })
+})

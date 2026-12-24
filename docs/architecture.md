@@ -109,6 +109,28 @@ flowchart TD
 例如，餐椅的默认宽度为 46 cm，最小宽度为 40 cm。查询 `listCatalogItems({ category: 'dining', maxWidth: 40 })` 时仍可找到餐椅，因为筛选依据是可缩放到的最小尺寸。调用方确定实际尺寸后，`buildParts(dimensions)` 生成以厘米为单位的长方体或圆柱体，附带颜色槽和描边层级。Three.js 网格由 renderer 创建。
 
 ### 3.3 2D/3D 白描渲染引擎（`@traceroom/renderer`）
+
+工作台在 `CanvasStage.tsx` 挂载一个 `TraceRoomViewport`，通过公开方法同步场景文档、视图、工具和选中状态。包入口保持原有导出，内部实现按下表分工。路径相对 `packages/renderer/src/`。
+
+| 模块 | 职责 |
+| --- | --- |
+| `viewport.ts`、`viewport/types.ts` | 公开方法与回调类型、WebGL 画布、帧循环、尺寸监听和销毁 |
+| `viewport/camera.ts`、`viewport/labels.ts` | 双相机取景、平移、缩放、环绕和插值，将房间名称、面积及墙端点投影到屏幕 |
+| `viewport/pointer.ts` | 绑定与解绑事件，计算拾取射线，分发手势，区分家具拖动、房间点选和视角操作 |
+| `viewport/plan-editor.ts`、`plan-interaction.ts` | 画墙吸附、角点与墙身拖动、门窗放置和移动。拾取与拖动投影保留为独立几何函数 |
+| `viewport/scene.ts` | 组合图层，按相机方向联动墙身、角柱、壁挂物品和日光可见性，更新宽线分辨率 |
+| `viewport/floor-layer.ts`、`viewport/item-layer.ts` | 构建网格、地板、日光和家具，维护房间拾取映射与家具渲染副本 |
+| `wall-layer.ts`、`opening-symbols.ts`、`materials.ts` | 构建墙体与洞口、绘制门窗符号、创建材质和宽线、释放几何体与材质 |
+| `viewport/overlay.ts` | 绘制选中轮廓、增量高亮和编辑预览。同墙移动门窗且错误状态不变时复用符号，只更新位置 |
+
+**交互与提交**
+
+在 2D 选择模式下，依次检查已选墙端点、门窗、家具、墙身和房间。以拖动墙身为例，`pointer.ts` 将屏幕坐标投到地面，`plan-editor.ts` 根据法向位移调用内核的 `previewWallEdit()`。预览期间保留原场景，只在叠加层绘制受影响的墙段与门窗，并同步尺寸和面积。松开时按最终位置校验，通过后触发 `onWallEditCommit`。工作台调用 `TraceRoomEngine.modifyWall()`，再用 `setDocument()` 同步结果。取消或校验失败时清除预览，不写入历史。
+
+**渲染与资源管理**
+
+各图层重建前调用 `disposeObject3D()` 并清空旧对象和拾取索引。视口尺寸变化时，同步相机投影和所有宽线材质的分辨率。销毁时停止帧循环、断开尺寸监听、解绑事件，释放场景和 WebGL 渲染器并移除画布。
+
 - **双相机视口（`TraceRoomViewport`）**：
   - `2D` 态：`THREE.OrthographicCamera` 正俯视无畸变蓝图，配合独立 `plan2dGroup` 绘制门框、90° 门扇开启弧线与双玻璃窗符号。
   - `3D` 态：`THREE.PerspectiveCamera` 支持左键空白处 360° 自由环绕与 `12°..84°` 俯仰倾角控制、右键平移、滚轮缩放以及 90° 快捷旋转，与 2D 态自动对齐视口焦距比例。
@@ -153,11 +175,14 @@ flowchart TD
 | 导入、样式与日光设置 | core 的 `engine/document.ts` | `tests/integration/document.test.ts` |
 | 家具摆放、锁定和台面联动 | core 的 `engine/items.ts`、`walls.ts` | `tests/integration/{items,engine}.test.ts` |
 | 2D 拾取和拖动投影 | renderer 的 `plan-interaction.ts` | `tests/unit/plan-interaction.test.ts` |
+| 取景、缩放、俯仰和插值 | renderer 的 `viewport/camera.ts` | `tests/unit/camera.test.ts` |
+| 视口交互、回调、尺寸与销毁 | renderer 的 `viewport.ts`、`viewport/{pointer,plan-editor,labels}.ts` | `tests/integration/viewport.test.ts` |
+| 剖切联动与预览资源复用 | renderer 的 `viewport/{scene,overlay}.ts` | `tests/integration/viewport-scene.test.ts` |
 | 墙体材质与资源释放 | renderer 的 `wall-layer.ts` | `tests/integration/wall-layer.test.ts` |
 | 工具状态与互斥选择 | Web 的 `use-studio-store.ts` | `tests/integration/store/use-studio-store.test.ts` |
 | 外部协议与本地桥接 | mcp 的 `server.ts`、`bridge.ts` | `tests/integration/server.test.ts`、`tests/security/bridge.test.ts` |
 
-渲染器测试创建几何体，不需要 WebGL 上下文。它不能验证最终像素或浏览器事件。发布前在示范户型选墙、拖动端点、撤销、添加窗户、画 T 型隔墙，再切到 3D 核对洞口和墙面。
+渲染器测试使用真实的 Three.js 相机、射线和场景对象，模拟画布事件、帧调度、尺寸监听和 WebGL 渲染器。浏览器原生事件与最终像素仍需单独验证。发布前在示范户型选墙、拖动端点、撤销、添加窗户、画 T 型隔墙，再切到 3D 核对洞口和墙面。
 
 `pnpm check:arch` 检查测试目录，并使用 `tsconfig.arch.json` 将仓内导入直接指向源码。生产代码不得依赖测试、测试数据、模拟实现或测试框架。排除构建产物时只匹配工作区输出目录，保留第三方依赖的 `dist/` 入口供依赖分析。
 
