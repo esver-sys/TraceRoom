@@ -33,7 +33,7 @@ function errText(err: unknown) {
 export function createTraceRoomMcpServer(engine: TraceRoomEngine): McpServer {
   const server = new McpServer({
     name: 'traceroom-mcp',
-    version: '0.1.0',
+    version: '0.1.1',
   })
 
   server.tool(
