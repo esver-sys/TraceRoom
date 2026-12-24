@@ -21,6 +21,11 @@ describe('TraceRoom MCP server', () => {
     expect(toolNames).toContain('place_against_wall')
     expect(toolNames).toContain('validate_layout')
     expect(toolNames).toContain('export_svg')
+    expect(toolNames).toContain('add_wall')
+    expect(toolNames).toContain('modify_wall')
+    expect(toolNames).toContain('remove_wall')
+    expect(toolNames).toContain('modify_opening')
+    expect(toolNames).toContain('remove_opening')
 
     const digestRes = await client.callTool({ name: 'get_scene_digest', arguments: {} })
     const digestText = (digestRes.content as Array<{ text: string }>)[0]?.text ?? '{}'
@@ -32,6 +37,13 @@ describe('TraceRoom MCP server', () => {
     expect(room).toBeDefined()
     expect(west).toBeDefined()
     if (!room || !west) throw new Error('Expected room and west wall')
+
+    const { walls, corners } = engine.getDocument().floorplan
+    const wall = walls.find((w) => w.id === west.wallId)
+    expect(west).toMatchObject({
+      start: corners.find((c) => c.id === wall?.startId),
+      end: corners.find((c) => c.id === wall?.endId),
+    })
 
     const placeRes = await client.callTool({
       name: 'place_against_wall',
@@ -48,6 +60,90 @@ describe('TraceRoom MCP server', () => {
     const svgRes = await client.callTool({ name: 'export_svg', arguments: {} })
     const svgText = (svgRes.content as Array<{ text: string }>)[0]?.text ?? ''
     expect(svgText).toContain('<svg')
+
+    await client.close()
+    await server.close()
+  })
+
+  it('supports wall and opening editing tools and rejects invalid edits cleanly', async () => {
+    const engine = new TraceRoomEngine(createBlankRoomDoc())
+    const server = createTraceRoomMcpServer(engine)
+    const client = new Client({ name: 'wall-opening-client', version: '0.1.0' })
+
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)])
+
+    // Add a divider wall splitting the 500x400 room into 2 rooms without crossing north door or south window
+    const addWallRes = await client.callTool({
+      name: 'add_wall',
+      arguments: { x1: 380, y1: 0, x2: 380, y2: 400, thickness: 14 },
+    })
+    expect(addWallRes.isError).toBeFalsy()
+    const addWallPayload = JSON.parse(
+      (addWallRes.content as Array<{ text: string }>)[0]?.text ?? '{}',
+    ) as { wallId: string; digest: { rooms: unknown[] } }
+    expect(addWallPayload.digest.rooms).toHaveLength(2)
+
+    // Modify wall attributes & reject mutually exclusive geometry fields
+    const modWallRes = await client.callTool({
+      name: 'modify_wall',
+      arguments: { wallId: addWallPayload.wallId, height: 290, frontColor: '#EAE4DA' },
+    })
+    expect(modWallRes.isError).toBeFalsy()
+    expect(
+      engine.getDocument().floorplan.walls.find((w) => w.id === addWallPayload.wallId)?.height,
+    ).toBe(290)
+
+    const badWallRes = await client.callTool({
+      name: 'modify_wall',
+      arguments: { wallId: addWallPayload.wallId, shiftCm: 10, lengthCm: 300 },
+    })
+    expect(badWallRes.isError).toBe(true)
+
+    // Add, modify, reject invalid edit, and remove an opening on the divider wall
+    const addOpRes = await client.callTool({
+      name: 'add_opening',
+      arguments: { wallId: addWallPayload.wallId, catalogId: 'door_single', offsetCm: 200 },
+    })
+    expect(addOpRes.isError).toBeFalsy()
+    const { opening } = JSON.parse(
+      (addOpRes.content as Array<{ text: string }>)[0]?.text ?? '{}',
+    ) as { opening: { id: string } }
+
+    const modOpRes = await client.callTool({
+      name: 'modify_opening',
+      arguments: {
+        openingId: opening.id,
+        offsetCm: 170,
+        swing: { side: 'back', hinge: 'end' },
+      },
+    })
+    expect(modOpRes.isError).toBeFalsy()
+    expect(engine.getDocument().openings.find((o) => o.id === opening.id)).toMatchObject({
+      offsetCm: 170,
+      swing: { side: 'back', hinge: 'end' },
+    })
+
+    const badOpRes = await client.callTool({
+      name: 'modify_opening',
+      arguments: { openingId: opening.id, offsetCm: 9999 },
+    })
+    expect(badOpRes.isError).toBe(true)
+
+    const rmOpRes = await client.callTool({
+      name: 'remove_opening',
+      arguments: { openingId: opening.id },
+    })
+    expect(rmOpRes.isError).toBeFalsy()
+    expect(engine.getDocument().openings.find((o) => o.id === opening.id)).toBeUndefined()
+
+    // Remove divider wall merges the two rooms back to one
+    const rmWallRes = await client.callTool({
+      name: 'remove_wall',
+      arguments: { wallId: addWallPayload.wallId },
+    })
+    expect(rmWallRes.isError).toBeFalsy()
+    expect(engine.getDigest().rooms).toHaveLength(1)
 
     await client.close()
     await server.close()

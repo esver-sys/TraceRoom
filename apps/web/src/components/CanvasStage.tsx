@@ -153,6 +153,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
   // Global studio keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog:modal')) return
       const target = e.target as HTMLElement | null
       if (
         target &&
@@ -164,6 +165,14 @@ export function CanvasStage({ ref }: CanvasStageProps) {
         e.preventDefault()
         if (e.shiftKey) redo()
         else undo()
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+        const curId = useStudioStore.getState().selectedItemId
+        if (curId) {
+          e.preventDefault()
+          if (!e.repeat) useStudioStore.getState().duplicateSelectedItem()
+        }
         return
       }
       if (e.key === 'Escape') {

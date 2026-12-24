@@ -150,7 +150,7 @@ export class TraceRoomEngine {
     y1: number,
     x2: number,
     y2: number,
-    options?: { thickness?: number; isStructural?: boolean },
+    options?: { thickness?: number | undefined; isStructural?: boolean | undefined },
   ): { wallId: string } {
     return this.apply(floorplan.addWall(this.doc, x1, y1, x2, y2, options))
   }

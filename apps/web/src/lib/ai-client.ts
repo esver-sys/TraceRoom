@@ -1,12 +1,17 @@
 import { listCatalogItems } from '@traceroom/catalog'
-import type { TraceRoomEngine } from '@traceroom/core'
+import { TraceRoomEngine } from '@traceroom/core'
 import {
   AddOpeningInputSchema,
+  AddWallInputSchema,
   CreateRectRoomInputSchema,
   ModifyItemInputSchema,
+  ModifyOpeningInputSchema,
+  ModifyWallInputSchema,
   PlaceAgainstWallInputSchema,
   PlaceAtPositionInputSchema,
   PlaceRelativeToInputSchema,
+  RemoveOpeningInputSchema,
+  RemoveWallInputSchema,
   ThemeIdSchema,
   UpdateRoomStyleInputSchema,
 } from '@traceroom/schema'
@@ -36,7 +41,7 @@ const TOOL_DECLARATIONS = [
     function: {
       name: 'get_scene_digest',
       description:
-        '读取当前户型语义摘要（房间面积、每面墙可用空白墙段、现有家具精确尺寸及空间体检告警）。',
+        '读取当前户型语义摘要（房间面积、每面墙的 start/end 端点（id 和厘米坐标）及可用空白墙段、现有家具精确尺寸及空间体检告警）。',
       parameters: {
         type: 'object',
         properties: { roomId: { type: 'string' } },
@@ -224,6 +229,67 @@ const TOOL_DECLARATIONS = [
   {
     type: 'function',
     function: {
+      name: 'add_wall',
+      description: '按起止点坐标 (cm) 绘制新墙体，自动处理角点吸附、T 型分割与闭合房间识别。',
+      parameters: {
+        type: 'object',
+        required: ['x1', 'y1', 'x2', 'y2'],
+        properties: {
+          x1: { type: 'number' },
+          y1: { type: 'number' },
+          x2: { type: 'number' },
+          y2: { type: 'number' },
+          thickness: { type: 'number' },
+          isStructural: { type: 'boolean' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'modify_wall',
+      description: '编辑已有墙体：调整长度、平移、移动端点、厚度、高度、承重标记或正背面颜色。',
+      parameters: {
+        type: 'object',
+        required: ['wallId'],
+        properties: {
+          wallId: { type: 'string' },
+          lengthCm: { type: 'number' },
+          shiftCm: { type: 'number' },
+          corner: {
+            type: 'object',
+            required: ['id', 'x', 'y'],
+            properties: {
+              id: { type: 'string' },
+              x: { type: 'number' },
+              y: { type: 'number' },
+            },
+          },
+          thickness: { type: 'number' },
+          height: { type: 'number' },
+          isStructural: { type: 'boolean' },
+          frontColor: { type: 'string' },
+          backColor: { type: 'string' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'remove_wall',
+      description: '删除指定 ID 墙体及其上的门窗，并重新识别闭合房间。',
+      parameters: {
+        type: 'object',
+        required: ['wallId'],
+        properties: { wallId: { type: 'string' } },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'add_opening',
       description: '在指定墙体开设门或窗。',
       parameters: {
@@ -237,7 +303,55 @@ const TOOL_DECLARATIONS = [
           },
           offsetCm: { type: 'number' },
           width: { type: 'number' },
+          height: { type: 'number' },
+          sillHeight: { type: 'number' },
+          swing: {
+            type: 'object',
+            required: ['side', 'hinge'],
+            properties: {
+              side: { type: 'string', enum: ['front', 'back'] },
+              hinge: { type: 'string', enum: ['start', 'end'] },
+            },
+          },
         },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'modify_opening',
+      description: '调整已有门窗的中心距、宽高、窗台高度或开门方向。',
+      parameters: {
+        type: 'object',
+        required: ['openingId'],
+        properties: {
+          openingId: { type: 'string' },
+          offsetCm: { type: 'number' },
+          width: { type: 'number' },
+          height: { type: 'number' },
+          sillHeight: { type: 'number' },
+          swing: {
+            type: 'object',
+            required: ['side', 'hinge'],
+            properties: {
+              side: { type: 'string', enum: ['front', 'back'] },
+              hinge: { type: 'string', enum: ['start', 'end'] },
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'remove_opening',
+      description: '移除指定 ID 的门窗洞口。',
+      parameters: {
+        type: 'object',
+        required: ['openingId'],
+        properties: { openingId: { type: 'string' } },
       },
     },
   },
@@ -336,9 +450,54 @@ function executeLocalTool(
         const res = engine.createRectRoom(CreateRectRoomInputSchema.parse(args))
         return { output: res, summary: `已创建房间 ${res.roomId}` }
       }
+      case 'add_wall': {
+        const input = AddWallInputSchema.parse(args)
+        const res = engine.addWall(input.x1, input.y1, input.x2, input.y2, {
+          thickness: input.thickness,
+          isStructural: input.isStructural,
+        })
+        return {
+          output: { ...res, digest: engine.getDigest() },
+          summary: `已绘制墙体 ${res.wallId}`,
+        }
+      }
+      case 'modify_wall': {
+        const input = ModifyWallInputSchema.parse(args)
+        engine.modifyWall(input)
+        return {
+          output: { wallId: input.wallId, digest: engine.getDigest() },
+          summary: `已编辑墙体 ${input.wallId}`,
+        }
+      }
+      case 'remove_wall': {
+        const { wallId } = RemoveWallInputSchema.parse(args)
+        const removed = engine.removeWall(wallId)
+        return {
+          output: { removed, digest: engine.getDigest() },
+          summary: removed ? `已删除墙体 ${wallId}` : `未找到墙体 ${wallId}`,
+        }
+      }
       case 'add_opening': {
         const op = engine.addOpening(AddOpeningInputSchema.parse(args))
-        return { output: op, summary: `已开设门窗 ${op.id}` }
+        return {
+          output: { opening: op, issues: engine.validate() },
+          summary: `已开设门窗 ${op.id}`,
+        }
+      }
+      case 'modify_opening': {
+        const op = engine.modifyOpening(ModifyOpeningInputSchema.parse(args))
+        return {
+          output: { opening: op, issues: engine.validate() },
+          summary: `已调整门窗 ${op.id}`,
+        }
+      }
+      case 'remove_opening': {
+        const { openingId } = RemoveOpeningInputSchema.parse(args)
+        const removed = engine.removeOpening(openingId)
+        return {
+          output: { removed, issues: engine.validate() },
+          summary: removed ? `已移除门窗 ${openingId}` : `未找到门窗 ${openingId}`,
+        }
       }
       case 'validate_layout': {
         const issues = engine.validate(typeof args.roomId === 'string' ? args.roomId : undefined)
@@ -368,6 +527,7 @@ export async function runBuiltInAiPrompt(
   engine: TraceRoomEngine,
   config: AiApiConfig,
   userPrompt: string,
+  signal?: AbortSignal,
 ): Promise<AiTurnResult> {
   const endpoint = `${config.baseUrl.replace(/\/+$/, '')}/chat/completions`
   const logs: AiToolExecutionLog[] = []
@@ -383,99 +543,93 @@ export async function runBuiltInAiPrompt(
   let finalReply = ''
   let addedItemIds: string[] = []
 
-  const beforeIds = new Set(engine.getDocument().items.map((i) => i.id))
-
-  // Execute tool loop; group all engine mutations via snapshot rollback on complete failure
+  const revision = engine.getRevision()
   const beforeSnapshot = engine.getDocument()
+  const beforeIds = new Set(beforeSnapshot.items.map((i) => i.id))
+  const draftEngine = new TraceRoomEngine(beforeSnapshot)
   let mutated = false
 
-  try {
-    for (let step = 0; step < 6; step++) {
-      const resp = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${config.apiKey}`,
-        },
-        body: JSON.stringify({
-          model: config.model,
-          messages,
-          tools: TOOL_DECLARATIONS,
-          tool_choice: 'auto',
-          temperature: 0.3,
-        }),
-      })
+  for (let step = 0; step < 6; step++) {
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      ...(signal && { signal }),
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${config.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: config.model,
+        messages,
+        tools: TOOL_DECLARATIONS,
+        tool_choice: 'auto',
+        temperature: 0.3,
+      }),
+    })
 
-      if (!resp.ok) {
-        const text = await resp.text()
-        throw new Error(`API 请求失败 (${resp.status}): ${text.slice(0, 200)}`)
-      }
-
-      const data = (await resp.json()) as {
-        choices?: Array<{
-          message?: {
-            content?: string | null
-            tool_calls?: Array<{
-              id: string
-              function: { name: string; arguments: string }
-            }>
-          }
-        }>
-      }
-      const msg = data.choices?.[0]?.message
-      if (!msg) throw new Error('模型返回为空')
-
-      messages.push(msg as Record<string, unknown>)
-
-      const toolCalls = msg.tool_calls ?? []
-      if (toolCalls.length === 0) {
-        finalReply = msg.content ?? '已完成本次空间规划。'
-        break
-      }
-
-      for (const tc of toolCalls) {
-        let parsedArgs: Record<string, unknown> = {}
-        try {
-          parsedArgs = JSON.parse(tc.function.arguments || '{}') as Record<string, unknown>
-        } catch {
-          parsedArgs = {}
-        }
-        const exec = executeLocalTool(engine, tc.function.name, parsedArgs)
-        if (
-          tc.function.name !== 'get_scene_digest' &&
-          tc.function.name !== 'list_catalog' &&
-          tc.function.name !== 'validate_layout' &&
-          !exec.isError
-        ) {
-          mutated = true
-        }
-        logs.push({
-          tool: tc.function.name,
-          args: parsedArgs,
-          result: exec.summary,
-          ...(exec.isError ? { isError: true } : {}),
-        })
-        messages.push({
-          role: 'tool',
-          tool_call_id: tc.id,
-          content: JSON.stringify(exec.output),
-        })
-      }
+    if (!resp.ok) {
+      const text = await resp.text()
+      throw new Error(`API 请求失败 (${resp.status}): ${text.slice(0, 200)}`)
     }
 
-    if (mutated) {
-      // Collapse multi-step mutations into a clean single document state checkpoint
-      const finalDoc = engine.getDocument()
-      engine.loadDocument(beforeSnapshot, '恢复快照')
-      engine.undo() // pop restore
+    const data = (await resp.json()) as {
+      choices?: Array<{
+        message?: {
+          content?: string | null
+          tool_calls?: Array<{
+            id: string
+            function: { name: string; arguments: string }
+          }>
+        }
+      }>
+    }
+    const msg = data.choices?.[0]?.message
+    if (!msg) throw new Error('模型返回为空')
+
+    messages.push(msg as Record<string, unknown>)
+
+    const toolCalls = msg.tool_calls ?? []
+    if (toolCalls.length === 0) {
+      finalReply = msg.content ?? '已完成本次空间规划。'
+      break
+    }
+
+    for (const tc of toolCalls) {
+      let parsedArgs: Record<string, unknown> = {}
+      try {
+        parsedArgs = JSON.parse(tc.function.arguments || '{}') as Record<string, unknown>
+      } catch {
+        parsedArgs = {}
+      }
+      const revBefore = draftEngine.getRevision()
+      const exec = executeLocalTool(draftEngine, tc.function.name, parsedArgs)
+      if (!exec.isError && draftEngine.getRevision() > revBefore) {
+        mutated = true
+      }
+      logs.push({
+        tool: tc.function.name,
+        args: parsedArgs,
+        result: exec.summary,
+        ...(exec.isError ? { isError: true } : {}),
+      })
+      messages.push({
+        role: 'tool',
+        tool_call_id: tc.id,
+        content: JSON.stringify(exec.output),
+      })
+    }
+  }
+
+  signal?.throwIfAborted()
+  // A bridge sync or an earlier async import can still finish behind the modal.
+  if (engine.getRevision() !== revision) {
+    throw new Error('场景已更新，已放弃本次 AI 草稿，请重试')
+  }
+  if (mutated) {
+    const finalDoc = draftEngine.getDocument()
+    if (JSON.stringify(finalDoc) !== JSON.stringify(beforeSnapshot)) {
       engine.loadDocument(finalDoc, `AI：${userPrompt.slice(0, 18)}`)
       addedItemIds = finalDoc.items.filter((i) => !beforeIds.has(i.id)).map((i) => i.id)
     }
-  } catch (err) {
-    if (mutated) {
-      engine.loadDocument(beforeSnapshot, '回滚失败的 AI 操作')
-    }
-    throw err
   }
 
   return {

@@ -67,7 +67,7 @@ export function RightPanel() {
               </p>
             </div>
           ) : (
-            <ItemInspector selectedItem={selectedItem} />
+            <ItemInspector key={selectedItem.id} selectedItem={selectedItem} />
           ))}
         <AiPanel />
         {rightTab === 'mcp' && <BridgePanel />}
