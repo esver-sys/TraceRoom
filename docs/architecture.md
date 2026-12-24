@@ -1,7 +1,6 @@
 # TraceRoom（描间）工程架构文档
 
-> **文档状态**：v0.1（MVP 工程基线）  
-> **配套文档**：[产品与系统设计文档](./design.md)
+[项目简介](../README.md) · [产品与系统设计](./design.md) · [AI 开发规范](../AGENTS.md)
 
 ---
 
@@ -139,7 +138,10 @@ flowchart TD
 - **无缝墙角与 3D 自动剖切**：通过 `computeWallJoints` 生成无重叠的退让墙段与角柱核心；3D 环绕时实时计算每面外墙朝外法线与相机方向点积，挡住视线的近侧外墙自动降矮为保留门窗示意的 `18cm` 剖切墙，并联动隐藏该侧墙面挂件。
 - **伪日光色块（Sun Patch）**：根据窗户几何与时间参数，在地板平面投射半透明淡暖黄色平行四边形光斑。
 
-### 3.4 外部 MCP 与本地桥接（`@traceroom/mcp`）
+### 3.4 外部 MCP 与本地桥接
+
+`@traceroom/mcp` 提供独立的命令行入口。在仓库根目录执行 `pnpm build` 后，可让 MCP 客户端以 `node` 启动 `packages/mcp/dist/cli.js`（使用绝对路径）。需要实时画布时追加 `--bridge-port 4789`。开发时也可以运行 `pnpm dev:mcp`，从标准错误输出读取本次启动的桥接地址。配对令牌只供本机会话使用。
+
 - 基于 `@modelcontextprotocol/sdk` 实现标准 `stdio` MCP Server，将内核语义能力封装为 11+ 个 Zod 强类型 Tool。
 - 可选启用本地 WebSocket Bridge（`--bridge-port 4789`）：
   - 仅绑定 `127.0.0.1`。
@@ -158,8 +160,9 @@ flowchart TD
 
 `pnpm check:ci` 先运行 `pnpm check`，依次执行包内 Vitest 测试、严格类型检查、架构检查、Biome 和生产构建。全部通过后执行 `pnpm test:browser`，用 Chromium 验证 Web 工作台。
 
-- `pnpm test` 先执行 `pnpm check:tests`，再由 Turbo 调用各包的 Vitest。目录检查会拦截放错位置或命名不符的测试，以及包含测试却未声明 `test` 脚本的包。
-- 单包与全仓分类测试复用根 `vitest.config.ts`，直接解析工作区源码。Turbo 将根 `tsconfig.base.json` 纳入全局缓存依赖，测试任务还跟踪 Vitest 配置。
+- `pnpm test` 先执行 `pnpm check:tests` 和 `pnpm test:tools`，再由 Turbo 调用各包的 Vitest。目录检查会拦截放错位置或命名不符的测试，以及包含测试却未声明 `test` 脚本的包。
+- 工程脚本的 Vitest 用例位于根目录 `tests/tools/**/*.test.ts`。包内用例按职责放在 `tests/{unit,integration,property,security}/`，对应 `pnpm test:unit`、`pnpm test:integration`、`pnpm test:property` 和 `pnpm test:security`。调试时可用 `pnpm test:watch`。
+- 单包与全仓分类测试复用根 `vitest.config.ts`，直接解析工作区源码。Turbo 将根 `tsconfig.base.json` 和 `package.json` 纳入全局缓存依赖，测试任务还跟踪 Vitest 配置。
 - 各包 `tsconfig.json` 和 Biome 同时检查源码与测试。含测试的库使用 `tsconfig.build.json` 仅编译 `src/`，Web 由 Vite 从应用入口构建。
 - `pnpm test:coverage` 使用 V8 统计各包和应用的生产源码，包含未被测试加载的文件。报告位于 `coverage/index.html`，目前仅用于定位覆盖空白。
 
@@ -193,7 +196,7 @@ flowchart TD
 | 命令 | 仓库根目录 | 验证内容 |
 | --- | --- | --- |
 | `pnpm test:e2e` | `tests/e2e/plan.spec.ts` | 选墙、取消拖动、撤销重做、门窗编辑、无效操作、T 型分段后的归属 |
-| `pnpm test:e2e` | `tests/e2e/studio.spec.ts` | 家具锁定、IndexedDB 持久化、JSON 导出和重新导入 |
+| `pnpm test:e2e` | `tests/e2e/studio.spec.ts` | Web 构建版本、家具锁定、IndexedDB 持久化、JSON 导出和重新导入 |
 | `pnpm test:visual` | `tests/visual/viewport.spec.ts` | 示范户型平面、3D 剖切和全高墙、墙角预览、窗户放置与移动、分墙前后画面 |
 
 **测试隔离与定位**
@@ -212,12 +215,43 @@ flowchart TD
 
 **自动化与发布边界**
 
-[`browser-tests.yml`](../.github/workflows/browser-tests.yml) 只监听 `main` 的推送，包括合并拉取请求产生的推送。Windows 运行器使用 Node.js 24 和根 `packageManager` 指定的 pnpm，按锁文件安装依赖和 Chromium 后运行 `pnpm check:ci`。新的主分支任务会取消尚未完成的旧任务。报告与失败诊断文件保留 7 天。
+[`CI and Release`](../.github/workflows/browser-tests.yml) 在 `main` 推送和[手动发布](#6-手动发布)时运行相同的检查。Ubuntu 24.04 运行器使用 Node.js 24 和根 `packageManager` 指定的 pnpm，按锁文件安装依赖、Chromium 和系统库后执行 `pnpm check:ci`。报告和失败诊断文件保留 7 天。
 
-Vercel 项目关闭预览部署，[`vercel.json`](../vercel.json) 的 `git.deploymentEnabled` 仅允许 `main` 自动部署。推送其他分支、创建或更新拉取请求不会运行浏览器工作流或创建分支预览。`main` 更新时，Vercel 独立执行 `pnpm check`，与 GitHub Actions 并行，浏览器测试失败不会撤销或阻止发布。
+普通推送和合并只运行检查。新的主分支检查会取消旧检查，手动发布单独排队。功能分支和 PR 不运行云端检查，也不创建预览部署。
 
 ### 4.3 加载和维护
 
 Vite 将 React、Three.js 基础模块和 WebGL 渲染模块独立缓存。这三部分随工作台启动加载。首次访问本地项目或保存时加载存储模块，使用远程 AI 时加载客户端。评估体积时应合计入口和 HTML 中预加载的 JS，并单独记录按需加载文件。
 
 后续拆分工作台状态与左侧栏的项目、体检和素材目录时，先补充对应行为测试，再比较构建体积和交互结果。
+
+## 5. 产品版本
+
+产品版本只在[根目录 package.json](../package.json) 的 `version` 字段声明。所有私有工作区包省略 `version`，内部依赖继续使用 `workspace:*`。版本由仓库所有者手动选择升级幅度，发布任务负责计算和提交。
+
+| 使用位置 | 读取方式 | 如何核对 |
+| --- | --- | --- |
+| Web 工作台 | [Vite 配置](../apps/web/vite.config.ts)把根版本写入 HTML 的 `application-version` 元数据 | 检查 `apps/web/dist/index.html`，或运行 `pnpm test:e2e` |
+| MCP 服务 | [服务入口](../packages/mcp/src/server.ts)启动时读取仓库根清单，在初始化握手中返回版本 | 运行 `pnpm --filter @traceroom/mcp test` |
+
+本地拉取升版提交后，重新构建 Web 并重启正在运行的服务。Turbo 将根清单计入缓存，避免复用旧版本的页面。当前 MCP 在工作区内运行，单独复制 `packages/mcp/dist` 会缺少根清单和工作区依赖。
+
+`pnpm test:tools` 校验根版本的 `主版本.次版本.修订号` 格式，并检查私有子包是否重复声明版本。检查只报告问题。场景文件的 `SCHEMA_VERSION`、编辑历史的 `revision` 和 IndexedDB 数据库版本各自独立。
+
+## 6. 手动发布
+
+仓库所有者在 [GitHub Actions](https://github.com/esver-sys/TraceRoom/actions/workflows/browser-tests.yml) 打开 **CI and Release**，点击 **Run workflow**，选中 `main` 和一个升级幅度。确认运行即授权本次升版和生产部署。以下名称是工作流输入，给 PR 添加同名标签没有发布效果。
+
+| 选择 | 计算方式 | 从 `0.1.1` 发布的结果 |
+| --- | --- | --- |
+| `release:patch` | 修订号加一 | `0.1.2` |
+| `release:minor` | 次版本加一，修订号清零 | `0.2.0` |
+| `release:major` | 主版本加一，其余清零 | `1.0.0` |
+
+1. 只读检查任务固定手动触发时的提交。[版本脚本](../scripts/release.ts)根据该提交的根清单生成候选版本，在临时工作区运行全量检查。检查失败时远端版本保持不变。
+2. 只有发布任务拥有 `contents: write`。它重新检出同一提交，核对候选清单的 Git 对象哈希和远端主分支位置，仅提交根 `package.json`。若 `main` 已前进，任务停止，禁止强推。工作流不创建 Git Tag 或 GitHub Release。
+3. [Vercel Git 集成](../vercel.json)仅允许 `main`，通过提交者邮箱和 `TraceRoom-Release: <运行 ID>` 标记筛选发布提交。Vercel 执行 `pnpm check`，成功后发布 `apps/web/dist`。部署检查根据提交 SHA 查询 Vercel 状态，并核对[正式站点](https://traceroom-one.vercel.app)的版本。修改生产域名时同步更新工作流。
+
+仓库须允许发布任务向 `main` 推送，且发起人的 GitHub 账号须关联对应的 Vercel 项目。提交标记用于过滤构建，仓库写权限仍需单独管理。
+
+**失败与重试**。检查失败时先查看 Actions 日志和 Playwright 报告。若升版提交已推送但上线失败，先按提交 SHA 排查 Vercel，必要时重新部署该提交，再重跑原工作流失败的检查。重跑沿用原运行 ID，不重复升版。再次点击 **Run workflow** 会发起一次新的升版。

@@ -1,21 +1,38 @@
-name: Browser tests
+name: CI and Release
+run-name: ${{ inputs.level || 'CI' }} · ${{ github.ref_name }} · @${{ github.actor }}
 
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      level:
+        description: 选择版本升级幅度，检查通过后部署生产环境
+        required: true
+        type: choice
+        options:
+          - release:patch
+          - release:minor
+          - release:major
 
 permissions:
   contents: read
 
 concurrency:
-  group: browser-main
-  cancel-in-progress: true
+  group: traceroom-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   browser:
     name: Chromium E2E and visual regression
-    runs-on: windows-2025
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' ||
+       (github.actor == github.repository_owner && github.triggering_actor == github.repository_owner))
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      manifest: ${{ steps.candidate.outputs.manifest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,12 +40,25 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+      - name: Prepare candidate version
+        if: github.event_name == 'workflow_dispatch'
+        id: candidate
+        env:
+          RELEASE_LEVEL: ${{ inputs.level }}
+        run: |
+          node scripts/release.ts
+          echo "manifest=$(git hash-object package.json)" >> "$GITHUB_OUTPUT"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           cache: true
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test:browser:install
+      - run: pnpm exec playwright install --with-deps --only-shell chromium
       - run: pnpm check:ci
+      - name: Verify manifest after checks
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TESTED_MANIFEST: ${{ steps.candidate.outputs.manifest }}
+        run: test "$(git hash-object package.json)" = "$TESTED_MANIFEST"
       - name: Upload Playwright report and failure diagnostics
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -39,3 +69,87 @@ jobs:
             test-results/
           retention-days: 7
           if-no-files-found: warn
+
+  release:
+    name: Publish checked version to main
+    needs: browser
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.publish.outputs.sha }}
+      version: ${{ steps.publish.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Commit only the tested manifest
+        id: publish
+        env:
+          RELEASE_LEVEL: ${{ inputs.level }}
+          TESTED_MANIFEST: ${{ needs.browser.outputs.manifest }}
+          GIT_AUTHOR_NAME: ${{ github.actor }}
+          GIT_AUTHOR_EMAIL: ${{ github.actor_id }}+${{ github.actor }}@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          version=$(node scripts/release.ts)
+          test "$(git hash-object package.json)" = "$TESTED_MANIFEST"
+          git fetch --no-tags --depth=2 origin main
+          tip=$(git rev-parse FETCH_HEAD)
+          marker="TraceRoom-Release: $GITHUB_RUN_ID"
+          if [[ "$tip" == "$GITHUB_SHA" ]]; then
+            git commit -m "chore: 发布 v$version" -m "$marker" -- package.json
+            git push origin HEAD:refs/heads/main
+            tip=$(git rev-parse HEAD)
+          elif [[ "$(git log -1 --format=%b "$tip")" != "$marker" ||
+                  "$(git rev-parse "$tip^")" != "$GITHUB_SHA" ||
+                  "$(git rev-parse "$tip:package.json")" != "$TESTED_MANIFEST" ]]; then
+            echo "::error::main 已更新，请核对最新版本后重新发起发布。"
+            exit 1
+          fi
+          echo "sha=$tip" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "v$version · $tip" >> "$GITHUB_STEP_SUMMARY"
+
+  deployment:
+    name: Verify Vercel production deployment
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      statuses: read
+    steps:
+      - name: Wait for Vercel on the release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ needs.release.outputs.sha }}
+          RELEASE_VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          for attempt in {1..80}; do
+            result=$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_SHA/status" \
+              --jq '.statuses[] | select(.context == "Vercel") | [.state, .target_url] | @tsv')
+            read -r state url <<< "$result"
+            case "$state" in
+              success)
+                html=$(curl --fail --silent --show-error --retry 3 --max-time 15 https://traceroom-one.vercel.app/)
+                if grep -Fq "name=\"application-version\" content=\"$RELEASE_VERSION\"" <<< "$html"; then
+                  echo "Vercel 已上线 v$RELEASE_VERSION · $url" >> "$GITHUB_STEP_SUMMARY"
+                  exit 0
+                fi
+                echo "等待生产域名切换到 v$RELEASE_VERSION"
+                ;;
+              failure|error) echo "::error::Vercel 部署失败 $url"; exit 1 ;;
+            esac
+            sleep 10
+          done
+          echo "::error::未确认生产环境已上线 v$RELEASE_VERSION，请检查 $RELEASE_SHA 的部署记录。"
+          exit 1

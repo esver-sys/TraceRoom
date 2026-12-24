@@ -6,6 +6,7 @@
       "main": true
     }
   },
+  "ignoreCommand": "if [ \"$(git log -1 --format=%ce)\" = '41898282+github-actions[bot]@users.noreply.github.com' ] && git log -1 --format=%B | grep -Eq '^TraceRoom-Release: [0-9]+$'; then exit 1; fi; exit 0",
   "installCommand": "npx --yes pnpm@11.14.0 install --frozen-lockfile",
   "buildCommand": "npx --yes pnpm@11.14.0 run check",
   "outputDirectory": "apps/web/dist"
