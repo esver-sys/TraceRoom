@@ -5,6 +5,7 @@ import type {
   CreateRectRoomInput,
   ModifyItemInput,
   ModifyOpeningInput,
+  ModifyWallGroupInput,
   ModifyWallInput,
   Opening,
   PlaceAgainstWallInput,
@@ -157,6 +158,10 @@ export class TraceRoomEngine {
 
   public modifyWall(rawInput: ModifyWallInput): void {
     this.apply(floorplan.modifyWall(this.doc, rawInput))
+  }
+
+  public modifyWalls(rawInput: ModifyWallGroupInput): void {
+    this.apply(floorplan.modifyWalls(this.doc, rawInput))
   }
 
   public removeWall(wallId: string): boolean {

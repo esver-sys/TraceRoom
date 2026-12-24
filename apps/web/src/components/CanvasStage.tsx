@@ -1,6 +1,8 @@
 import {
   type DrawWallPreview,
+  type ItemSelectionProjection,
   type OpeningPreview,
+  type OpeningSelectionProjection,
   type RoomLabelProjection,
   TraceRoomViewport,
   type WallSelectionProjection,
@@ -26,6 +28,8 @@ export function CanvasStage({ ref }: CanvasStageProps) {
   const viewportRef = useRef<TraceRoomViewport | null>(null)
   const [roomLabels, setRoomLabels] = useState<RoomLabelProjection[]>([])
   const [wallSelection, setWallSelection] = useState<WallSelectionProjection | null>(null)
+  const [openingSelection, setOpeningSelection] = useState<OpeningSelectionProjection | null>(null)
+  const [itemSelection, setItemSelection] = useState<ItemSelectionProjection | null>(null)
   const [openingPreview, setOpeningPreview] = useState<OpeningPreview | null>(null)
   const [drawPreview, setDrawPreview] = useState<DrawWallPreview | null>(null)
 
@@ -38,6 +42,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
     selectedItemId,
     selectedOpeningId,
     selectedWallId,
+    selectedWallIds,
     selectedRoomId,
     highlightedAddedIds,
     setSelectedItemId,
@@ -62,7 +67,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
     const el = containerRef.current
     if (!el) return
     const vp = new TraceRoomViewport(el, {
-      onSelectWall: (id) => useStudioStore.getState().setSelectedWallId(id),
+      onSelectWall: (id, options) => useStudioStore.getState().selectWall(id, options),
       onWallSelectionChange: setWallSelection,
       onWallEditCommit: (input) => {
         const s = useStudioStore.getState()
@@ -72,7 +77,16 @@ export function CanvasStage({ ref }: CanvasStageProps) {
           s.showToast(err instanceof Error ? err.message : '墙体编辑失败')
         }
       },
+      onWallGroupEditCommit: (input) => {
+        const s = useStudioStore.getState()
+        try {
+          s.engine.modifyWalls(input)
+        } catch (err) {
+          s.showToast(err instanceof Error ? err.message : '墙体编辑失败')
+        }
+      },
       onSelectOpening: (id) => useStudioStore.getState().setSelectedOpeningId(id),
+      onOpeningSelectionChange: setOpeningSelection,
       onOpeningPreviewChange: setOpeningPreview,
       onAddOpeningCommit: (input) => {
         const s = useStudioStore.getState()
@@ -90,7 +104,16 @@ export function CanvasStage({ ref }: CanvasStageProps) {
           s.showToast(err instanceof Error ? err.message : '门窗移动失败')
         }
       },
+      onOpeningEditCommit: (input) => {
+        const s = useStudioStore.getState()
+        try {
+          s.engine.modifyOpening(input)
+        } catch (err) {
+          s.showToast(err instanceof Error ? err.message : '门窗调整失败')
+        }
+      },
       onSelectItem: (id) => useStudioStore.getState().setSelectedItemId(id),
+      onItemSelectionChange: setItemSelection,
       onSelectRoom: (id) => useStudioStore.getState().setSelectedRoomId(id),
       onMoveItemCommit: (itemId, x, y) => {
         const s = useStudioStore.getState()
@@ -98,6 +121,14 @@ export function CanvasStage({ ref }: CanvasStageProps) {
           s.engine.modifyItem({ itemId, x, y })
         } catch (err) {
           s.showToast(err instanceof Error ? err.message : '移动失败')
+        }
+      },
+      onModifyItemCommit: (input) => {
+        const s = useStudioStore.getState()
+        try {
+          s.engine.modifyItem(input)
+        } catch (err) {
+          s.showToast(err instanceof Error ? err.message : '家具高度调整失败')
         }
       },
       onAddWallCommit: (x1, y1, x2, y2) => {
@@ -145,8 +176,9 @@ export function CanvasStage({ ref }: CanvasStageProps) {
       selectedRoomId,
       selectedOpeningId,
       selectedWallId,
+      selectedWallIds,
     )
-  }, [selectedItemId, selectedRoomId, selectedOpeningId, selectedWallId])
+  }, [selectedItemId, selectedRoomId, selectedOpeningId, selectedWallId, selectedWallIds])
 
   useEffect(() => {
     viewportRef.current?.setHighlightedAddedItems(highlightedAddedIds)
@@ -183,6 +215,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
         return
       }
       if (e.key === 'Escape') {
+        viewportRef.current?.cancelItemInteraction()
         viewportRef.current?.cancelWallInteraction()
         viewportRef.current?.cancelOpeningInteraction()
         setTool('select')
@@ -256,7 +289,15 @@ export function CanvasStage({ ref }: CanvasStageProps) {
           className={`pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-lg border bg-white/95 px-3 py-2 text-xs font-medium tabular-nums text-center whitespace-nowrap shadow-xs ${openingPreview?.error ? 'border-[#C44938] text-[#A83838]' : 'border-[#3D7A68] text-[#2B6251]'}`}
         >
           {measurements
-            ? measurements.label
+            ? `${measurements.label}${
+                viewMode === '3d' && openingPreview
+                  ? ` · 高 ${openingPreview.opening.height} cm${
+                      openingPreview.opening.placementType === 'in_wall'
+                        ? ` · 窗台 ${openingPreview.opening.sillHeight} cm`
+                        : ''
+                    }`
+                  : ''
+              }`
             : typeof tool === 'object' && tool.wallId
               ? '靠近高亮墙体'
               : '靠近墙体吸附'}
@@ -270,24 +311,45 @@ export function CanvasStage({ ref }: CanvasStageProps) {
 
       {wallSelection && (
         <div className="pointer-events-none absolute inset-0 text-center">
-          {(
-            [
-              ['A', wallSelection.start],
-              ['B', wallSelection.end],
-            ] as const
-          ).map(([label, pt]) => (
+          {wallSelection.start &&
+            wallSelection.end &&
+            (
+              [
+                ['A', wallSelection.start],
+                ['B', wallSelection.end],
+              ] as const
+            ).map(([label, pt]) => (
+              <span
+                key={label}
+                style={{ left: pt.x, top: pt.y }}
+                className="absolute -translate-x-1/2 -translate-y-1/2 grid place-items-center size-5 rounded-full border-2 border-[#347862] bg-white font-mono text-[11px] font-semibold text-[#24654F] shadow-sm"
+              >
+                {label}
+              </span>
+            ))}
+          {wallSelection.heightHandle && (
             <span
-              key={label}
-              style={{ left: pt.x, top: pt.y }}
-              className="absolute -translate-x-1/2 -translate-y-1/2 grid place-items-center size-5 rounded-full border-2 border-[#347862] bg-white font-mono text-[11px] font-semibold text-[#24654F] shadow-sm"
+              aria-label="调整墙体高度"
+              style={{
+                left: wallSelection.heightHandle.pos.x,
+                top: wallSelection.heightHandle.pos.y,
+              }}
+              className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 bg-white px-2 py-0.5 font-mono text-[11px] font-semibold shadow-sm whitespace-nowrap ${
+                wallSelection.error
+                  ? 'border-[#C44938] text-[#A83838]'
+                  : 'border-[#347862] text-[#24654F]'
+              }`}
             >
-              {label}
+              ↕ 墙高 {wallSelection.heightHandle.heightCm} cm
             </span>
-          ))}
+          )}
           <div
             style={{ left: wallSelection.label.x, top: wallSelection.label.y }}
             className="absolute -translate-x-1/2 -translate-y-1/2 rounded bg-[#2B6251] px-2 py-1 text-white font-mono text-xs shadow-sm whitespace-nowrap"
           >
+            {(wallSelection.segmentCount ?? 1) > 1 && (
+              <span className="mr-1.5 opacity-90">{wallSelection.segmentCount} 段 ·</span>
+            )}
             {wallSelection.lengthCm} cm
             {wallSelection.angleDeg !== undefined && (
               <span className="ml-1.5 opacity-90">
@@ -300,6 +362,41 @@ export function CanvasStage({ ref }: CanvasStageProps) {
               {wallSelection.error}
             </div>
           )}
+        </div>
+      )}
+
+      {openingSelection && (
+        <div className="pointer-events-none absolute inset-0">
+          <span
+            aria-label="调整门窗高度"
+            style={{
+              left: openingSelection.heightHandle.pos.x,
+              top: openingSelection.heightHandle.pos.y,
+            }}
+            className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 bg-white px-2 py-0.5 font-mono text-[11px] font-semibold shadow-sm whitespace-nowrap ${
+              openingSelection.error
+                ? 'border-[#C44938] text-[#A83838]'
+                : 'border-[#347862] text-[#24654F]'
+            }`}
+          >
+            ↕ 高 {openingSelection.heightHandle.heightCm} cm
+            {openingSelection.isWindow ? ` · 窗台 ${openingSelection.sillHeightCm}` : ''}
+          </span>
+        </div>
+      )}
+
+      {itemSelection && (
+        <div className="pointer-events-none absolute inset-0">
+          <span
+            aria-label={itemSelection.mode === 'elevation' ? '调整离地高度' : '调整家具高度'}
+            style={{
+              left: itemSelection.handle.pos.x,
+              top: itemSelection.handle.pos.y,
+            }}
+            className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#347862] bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-[#24654F] shadow-sm whitespace-nowrap"
+          >
+            ↕ {itemSelection.mode === 'elevation' ? '离地' : '高'} {itemSelection.handle.valueCm} cm
+          </span>
         </div>
       )}
 

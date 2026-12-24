@@ -1,4 +1,10 @@
-import type { ModifyWallInput, SceneDocument, SceneItem } from '@traceroom/schema'
+import type {
+  Corner,
+  ModifyWallGroupInput,
+  ModifyWallInput,
+  SceneDocument,
+  SceneItem,
+} from '@traceroom/schema'
 import {
   EPSILON,
   type Vec2,
@@ -189,6 +195,285 @@ export function previewWallEdit(doc: SceneDocument, input: ModifyWallInput): Sce
     }
   }
   // A large pointer jump must not turn a room inside out or collapse it below the face threshold.
+  for (const room of next.floorplan.rooms) {
+    if (polygonSignedArea(getRoomPolygon(next, room)) <= 5000)
+      throw new Error('移动后房间过小或翻转')
+  }
+  return reconcileWallChange(next)
+}
+
+const COLLINEAR_CROSS_TOL = 0.015
+const COLLINEAR_LINE_TOL_CM = 1.5
+
+export interface CollinearWallChain {
+  wallIds: string[]
+  start: Corner
+  end: Corner
+  startWallId: string
+  endWallId: string
+  length: number
+  tangent: Vec2
+  frontNormal: Vec2
+  backNormal: Vec2
+  maxThickness: number
+  maxHeight: number
+}
+
+function areCollinearWalls(a: WallGeometry, b: WallGeometry): boolean {
+  const cross = Math.abs(b.tangent.x * a.frontNormal.x + b.tangent.y * a.frontNormal.y)
+  if (cross > COLLINEAR_CROSS_TOL) return false
+  return (
+    Math.abs(sideOf(a, b.start)) <= COLLINEAR_LINE_TOL_CM &&
+    Math.abs(sideOf(a, b.end)) <= COLLINEAR_LINE_TOL_CM
+  )
+}
+
+/**
+ * Returns all wall IDs connected to `wallId` that lie along the same continuous straight line,
+ * ordered from one outer end to the other.
+ */
+export function getCollinearWallIds(doc: SceneDocument, wallId: string): string[] {
+  const seed = getWallGeometry(doc, wallId)
+  if (!seed) return []
+  const all = doc.floorplan.walls
+    .map((w) => getWallGeometry(doc, w.id))
+    .filter((g): g is WallGeometry => g !== undefined)
+  const visited = new Set<string>([seed.wall.id])
+  const queue: WallGeometry[] = [seed]
+
+  while (queue.length > 0) {
+    const cur = queue.pop()
+    if (!cur) break
+    for (const candidate of all) {
+      if (visited.has(candidate.wall.id)) continue
+      const sharesCorner =
+        candidate.start.id === cur.start.id ||
+        candidate.start.id === cur.end.id ||
+        candidate.end.id === cur.start.id ||
+        candidate.end.id === cur.end.id
+      if (sharesCorner && areCollinearWalls(seed, candidate)) {
+        visited.add(candidate.wall.id)
+        queue.push(candidate)
+      }
+    }
+  }
+
+  const ordered = Array.from(visited)
+    .map((id) => getWallGeometry(doc, id))
+    .filter((g): g is WallGeometry => g !== undefined)
+    .map((g) => {
+      const pStart =
+        (g.start.x - seed.start.x) * seed.tangent.x + (g.start.y - seed.start.y) * seed.tangent.y
+      const pEnd =
+        (g.end.x - seed.start.x) * seed.tangent.x + (g.end.y - seed.start.y) * seed.tangent.y
+      return { id: g.wall.id, mid: (pStart + pEnd) / 2 }
+    })
+    .sort((u, v) => u.mid - v.mid)
+  return ordered.map((item) => item.id)
+}
+
+/**
+ * Computes combined outer-endpoint geometry when `wallIds` form a single continuous collinear chain.
+ */
+export function getCollinearChainGeometry(
+  doc: SceneDocument,
+  wallIds: readonly string[],
+): CollinearWallChain | undefined {
+  const uniqueIds = Array.from(new Set(wallIds))
+  if (uniqueIds.length === 0) return undefined
+  const geoms = uniqueIds
+    .map((id) => getWallGeometry(doc, id))
+    .filter((g): g is WallGeometry => g !== undefined)
+  if (geoms.length !== uniqueIds.length) return undefined
+  const seed = geoms[0]
+  if (!seed) return undefined
+
+  for (const g of geoms) {
+    if (!areCollinearWalls(seed, g)) return undefined
+  }
+
+  const proj = (c: Corner) =>
+    (c.x - seed.start.x) * seed.tangent.x + (c.y - seed.start.y) * seed.tangent.y
+
+  const segments = geoms
+    .map((g) => {
+      const ps = proj(g.start)
+      const pe = proj(g.end)
+      return ps <= pe
+        ? { geom: g, low: g.start, high: g.end, pLow: ps, pHigh: pe }
+        : { geom: g, low: g.end, high: g.start, pLow: pe, pHigh: ps }
+    })
+    .sort((a, b) => a.pLow - b.pLow)
+
+  for (let i = 1; i < segments.length; i++) {
+    const prev = segments[i - 1]
+    const curr = segments[i]
+    if (!prev || !curr || prev.high.id !== curr.low.id) return undefined
+  }
+
+  const first = segments[0]
+  const last = segments[segments.length - 1]
+  if (!first || !last) return undefined
+  const start = first.low
+  const end = last.high
+  const length = dist(start, end)
+  if (length < EPSILON) return undefined
+  const tx = (end.x - start.x) / length
+  const ty = (end.y - start.y) / length
+  return {
+    wallIds: segments.map((s) => s.geom.wall.id),
+    start,
+    end,
+    startWallId: first.geom.wall.id,
+    endWallId: last.geom.wall.id,
+    length,
+    tangent: { x: tx, y: ty },
+    frontNormal: { x: -ty, y: tx },
+    backNormal: { x: ty, y: -tx },
+    maxThickness: Math.max(...segments.map((s) => s.geom.wall.thickness)),
+    maxHeight: Math.max(...segments.map((s) => s.geom.wall.height)),
+  }
+}
+
+export function isCollinearWallGroup(doc: SceneDocument, wallIds: readonly string[]): boolean {
+  return getCollinearChainGeometry(doc, wallIds) !== undefined
+}
+
+/**
+ * Atomically previews edits across multiple selected walls (collinear translation/total length,
+ * or shared height/thickness/structural/surface finishes).
+ */
+export function previewWallGroupEdit(
+  doc: SceneDocument,
+  input: ModifyWallGroupInput,
+): SceneDocument {
+  const uniqueIds = Array.from(new Set(input.wallIds))
+  if (uniqueIds.length === 0) throw new Error('请至少选择一段墙体')
+  const firstId = uniqueIds[0]
+  if (uniqueIds.length === 1 && firstId) {
+    return previewWallEdit(doc, {
+      wallId: firstId,
+      ...(input.lengthCm !== undefined ? { lengthCm: input.lengthCm } : {}),
+      ...(input.shiftCm !== undefined ? { shiftCm: input.shiftCm } : {}),
+      ...(input.thickness !== undefined ? { thickness: input.thickness } : {}),
+      ...(input.height !== undefined ? { height: input.height } : {}),
+      ...(input.isStructural !== undefined ? { isStructural: input.isStructural } : {}),
+      ...(input.frontColor !== undefined ? { frontColor: input.frontColor } : {}),
+      ...(input.backColor !== undefined ? { backColor: input.backColor } : {}),
+    })
+  }
+
+  const chain = getCollinearChainGeometry(doc, uniqueIds)
+  if ((input.shiftCm !== undefined || input.lengthCm !== undefined) && !chain) {
+    throw new Error('只有共线墙体支持整体平移或调总长')
+  }
+
+  const next = structuredClone(doc)
+  const targetSet = new Set(uniqueIds)
+  const targetWalls = next.floorplan.walls.filter((w) => targetSet.has(w.id))
+  if (targetWalls.length !== uniqueIds.length) throw new Error('部分选中墙体不存在')
+
+  const cornerMap = new Map(next.floorplan.corners.map((c) => [c.id, c]))
+  const origCornerMap = new Map(doc.floorplan.corners.map((c) => [c.id, c]))
+  const refNormal = chain?.frontNormal ?? getWallGeometry(doc, uniqueIds[0] ?? '')?.frontNormal
+
+  if (input.shiftCm !== undefined && chain) {
+    const cornerIds = new Set<string>()
+    for (const w of targetWalls) {
+      cornerIds.add(w.startId)
+      cornerIds.add(w.endId)
+    }
+    for (const cid of cornerIds) {
+      const c = cornerMap.get(cid)
+      if (!c) continue
+      c.x = quantize(c.x + input.shiftCm * chain.frontNormal.x)
+      c.y = quantize(c.y + input.shiftCm * chain.frontNormal.y)
+    }
+  } else if (input.lengthCm !== undefined && chain) {
+    const endCorner = cornerMap.get(chain.end.id)
+    if (!endCorner) throw new Error('墙体缺少端点')
+    endCorner.x = quantize(chain.start.x + chain.tangent.x * input.lengthCm)
+    endCorner.y = quantize(chain.start.y + chain.tangent.y * input.lengthCm)
+  }
+
+  let geometryChanged = false
+  let styleChanged = false
+
+  for (const w of targetWalls) {
+    const orig = doc.floorplan.walls.find((ow) => ow.id === w.id)
+    const origGeom = getWallGeometry(doc, w.id)
+    const reversed =
+      refNormal && origGeom
+        ? origGeom.frontNormal.x * refNormal.x + origGeom.frontNormal.y * refNormal.y < 0
+        : false
+    if (input.thickness !== undefined && w.thickness !== input.thickness) {
+      w.thickness = input.thickness
+      geometryChanged = true
+    }
+    if (input.height !== undefined && w.height !== input.height) {
+      w.height = input.height
+      geometryChanged = true
+    }
+    if (input.isStructural !== undefined && w.isStructural !== input.isStructural) {
+      w.isStructural = input.isStructural
+      styleChanged = true
+    }
+    if (input.frontColor !== undefined) {
+      const side = reversed ? w.backSurface : w.frontSurface
+      if (side.color !== input.frontColor) {
+        side.color = input.frontColor
+        styleChanged = true
+      }
+    }
+    if (input.backColor !== undefined) {
+      const side = reversed ? w.frontSurface : w.backSurface
+      if (side.color !== input.backColor) {
+        side.color = input.backColor
+        styleChanged = true
+      }
+    }
+    if (orig && (orig.thickness !== w.thickness || orig.height !== w.height)) {
+      geometryChanged = true
+    }
+  }
+
+  const moved = next.floorplan.corners.filter((c) => {
+    const oc = origCornerMap.get(c.id)
+    return oc ? dist(c, oc) > EPSILON : false
+  })
+
+  if (moved.length === 0 && !geometryChanged) {
+    return styleChanged ? next : doc
+  }
+
+  for (const c of moved) {
+    if (next.floorplan.corners.some((other) => other.id !== c.id && dist(c, other) < 2)) {
+      throw new Error('角点不能重合')
+    }
+  }
+
+  const movedIds = new Set(moved.map((c) => c.id))
+  const walls = next.floorplan.walls.map((w) => {
+    const g = getWallGeometry(next, w.id)
+    if (!g) throw new Error('墙体端点不能重合')
+    return g
+  })
+
+  for (const g of walls) {
+    if (!targetSet.has(g.wall.id) && !movedIds.has(g.start.id) && !movedIds.has(g.end.id)) continue
+    if (g.length < 10 - EPSILON) throw new Error('墙体长度至少需要 10 cm')
+    for (const other of walls) if (other !== g) checkIntersections(g, other)
+    const prior = getWallGeometry(doc, g.wall.id)
+    if (
+      prior &&
+      (movedIds.has(g.start.id) ||
+        movedIds.has(g.end.id) ||
+        prior.wall.thickness !== g.wall.thickness)
+    ) {
+      moveAttachments(next, prior, g)
+    }
+  }
+
   for (const room of next.floorplan.rooms) {
     if (polygonSignedArea(getRoomPolygon(next, room)) <= 5000)
       throw new Error('移动后房间过小或翻转')

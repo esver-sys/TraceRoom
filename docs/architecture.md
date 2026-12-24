@@ -58,7 +58,7 @@ flowchart TD
   - 采用最小内角右转（Minimal Cycle）平面图找环算法，自动识别所有闭合房间多边形并剔除最外围负面积外边界。
   - 计算每面内墙的朝向、净长，并结合门窗洞口与靠墙家具自动派生**可用空白墙段（Free Wall Segments）**。
 - **门窗编辑（`openings.ts`）**：视口预览与 `TraceRoomEngine.addOpening`、`modifyOpening` 复用 `resolveOpening`。根据墙角退让、墙厚、洞口尺寸、墙高和同墙占用区间判定是否可放置。拖动仅更新渲染层预览，松手时提交一次，保留原门窗 ID 和所属墙。精确输入超界时拒绝修改。
-- **墙体编辑（`walls.ts`）**。视口预览和 `TraceRoomEngine.modifyWall` 共用 `previewWallEdit`。拖动角点时保留洞口到固定端的距离，整墙平移时保持沿墙偏移。靠墙家具按墙体局部坐标移动，台面物品跟随宿主。拓扑重算后复核所有洞口，失败时不提交。T 型分割按原墙上的区间重新绑定门窗，原始起点所在段保留墙 ID，其他段生成不冲突的 ID。
+- **墙体编辑（`walls.ts`）**。视口预览和 `TraceRoomEngine.modifyWall` / `modifyWalls` 共用 `previewWallEdit` 与 `previewWallGroupEdit`。通过 `getCollinearWallIds` 与 `getCollinearChainGeometry` 识别连续共线墙链，支持单段与整条共线墙的平移、外侧总长调整以及跨多段墙体的高度、厚度、承重与按统一朝向对齐的正背面墙色批量修改。拖动角点时保留洞口到固定端的距离，整墙平移时保持沿墙偏移。靠墙家具按墙体局部坐标移动，台面物品跟随宿主。拓扑重算后复核所有洞口，失败时不提交。T 型分割按原墙上的区间重新绑定门窗，原始起点所在段保留墙 ID，其他段生成不冲突的 ID。
 - **场景命令（`engine.ts`）**。Web、MCP 和模板通过 `TraceRoomEngine` 修改场景。引擎持有当前文档、版本号和订阅者，负责提交命令和协调同步批次。
 - **确定性空间校验器（`validator.ts`）**：
   - `ERR_OVERLAP`：3D 包围盒冲突检查（自动豁免 `floor_mat` 地面层，及 `zMin/zMax` 垂直不交叠的 `wall_mounted` / `surface`）。
@@ -124,7 +124,7 @@ flowchart TD
 
 **交互与提交**
 
-在 2D 选择模式下，依次检查已选墙端点、门窗、家具、墙身和房间；在 3D 选择模式下，优先检查已选墙体的投影端点 A/B 与已选门窗，未拖动的点击按深度依次拾取家具、门窗、墙体和房间，拖动未选墙体或地面仍触发 3D 环绕视角。画墙支持连续折线绘制与回到起点/接入已有墙体时自动闭合，画墙与角点拖动均提供 0°/45°/90° 角度吸附（按住 Shift 解除吸附）。以拖动墙身为例，`pointer.ts` 将屏幕坐标投到对应编辑高度平面，`plan-editor.ts` 调用内核的 `previewWallEdit()`。预览期间保留原场景，只在叠加层绘制受影响的墙段与门窗，并同步尺寸和面积。松开时按最终位置校验，通过后触发 `onWallEditCommit`。工作台调用 `TraceRoomEngine.modifyWall()`，再用 `setDocument()` 同步结果。取消或校验失败时清除预览，不写入历史。
+在 2D 选择模式下，依次检查已选墙端点、门窗、家具、墙身和房间；在 3D 选择模式下，优先检查已选墙体、门窗与家具的投影高度手柄（`↕`）以及墙体端点 `A/B` 和已选门窗，未拖动的点击按深度依次拾取家具、门窗、墙体和房间，拖动未选墙体或地面仍触发 3D 环绕视角。墙体支持单击选中单段、双击选中整条共线墙链及 `Shift+点击` 增减多选，工作台属性栏也提供单段与共线整选切换。3D 垂直调高基于过手柄的竖直平面（窗户本体支持在墙体竖直平面内同时平移与调窗台高度），拖动期间仅更新预览，松手提交一次，Esc 恢复原状。画墙支持连续折线绘制与回到起点/接入已有墙体时自动闭合，画墙与角点拖动均提供 0°/45°/90° 角度吸附（按住 Shift 解除吸附）。以拖动墙身为例，`pointer.ts` 将屏幕坐标投到对应编辑高度平面，`plan-editor.ts` 调用内核的 `previewWallEdit()` 或 `previewWallGroupEdit()`。预览期间保留原场景，只在叠加层绘制受影响的墙段与门窗，并同步尺寸和面积。松开时按最终位置校验，通过后触发 `onWallEditCommit` 或 `onWallGroupEditCommit`。工作台调用 `TraceRoomEngine.modifyWall()` / `modifyWalls()`，再用 `setDocument()` 同步结果。取消或校验失败时清除预览，不写入历史。
 
 **渲染与资源管理**
 

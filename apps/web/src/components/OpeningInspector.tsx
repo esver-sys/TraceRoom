@@ -92,7 +92,10 @@ export function OpeningInspector({ opening }: { opening: Opening }) {
           {measurements.label}
         </div>
         {field('offsetCm', `中心距${measurements.start}端墙角`, 0)}
-        <p className="text-[11px] text-[#787066]">两侧距离从洞口边缘量到墙角，沿墙拖动可调整。</p>
+        <p className="text-[11px] text-[#787066]">
+          两侧距离从洞口边缘量到墙角，沿墙拖动可调整；3D
+          全高墙下可直接拖动顶部手柄调高度，上下拖窗体调窗台高度。
+        </p>
       </div>
       <div className="space-y-2 rounded-lg border border-[#E2DACB] bg-white p-3">
         <div className="text-xs font-medium">洞口尺寸（cm）</div>

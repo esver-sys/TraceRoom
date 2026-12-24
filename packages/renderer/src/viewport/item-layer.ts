@@ -1,11 +1,12 @@
 import { type ThemePalette, getCatalogItem } from '@traceroom/catalog'
-import { degToRad } from '@traceroom/core'
+import { degToRad, quantize } from '@traceroom/core'
 import type { SceneDocument, SceneItem } from '@traceroom/schema'
 import * as THREE from 'three'
 import { createThreeToneMaterial, createWideEdges, disposeObject3D } from '../materials.js'
 
 interface ItemRenderEntry {
   item: SceneItem
+  original: SceneItem
   group: THREE.Group
 }
 
@@ -82,7 +83,7 @@ export class ItemLayer {
       }
 
       this.group.add(group)
-      this.entries.set(item.id, { item, group })
+      this.entries.set(item.id, { item, original: item, group })
     }
   }
 
@@ -135,5 +136,56 @@ export class ItemLayer {
       }
     }
     return true
+  }
+
+  previewElevation(id: string, z: number): boolean {
+    const entry = this.entries.get(id)
+    if (!entry) return false
+    const nextZ = quantize(Math.max(0, z), 0.1)
+    entry.group.position.y = entry.item.placementType === 'floor_mat' ? 0.12 : nextZ
+    entry.item = { ...entry.item, transform: { ...entry.item.transform, z: nextZ } }
+    for (const child of this.entries.values()) {
+      if (child.item.host.type === 'item' && child.item.host.itemId === id) {
+        const childZ = quantize(nextZ + entry.item.dimensions.height, 0.1)
+        child.group.position.y = childZ
+        child.item = { ...child.item, transform: { ...child.item.transform, z: childZ } }
+      }
+    }
+    return true
+  }
+
+  previewHeight(id: string, height: number): boolean {
+    const entry = this.entries.get(id)
+    if (!entry) return false
+    const baseHeight = Math.max(0.5, entry.original.dimensions.height)
+    const nextHeight = quantize(Math.max(1, height), 0.1)
+    entry.group.scale.y = Math.max(0.05, nextHeight / baseHeight)
+    entry.item = { ...entry.item, dimensions: { ...entry.item.dimensions, height: nextHeight } }
+    for (const child of this.entries.values()) {
+      if (child.item.host.type === 'item' && child.item.host.itemId === id) {
+        const childZ = quantize(entry.item.transform.z + nextHeight, 0.1)
+        child.group.position.y = childZ
+        child.item = { ...child.item, transform: { ...child.item.transform, z: childZ } }
+      }
+    }
+    return true
+  }
+
+  restorePreview(id: string): void {
+    const entry = this.entries.get(id)
+    if (!entry) return
+    const orig = entry.original
+    const baseY = orig.placementType === 'floor_mat' ? 0.12 : orig.transform.z
+    entry.group.position.set(orig.transform.x, baseY, orig.transform.y)
+    entry.group.scale.set(1, 1, 1)
+    entry.item = orig
+    for (const child of this.entries.values()) {
+      if (child.original.host.type === 'item' && child.original.host.itemId === id) {
+        const co = child.original
+        child.group.position.set(co.transform.x, co.transform.z, co.transform.y)
+        child.group.scale.set(1, 1, 1)
+        child.item = co
+      }
+    }
   }
 }

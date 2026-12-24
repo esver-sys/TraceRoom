@@ -17,11 +17,19 @@ import type { InteractionTool, OpeningPreview, ViewMode } from './types.js'
 export class OverlayLayer {
   readonly group = new THREE.Group()
   tool: InteractionTool = 'select'
-  selectedWallId: string | null = null
+  selectedWallIds: string[] = []
   wallPreview: SceneDocument | null = null
   wallError: string | null = null
   wallAngleDeg: number | undefined = undefined
   wallAngleSnapped: boolean | undefined = undefined
+
+  get selectedWallId(): string | null {
+    return this.selectedWallIds[0] ?? null
+  }
+
+  set selectedWallId(id: string | null) {
+    this.selectedWallIds = id ? [id] : []
+  }
   selectedOpeningId: string | null = null
   openingPreview: OpeningPreview | null = null
   private openingOverlay: THREE.Group | null = null
@@ -46,7 +54,10 @@ export class OverlayLayer {
     if (
       this.openingOverlay &&
       previous?.opening.wallId === preview.opening.wallId &&
-      previous.error === preview.error
+      previous.error === preview.error &&
+      (mode === '2d' ||
+        (previous.opening.height === preview.opening.height &&
+          previous.opening.sillHeight === preview.opening.sillHeight))
     ) {
       this.positionOpeningOverlay(this.openingOverlay, preview.opening, mode, preview.cursor)
       return previous.opening.offsetCm !== preview.opening.offsetCm
@@ -272,12 +283,17 @@ export class OverlayLayer {
   }
 
   private drawWallOverlay(doc: SceneDocument, palette: ThemePalette, mode: ViewMode): void {
-    const id = typeof this.tool === 'object' ? this.tool.wallId : this.selectedWallId
-    if (!id) return
+    const selectedSet =
+      typeof this.tool === 'object'
+        ? this.tool.wallId
+          ? new Set([this.tool.wallId])
+          : new Set<string>()
+        : new Set(this.selectedWallIds)
+    if (selectedSet.size === 0) return
     // Keep the original plan visible for reference. Preview only affected edges
     // and their opening symbols instead of rebuilding the full 3D scene per event.
     for (const w of doc.floorplan.walls) {
-      const selected = w.id === id
+      const selected = selectedSet.has(w.id)
       if (!selected && !this.wallPreview) continue
       const g = getWallGeometry(doc, w.id)
       if (!g) continue

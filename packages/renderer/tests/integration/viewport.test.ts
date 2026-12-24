@@ -1,4 +1,9 @@
-import { TraceRoomEngine, createBlankRoomDoc } from '@traceroom/core'
+import {
+  TraceRoomEngine,
+  createBlankRoomDoc,
+  createStarterStudioDoc,
+  getCollinearWallIds,
+} from '@traceroom/core'
 import { type Camera, Mesh, type Scene, Vector3 } from 'three'
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -361,6 +366,239 @@ describe('TraceRoomViewport', () => {
     pointer('pointermove', 165, 0, {}, 105)
     pointer('pointerup', 165, 0, {}, 105)
     expect(onMoveOpeningCommit).toHaveBeenCalledWith(door.id, expect.closeTo(165, 0))
+  })
+
+  it('drags wall height, opening height/sillHeight and item elevation/height in 3D with cancel', () => {
+    const engine = new TraceRoomEngine(createBlankRoomDoc())
+    const room = engine.getDigest().rooms[0]
+    const northWallId = room?.walls.find((w) => w.direction === 'N')?.wallId
+    if (!room || !northWallId) throw new Error('missing north wall')
+    const art = engine.placeAgainstWall({
+      catalogId: 'wall_art',
+      roomId: room.id,
+      wallId: northWallId,
+      align: 'end',
+      offsetCm: 40,
+    })
+    const wardrobe = engine.placeAtPosition({
+      catalogId: 'wardrobe',
+      roomId: room.id,
+      x: 250,
+      y: 220,
+    })
+    const doc = engine.getDocument()
+    const win = doc.openings.find((o) => o.catalogId === 'window_standard')
+    if (!win) throw new Error('missing window')
+
+    const onWallEditCommit = vi.fn()
+    const onWallSelectionChange = vi.fn()
+    const onOpeningEditCommit = vi.fn()
+    const onOpeningSelectionChange = vi.fn()
+    const onModifyItemCommit = vi.fn()
+    const onItemSelectionChange = vi.fn()
+    const { vp, pointer } = mount(
+      {
+        onWallEditCommit,
+        onWallSelectionChange,
+        onOpeningEditCommit,
+        onOpeningSelectionChange,
+        onModifyItemCommit,
+        onItemSelectionChange,
+      },
+      doc,
+    )
+    vp.setViewMode('3d')
+    vp.setWallCutawayMode('full')
+    frame()
+
+    // 1. Wall height handle drag up commits new height; invalid drop below door height is rejected.
+    vp.setSelection(null, null, null, northWallId)
+    expect(onWallSelectionChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ heightHandle: expect.objectContaining({ heightCm: 280 }) }),
+    )
+    pointer('pointerdown', 250, 0, {}, 280)
+    pointer('pointermove', 250, 0, {}, 310)
+    pointer('pointerup', 250, 0, {}, 310)
+    expect(onWallEditCommit).toHaveBeenLastCalledWith({ wallId: northWallId, height: 310 })
+
+    onWallEditCommit.mockClear()
+    pointer('pointerdown', 250, 0, {}, 280)
+    pointer('pointermove', 250, 0, {}, 150)
+    expect(onWallSelectionChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ error: expect.stringContaining('墙高') }),
+    )
+    pointer('pointerup', 250, 0, {}, 150)
+    expect(onWallEditCommit).not.toHaveBeenCalled()
+
+    // 2. Window top handle resizes height; dragging window body vertically adjusts sillHeight.
+    vp.setSelection(null, null, win.id, null)
+    expect(onOpeningSelectionChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        openingId: win.id,
+        isWindow: true,
+        sillHeightCm: win.sillHeight,
+        heightHandle: expect.objectContaining({ heightCm: win.height }),
+      }),
+    )
+    const winTopY = win.sillHeight + win.height
+    pointer('pointerdown', 250, 400, {}, winTopY)
+    pointer('pointermove', 250, 400, {}, winTopY + 20)
+    pointer('pointerup', 250, 400, {}, winTopY + 20)
+    expect(onOpeningEditCommit).toHaveBeenLastCalledWith({
+      openingId: win.id,
+      height: win.height + 20,
+    })
+
+    onOpeningEditCommit.mockClear()
+    const winMidY = win.sillHeight + win.height / 2
+    pointer('pointerdown', 250, 400, {}, winMidY)
+    pointer('pointermove', 250, 400, {}, winMidY + 20)
+    pointer('pointerup', 250, 400, {}, winMidY + 20)
+    expect(onOpeningEditCommit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ openingId: win.id, sillHeight: win.sillHeight + 20 }),
+    )
+
+    // 3. Wall-mounted item drags elevation Z and restores cleanly on cancel.
+    vp.setSelection(art.id, null, null, null)
+    expect(onItemSelectionChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        itemId: art.id,
+        mode: 'elevation',
+        handle: expect.objectContaining({ valueCm: art.transform.z }),
+      }),
+    )
+    const artTopY = art.transform.z + art.dimensions.height
+    pointer('pointerdown', art.transform.x, art.transform.y, {}, artTopY)
+    pointer('pointermove', art.transform.x, art.transform.y, {}, artTopY + 20)
+    vp.cancelItemInteraction()
+    pointer('pointerup', art.transform.x, art.transform.y, {}, artTopY + 20)
+    expect(onModifyItemCommit).not.toHaveBeenCalled()
+
+    pointer('pointerdown', art.transform.x, art.transform.y, {}, artTopY)
+    pointer('pointermove', art.transform.x, art.transform.y, {}, artTopY + 20)
+    pointer('pointerup', art.transform.x, art.transform.y, {}, artTopY + 20)
+    expect(onModifyItemCommit).toHaveBeenLastCalledWith({
+      itemId: art.id,
+      z: art.transform.z + 20,
+    })
+
+    // 4. Floor wardrobe drags parametric height.
+    vp.setSelection(wardrobe.id, null, null, null)
+    expect(onItemSelectionChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        itemId: wardrobe.id,
+        mode: 'height',
+        handle: expect.objectContaining({ valueCm: wardrobe.dimensions.height }),
+      }),
+    )
+    pointer(
+      'pointerdown',
+      wardrobe.transform.x,
+      wardrobe.transform.y,
+      {},
+      wardrobe.dimensions.height,
+    )
+    pointer(
+      'pointermove',
+      wardrobe.transform.x,
+      wardrobe.transform.y,
+      {},
+      wardrobe.dimensions.height + 20,
+    )
+    pointer(
+      'pointerup',
+      wardrobe.transform.x,
+      wardrobe.transform.y,
+      {},
+      wardrobe.dimensions.height + 20,
+    )
+    expect(onModifyItemCommit).toHaveBeenLastCalledWith({
+      itemId: wardrobe.id,
+      dimensions: { height: wardrobe.dimensions.height + 20 },
+    })
+  })
+
+  it('supports single, double-click collinear chain and Shift+click multi-wall selection and group drags', () => {
+    const doc = createStarterStudioDoc()
+    const livingNorthId = doc.floorplan.walls.find((w) => {
+      const s = doc.floorplan.corners.find((c) => c.id === w.startId)
+      const e = doc.floorplan.corners.find((c) => c.id === w.endId)
+      return s && e && s.y === 0 && e.y === 0 && Math.min(s.x, e.x) === 0
+    })?.id
+    if (!livingNorthId) throw new Error('missing living north wall')
+    const collinearIds = getCollinearWallIds(doc, livingNorthId)
+    const bedNorthId = collinearIds.find((id) => id !== livingNorthId)
+    if (!bedNorthId) throw new Error('missing bedroom north wall')
+
+    const onSelectWall = vi.fn()
+    const onWallGroupEditCommit = vi.fn()
+    const onWallSelectionChange = vi.fn()
+    const { vp, pointer } = mount(
+      { onSelectWall, onWallGroupEditCommit, onWallSelectionChange },
+      doc,
+    )
+
+    // 2D single click selects single segment; quick second click selects entire collinear chain.
+    pointer('pointerdown', 310, 0)
+    pointer('pointerup', 310, 0)
+    expect(onSelectWall).toHaveBeenLastCalledWith(livingNorthId)
+    pointer('pointerdown', 310, 0)
+    pointer('pointerup', 310, 0)
+    expect(onSelectWall).toHaveBeenLastCalledWith(livingNorthId, { chain: true })
+
+    // Shift+click toggles individual wall segments.
+    pointer('pointerdown', 710, 0, { shiftKey: true })
+    pointer('pointerup', 710, 0, { shiftKey: true })
+    expect(onSelectWall).toHaveBeenLastCalledWith(bedNorthId, { toggle: true })
+
+    // Selecting collinear chain projects combined length & segmentCount; dragging shifts whole line.
+    vp.setSelection(null, null, null, livingNorthId, collinearIds)
+    expect(onWallSelectionChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ lengthCm: 900, segmentCount: 2, error: null }),
+    )
+    pointer('pointerdown', 310, 0)
+    pointer('pointermove', 310, -25)
+    pointer('pointerup', 310, -25)
+    expect(onWallGroupEditCommit).toHaveBeenLastCalledWith({
+      wallIds: collinearIds,
+      shiftCm: -25,
+    })
+
+    // Pure click without dragging on a selected collinear chain narrows back to that single segment.
+    onSelectWall.mockClear()
+    pointer('pointerdown', 710, 0)
+    pointer('pointerup', 710, 0)
+    expect(onSelectWall).toHaveBeenLastCalledWith(bedNorthId)
+
+    // 3D double-click selects the full collinear chain and dragging top height handle commits group height.
+    vp.setViewMode('3d')
+    vp.setWallCutawayMode('full')
+    vp.setSelection(null, null, null, null, [])
+    frame()
+    onSelectWall.mockClear()
+    onWallGroupEditCommit.mockClear()
+    pointer('pointerdown', 310, 0, {}, 140)
+    pointer('pointerup', 310, 0, {}, 140)
+    expect(onSelectWall).toHaveBeenLastCalledWith(livingNorthId)
+    pointer('pointerdown', 310, 0, {}, 140)
+    pointer('pointerup', 310, 0, {}, 140)
+    expect(onSelectWall).toHaveBeenLastCalledWith(livingNorthId, { chain: true })
+    expect(onWallSelectionChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        lengthCm: 900,
+        segmentCount: 2,
+        heightHandle: expect.objectContaining({ heightCm: 280 }),
+      }),
+    )
+
+    // Drag shared 3D height handle at midpoint (450, 0, 280) upward by 30 cm.
+    pointer('pointerdown', 450, 0, {}, 280)
+    pointer('pointermove', 450, 0, {}, 310)
+    pointer('pointerup', 450, 0, {}, 310)
+    expect(onWallGroupEditCommit).toHaveBeenLastCalledWith({
+      wallIds: collinearIds,
+      height: 310,
+    })
   })
 
   it('moves the rendered host and child together without editing the input document', () => {

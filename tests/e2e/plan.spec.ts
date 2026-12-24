@@ -225,3 +225,153 @@ test('3D 视图支持点选并编辑墙体和门窗，且切换 2D/3D 保留选�
   await page.keyboard.press('Control+z')
   await expect(width).toHaveValue('90')
 })
+
+test('3D 视图可直接拖动墙高、窗户高度/窗台与壁挂件离地高度', async ({ page }) => {
+  await page.getByLabel('墙体剖切模式').selectOption('full')
+  const plan = await openPlan(page)
+
+  // 1. 3D 拖动北墙顶部「墙高」手柄调高墙体并撤销恢复
+  await plan.click(310, 0)
+  await page.keyboard.press('3')
+  await expect(page.getByText(/左键拖家具/)).toBeVisible()
+  await renderFrame(page)
+  const wallHeightHandle = page.getByLabel('调整墙体高度')
+  await expect(wallHeightHandle).toBeVisible()
+  const whBox = await wallHeightHandle.boundingBox()
+  if (!whBox) throw new Error('Missing 3D wall height handle')
+  const whX = whBox.x + whBox.width / 2
+  const whY = whBox.y + whBox.height / 2
+  await page.mouse.move(whX, whY)
+  await page.mouse.down()
+  await page.mouse.move(whX, whY - 36, { steps: 4 })
+  await page.mouse.up()
+  const wallHeightInput = page.getByLabel('高度', { exact: true })
+  await expect.poll(async () => Number(await wallHeightInput.inputValue())).toBeGreaterThan(290)
+  await page.keyboard.press('Control+z')
+  await expect(wallHeightInput).toHaveValue('280')
+
+  // 2. 3D 拖动卧室南窗顶部手柄调高度，以及上下拖窗体调窗台高度
+  await page.keyboard.press('2')
+  await expect(page.getByText(/拖动墙体、门窗或家具/)).toBeVisible()
+  await renderFrame(page)
+  await plan.click(710, 440)
+  await expect(page.getByRole('heading', { name: '标准平开窗' })).toBeVisible()
+  await page.keyboard.press('3')
+  await expect(page.getByText(/左键拖家具/)).toBeVisible()
+  await renderFrame(page)
+  const openHeightHandle = page.getByLabel('调整门窗高度')
+  await expect(openHeightHandle).toBeVisible()
+  const ohBox = await openHeightHandle.boundingBox()
+  if (!ohBox) throw new Error('Missing 3D opening height handle')
+  const ohX = ohBox.x + ohBox.width / 2
+  const ohY = ohBox.y + ohBox.height / 2
+  await page.mouse.move(ohX, ohY)
+  await page.mouse.down()
+  await page.mouse.move(ohX, ohY - 26, { steps: 4 })
+  await page.mouse.up()
+  const openHeightInput = page.getByLabel('高度', { exact: true })
+  await expect.poll(async () => Number(await openHeightInput.inputValue())).toBeGreaterThan(150)
+  await page.keyboard.press('Control+z')
+  await expect(openHeightInput).toHaveValue('145')
+  await renderFrame(page)
+
+  // 向下拖动窗户本体降低窗台高度（ohY + 60 落在窗体玻璃中部）
+  await page.mouse.move(ohX, ohY + 60)
+  await page.mouse.down()
+  await page.mouse.move(ohX, ohY + 95, { steps: 4 })
+  await page.mouse.up()
+  const sillInput = page.getByLabel('窗台高度', { exact: true })
+  await expect.poll(async () => Number(await sillInput.inputValue())).toBeLessThan(85)
+  await page.keyboard.press('Control+z')
+  await expect(sillInput).toHaveValue('90')
+
+  // 3. 3D 拖动装饰挂画顶部「离地」手柄调整安装高度 Z
+  await page.keyboard.press('2')
+  await expect(page.getByText(/拖动墙体、门窗或家具/)).toBeVisible()
+  await renderFrame(page)
+  await plan.click(12, 265)
+  await expect(page.getByLabel('家具名称')).toHaveValue('装饰挂画')
+  await page.keyboard.press('3')
+  await expect(page.getByText(/左键拖家具/)).toBeVisible()
+  await renderFrame(page)
+  const itemElevHandle = page.getByLabel('调整离地高度')
+  await expect(itemElevHandle).toBeVisible()
+  const ieBox = await itemElevHandle.boundingBox()
+  if (!ieBox) throw new Error('Missing 3D item elevation handle')
+  const ieX = ieBox.x + ieBox.width / 2
+  const ieY = ieBox.y + ieBox.height / 2
+  await page.mouse.move(ieX, ieY)
+  await page.mouse.down()
+  await page.mouse.move(ieX, ieY - 28, { steps: 4 })
+  await page.mouse.up()
+  const zInput = page.getByLabel('离地 Z', { exact: true })
+  await expect.poll(async () => Number(await zInput.inputValue())).toBeGreaterThan(150)
+  await page.keyboard.press('Control+z')
+  await expect(zInput).toHaveValue('135')
+})
+
+test('共线墙体支持分开与整条切换选择，并可整体平移与 3D 统一调高', async ({ page }) => {
+  await page.getByLabel('墙体剖切模式').selectOption('full')
+  const plan = await openPlan(page)
+
+  // 1. 单击北墙左段默认仅选单段，属性面板显示单段与整条共线墙切换按钮
+  await plan.click(310, 0)
+  const singleBtn = page.getByRole('button', { name: '仅当前段' })
+  const chainBtn = page.getByRole('button', { name: '整条共线墙 (2 段)' })
+  const length = page.getByLabel('长度 A → B')
+  await expect(singleBtn).toHaveAttribute('aria-pressed', 'true')
+  await expect(chainBtn).toHaveAttribute('aria-pressed', 'false')
+  await expect(length).toHaveValue('520')
+
+  // 2. 切换为整条共线墙，长度合并为 900 cm，2D 拖动任一段整条同步平移并可一次撤销
+  await chainBtn.click()
+  await expect(chainBtn).toHaveAttribute('aria-pressed', 'true')
+  await expect(length).toHaveValue('900')
+  await expect(page.getByText(/2 段 ·\s*900 cm/)).toBeVisible()
+
+  await plan.drag(310, 0, 310, -30)
+  await expect(length).toHaveValue('900')
+  await expect(page.getByText(/起居客厅 · 24\.\d㎡/)).toBeVisible()
+  await expect(page.getByText(/静谧主卧 · 17\.\d㎡/)).toBeVisible()
+  await page.keyboard.press('Control+z')
+  await expect(page.getByText(/起居客厅 · 22\.9㎡/)).toBeVisible()
+  await expect(page.getByText(/静谧主卧 · 16\.7㎡/)).toBeVisible()
+
+  // 3. 切到 3D 视图保留整条共线墙选中，向上拖动共享「墙高」手柄统一调高两段并一次撤销
+  await page.keyboard.press('3')
+  await expect(page.getByText(/左键拖家具/)).toBeVisible()
+  await renderFrame(page)
+  const wallHeightHandle = page.getByLabel('调整墙体高度')
+  await expect(wallHeightHandle).toBeVisible()
+  const whBox = await wallHeightHandle.boundingBox()
+  if (!whBox) throw new Error('Missing shared 3D wall height handle')
+  const whX = whBox.x + whBox.width / 2
+  const whY = whBox.y + whBox.height / 2
+  await page.mouse.move(whX, whY)
+  await page.mouse.down()
+  await page.mouse.move(whX, whY - 36, { steps: 4 })
+  await page.mouse.up()
+  const heightInput = page.getByLabel('高度', { exact: true })
+  await expect.poll(async () => Number(await heightInput.inputValue())).toBeGreaterThan(290)
+  const raisedHeight = await heightInput.inputValue()
+
+  // 回到 2D 单独检查北墙右段，确认两段共线墙均被一起调高，撤销一次全部复原
+  await page.keyboard.press('2')
+  await expect(page.getByText(/拖动墙体、门窗或家具/)).toBeVisible()
+  await renderFrame(page)
+  await plan.click(710, 0)
+  await expect(length).toHaveValue('380')
+  await expect(heightInput).toHaveValue(raisedHeight)
+  await page.keyboard.press('Control+z')
+  await expect(heightInput).toHaveValue('280')
+
+  // 4. 在 2D 双击选中整条共线墙，再用 Shift+点击取消右段回到单段
+  await plan.dblclick(310, 0)
+  await expect(chainBtn).toHaveAttribute('aria-pressed', 'true')
+  await expect(length).toHaveValue('900')
+  await page.keyboard.down('Shift')
+  await plan.click(710, 0)
+  await page.keyboard.up('Shift')
+  await expect(singleBtn).toHaveAttribute('aria-pressed', 'true')
+  await expect(length).toHaveValue('520')
+})
