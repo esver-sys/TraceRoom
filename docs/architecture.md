@@ -212,9 +212,9 @@ flowchart TD
 
 **自动化与发布边界**
 
-[`browser-tests.yml`](../.github/workflows/browser-tests.yml) 监听推送、拉取请求和手动触发。Windows 运行器使用 Node.js 24 和根 `packageManager` 指定的 pnpm，按锁文件安装依赖和 Chromium 后运行 `pnpm check:ci`。同一事件和分支的新运行会取消旧运行。报告与失败诊断文件保留 7 天。
+[`browser-tests.yml`](../.github/workflows/browser-tests.yml) 只监听 `main` 的推送，包括合并拉取请求产生的推送。Windows 运行器使用 Node.js 24 和根 `packageManager` 指定的 pnpm，按锁文件安装依赖和 Chromium 后运行 `pnpm check:ci`。新的主分支任务会取消尚未完成的旧任务。报告与失败诊断文件保留 7 天。
 
-Vercel 继续独立执行 `pnpm check`。GitHub Actions 的浏览器检查与部署并行，直接推送到 `main` 时，浏览器检查失败不会撤销或阻止 Vercel 发布。
+Vercel 项目关闭预览部署，[`vercel.json`](../vercel.json) 的 `git.deploymentEnabled` 仅允许 `main` 自动部署。推送其他分支、创建或更新拉取请求不会运行浏览器工作流或创建分支预览。`main` 更新时，Vercel 独立执行 `pnpm check`，与 GitHub Actions 并行，浏览器测试失败不会撤销或阻止发布。
 
 ### 4.3 加载和维护
 

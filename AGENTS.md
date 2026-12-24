@@ -106,6 +106,7 @@
 
 - **编译与导入规范**：全仓启用 `strict`、`noUncheckedIndexedAccess`、`exactOptionalPropertyTypes`、`verbatimModuleSyntax`；ESM 相对导入统一带 `.js` 后缀，纯类型导入统一用 `import type`。
 - **交付前执行 `pnpm check:ci`**。它先运行 `pnpm check` 的以下五步，再运行 `pnpm test:browser`。全部必须以退出码 `0` 通过。可用 `pnpm check:tests` 单独检查测试位置、命名和包脚本。
+- **仅主分支自动运行**。GitHub Actions 和 Vercel 只在 `main` 收到推送时自动运行。功能分支与 PR 不触发云端 CI 或预览部署。
 
 ```bash
 pnpm test         # 测试目录检查和各包全量测试
