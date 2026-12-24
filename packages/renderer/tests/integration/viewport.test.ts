@@ -65,8 +65,8 @@ function mount(callbacks: ViewportCallbacks, doc = createBlankRoomDoc()) {
   vp.setViewMode('2d')
   frame()
   const canvas: HTMLCanvasElement = host.appendChild.mock.calls[0]?.[0]
-  function pointer(type: string, x: number, y: number, options: PointerEventInit = {}) {
-    const p = new Vector3(x, 0, y).project(rendered.camera)
+  function pointer(type: string, x: number, y: number, options: PointerEventInit = {}, h = 0) {
+    const p = new Vector3(x, h, y).project(rendered.camera)
     canvas.dispatchEvent(
       Object.assign(new Event(type), {
         clientX: 20 + ((p.x + 1) * host.clientWidth) / 2,
@@ -218,24 +218,148 @@ describe('TraceRoomViewport', () => {
     expect(onOpeningPreviewChange).toHaveBeenLastCalledWith(null)
   })
 
-  it('draws in two clicks with grid and axis snapping, Shift free angle and a minimum length', () => {
-    const onAddWallCommit = vi.fn()
+  it('draws continuous polylines with 0/45/90 snapping, auto-closing, Shift free angle and manual finish', () => {
+    const onAddWallCommit = vi.fn(() => true)
     const onDrawPreviewChange = vi.fn()
     const { vp, pointer } = mount({ onAddWallCommit, onDrawPreviewChange })
     vp.setTool('draw_wall')
     pointer('pointerdown', 102, 104)
     pointer('pointerdown', 110, 100)
     expect(onAddWallCommit).not.toHaveBeenCalled()
+
+    // Segment 1 with 0 deg preview and Shift free-angle commit continues chaining from the endpoint.
     pointer('pointerdown', 102, 104)
     pointer('pointermove', 250, 121)
     expect(onDrawPreviewChange).toHaveBeenLastCalledWith({
       start: { x: 100, y: 100 },
       end: { x: 250, y: 100 },
       lengthCm: 150,
+      chained: false,
+      closing: false,
     })
     pointer('pointerdown', 250, 121, { shiftKey: true })
-    expect(onAddWallCommit).toHaveBeenCalledExactlyOnceWith(100, 100, 250, 120)
+    expect(onAddWallCommit).toHaveBeenLastCalledWith(100, 100, 250, 120)
+    expect(onDrawPreviewChange).toHaveBeenLastCalledWith({
+      start: { x: 250, y: 120 },
+      end: { x: 250, y: 120 },
+      lengthCm: 0,
+      chained: true,
+      closing: false,
+    })
+
+    // Continue polyline into a closed loop back to (100, 100).
+    pointer('pointerdown', 250, 260)
+    expect(onAddWallCommit).toHaveBeenLastCalledWith(250, 120, 250, 260)
+    pointer('pointerdown', 100, 260)
+    expect(onAddWallCommit).toHaveBeenLastCalledWith(250, 260, 100, 260)
+    pointer('pointermove', 106, 105)
+    expect(onDrawPreviewChange).toHaveBeenLastCalledWith({
+      start: { x: 100, y: 260 },
+      end: { x: 100, y: 100 },
+      lengthCm: 160,
+      chained: true,
+      closing: true,
+    })
+    pointer('pointerdown', 106, 105)
+    expect(onAddWallCommit).toHaveBeenLastCalledWith(100, 260, 100, 100)
     expect(onDrawPreviewChange).toHaveBeenLastCalledWith(null)
+
+    // Open polyline can be finished manually via right-click or finishWallDrawing().
+    pointer('pointerdown', 100, 100)
+    pointer('pointerdown', 240, 244)
+    expect(onAddWallCommit).toHaveBeenLastCalledWith(100, 100, 240, 240)
+    pointer('pointerdown', 240, 240, { button: 2 })
+    pointer('pointerup', 240, 240, { button: 2 })
+    expect(onDrawPreviewChange).toHaveBeenLastCalledWith(null)
+
+    // Rejected commits stop chaining without advancing.
+    onAddWallCommit.mockReturnValueOnce(false)
+    pointer('pointerdown', 120, 120)
+    pointer('pointerdown', 220, 120)
+    expect(onDrawPreviewChange).toHaveBeenLastCalledWith(null)
+  })
+
+  it('snaps 2D corner drags to orthogonal angles unless Shift is held', () => {
+    const onWallEditCommit = vi.fn()
+    const onWallSelectionChange = vi.fn()
+    const { vp, pointer, doc } = mount({ onWallEditCommit, onWallSelectionChange })
+    const wallId = doc.openings.find((o) => o.catalogId === 'door_single')?.wallId
+    vp.setSelection(null, null, null, wallId)
+
+    pointer('pointerdown', 0, 0)
+    pointer('pointermove', -40, 5)
+    expect(onWallSelectionChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ lengthCm: 540, angleDeg: 0, snapped: true, error: null }),
+    )
+    pointer('pointerup', -40, 5)
+    expect(onWallEditCommit).toHaveBeenLastCalledWith({
+      wallId,
+      corner: { id: expect.any(String), x: -40, y: 0 },
+    })
+
+    pointer('pointerdown', 0, 0)
+    pointer('pointermove', -40, 5, { shiftKey: true })
+    expect(onWallSelectionChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ snapped: false, error: null }),
+    )
+    pointer('pointerup', -40, 5, { shiftKey: true })
+    expect(onWallEditCommit).toHaveBeenLastCalledWith({
+      wallId,
+      corner: { id: expect.any(String), x: -40, y: 5 },
+    })
+  })
+
+  it('selects and edits walls and openings in 3D while preserving orbit drags', () => {
+    const onSelectWall = vi.fn()
+    const onSelectOpening = vi.fn()
+    const onWallEditCommit = vi.fn()
+    const onMoveOpeningCommit = vi.fn()
+    const onWallSelectionChange = vi.fn()
+    const { vp, pointer, doc } = mount({
+      onSelectWall,
+      onSelectOpening,
+      onWallEditCommit,
+      onMoveOpeningCommit,
+      onWallSelectionChange,
+    })
+    const door = doc.openings.find((o) => o.catalogId === 'door_single')
+    if (!door) throw new Error('missing door')
+    vp.setViewMode('3d')
+    vp.setWallCutawayMode('full')
+    frame()
+
+    // Dragging on a wall orbits the 3D camera instead of selecting the wall.
+    pointer('pointerdown', 320, 0, {}, 140)
+    pointer('pointermove', 380, 0, {}, 140)
+    pointer('pointerup', 380, 0, {}, 140)
+    expect(onSelectWall).not.toHaveBeenCalled()
+    frame()
+
+    // Clicking a 3D wall without dragging selects it and projects its A/B handles.
+    pointer('pointerdown', 320, 0, {}, 140)
+    pointer('pointerup', 320, 0, {}, 140)
+    expect(onSelectWall).toHaveBeenCalledWith(door.wallId)
+    expect(onWallSelectionChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ lengthCm: 500, error: null }),
+    )
+
+    // Dragging the selected wall's 3D handle A edits the corner with orthogonal snapping.
+    pointer('pointerdown', 0, 0, {}, 280)
+    pointer('pointermove', -40, 4, {}, 280)
+    pointer('pointerup', -40, 4, {}, 280)
+    expect(onWallEditCommit).toHaveBeenCalledExactlyOnceWith({
+      wallId: door.wallId,
+      corner: { id: expect.any(String), x: -40, y: 0 },
+    })
+
+    // Clicking a 3D door selects it, and dragging the selected door slides it along the wall.
+    pointer('pointerdown', 95, 0, {}, 100)
+    pointer('pointerup', 95, 0, {}, 100)
+    expect(onSelectOpening).toHaveBeenCalledWith(door.id)
+    pointer('pointerdown', 95, 0, {}, 105)
+    pointer('pointermove', 165, 0, {}, 105)
+    pointer('pointerup', 165, 0, {}, 105)
+    expect(onMoveOpeningCommit).toHaveBeenCalledWith(door.id, expect.closeTo(165, 0))
   })
 
   it('moves the rendered host and child together without editing the input document', () => {

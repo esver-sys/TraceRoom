@@ -53,7 +53,14 @@ export class TraceRoomViewport {
     const dom = this.renderer.domElement
     this.labels = new ViewportLabels(this.layers, this.camera, this.resolution, callbacks)
     this.plan = new PlanEditor(dom, this.layers, this.camera, callbacks, this.labels)
-    this.pointer = new ViewportPointer(dom, this.layers, this.camera, this.plan, callbacks)
+    this.pointer = new ViewportPointer(
+      dom,
+      this.layers,
+      this.camera,
+      this.plan,
+      this.labels,
+      callbacks,
+    )
     this.updateSize()
     this.pointer.bindEvents()
 
@@ -75,9 +82,10 @@ export class TraceRoomViewport {
     if (this.camera.mode === mode) return
     this.cancelWallInteraction()
     this.cancelOpeningInteraction()
+    this.plan.finishDrawChain()
     this.camera.setViewMode(mode)
-    this.layers.overlay.rebuild(this.layers.doc, mode)
     this.refreshView()
+    this.layers.overlay.rebuild(this.layers.doc, mode)
   }
 
   public rotateQuarter(deltaSteps: 1 | -1): void {
@@ -87,6 +95,7 @@ export class TraceRoomViewport {
   public setWallCutawayMode(mode: WallCutawayMode): void {
     this.layers.wallCutawayMode = mode
     this.layers.updateWallCutaway(this.camera.mode, this.camera.active.position)
+    this.labels.emitWallSelection()
   }
 
   public setTool(tool: InteractionTool): void {
@@ -118,6 +127,10 @@ export class TraceRoomViewport {
 
   public cancelOpeningInteraction(): void {
     this.plan.cancelOpeningInteraction()
+  }
+
+  public finishWallDrawing(): void {
+    this.plan.finishDrawChain()
   }
 
   public fitToScene(): void {

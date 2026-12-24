@@ -60,8 +60,8 @@ export function RightPanel() {
             <div className="rounded-lg border border-dashed border-[#D6CEBE] bg-white/60 p-4 text-center space-y-1.5">
               <div className="text-xs font-medium text-[#524C44]">未选中对象</div>
               <p className="text-[11px] text-[#8B8377] leading-relaxed">
-                在 2D 平面点击墙体可拖动墙身或调整两端角点。点击门窗可修改尺寸与开门方向。在 3D
-                白描画布中点击任意家具，即可在此精确调节参数化尺寸（cm）、标高、旋转角度与淡彩配色；也可按快捷键{' '}
+                在 2D 平面或 3D 白描画布中点击墙体、门窗或家具即可编辑参数：拖墙角支持 0°/45°/90°
+                吸附（按住 Shift 自由角度），已选墙角 A/B 与门窗可在 3D 中直接拖动，家具可按快捷键{' '}
                 <kbd className="rounded border border-[#D4CCB9] bg-[#F4EFE6] px-1">R</kbd> 旋转
                 90°。
               </p>

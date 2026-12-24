@@ -67,4 +67,24 @@ describe('Viewport layers', () => {
     expect(materialRelease).toHaveBeenCalledOnce()
     expect(release).toHaveBeenCalledOnce()
   })
+
+  it('syncs 3D wall selection overlay height when cutaway state changes and disposes old meshes', () => {
+    const scene = new ViewportScene(new Vector2(800, 600))
+    const doc = createBlankRoomDoc()
+    scene.build(doc, '3d')
+    const wall = doc.floorplan.walls[0]
+    if (!wall) throw new Error('missing wall')
+    scene.overlay.selectedWallId = wall.id
+    scene.wallCutawayMode = 'full'
+    scene.updateWallCutaway('3d', new Vector3(250, 500, 900))
+    const fullMesh = scene.overlay.group.children[0]?.children[0]
+    if (!(fullMesh instanceof Mesh)) throw new Error('missing 3D wall highlight')
+    const released = vi.fn()
+    fullMesh.geometry.addEventListener('dispose', released)
+    scene.wallCutawayMode = 'half'
+    scene.updateWallCutaway('3d', new Vector3(250, 500, 900))
+    expect(released).toHaveBeenCalledOnce()
+    expect(scene.walls.getWallDisplayHeight(wall.id, wall.height)).toBe(18)
+    scene.dispose()
+  })
 })

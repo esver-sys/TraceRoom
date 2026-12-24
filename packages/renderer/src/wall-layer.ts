@@ -9,7 +9,7 @@ import {
   getWallGeometry,
   polygonSignedArea,
 } from '@traceroom/core'
-import type { SceneDocument } from '@traceroom/schema'
+import type { Opening, SceneDocument } from '@traceroom/schema'
 import * as THREE from 'three'
 import {
   createThreeToneMaterial,
@@ -17,7 +17,8 @@ import {
   disposeObject3D,
 } from './materials.js'
 import { OpeningSymbols, PLAN2D_WALL_HEIGHT } from './opening-symbols.js'
-const CUTAWAY_HEIGHT = 18
+import { pickOpening } from './plan-interaction.js'
+export const CUTAWAY_HEIGHT = 18
 interface WallRenderEntry {
   geom: WallGeometry
   wallId: string
@@ -216,9 +217,12 @@ export class WallLayer {
         bevelEnabled: false,
       })
       extrudeGeom.translate(0, 0, -halfT)
-      fullGroup.add(
-        new THREE.Mesh(extrudeGeom, createThreeToneMaterial(wallColor, 1, false, backColor)),
+      const fullMesh = new THREE.Mesh(
+        extrudeGeom,
+        createThreeToneMaterial(wallColor, 1, false, backColor),
       )
+      fullMesh.userData.wallId = wall.id
+      fullGroup.add(fullMesh)
 
       const fullEdgeVerts: number[] = [
         segStart,
@@ -362,7 +366,9 @@ export class WallLayer {
         const spanLen = e - s
         const boxGeom = new THREE.BoxGeometry(spanLen, CUTAWAY_HEIGHT + 0.35, wall.thickness)
         boxGeom.translate(s + spanLen / 2, (CUTAWAY_HEIGHT - 0.35) / 2, 0)
-        cutawayGroup.add(new THREE.Mesh(boxGeom, createThreeToneMaterial(palette.wallTop, 1)))
+        const cutMesh = new THREE.Mesh(boxGeom, createThreeToneMaterial(palette.wallTop, 1))
+        cutMesh.userData.wallId = wall.id
+        cutawayGroup.add(cutMesh)
 
         const cutVerts: number[] = [
           s,
@@ -510,5 +516,71 @@ export class WallLayer {
         plan2dGroup,
       })
     }
+  }
+
+  public isWallCutaway(wallId: string): boolean {
+    const entry = this.entries.find((e) => e.wallId === wallId)
+    return Boolean(entry?.cutawayGroup.visible && !entry.fullGroup.visible)
+  }
+
+  public getWallDisplayHeight(wallId: string, fallbackHeight: number): number {
+    const entry = this.entries.find((e) => e.wallId === wallId)
+    if (!entry) return fallbackHeight
+    return this.isWallCutaway(wallId) ? CUTAWAY_HEIGHT : entry.geom.wall.height
+  }
+
+  public pick3D(
+    raycaster: THREE.Raycaster,
+    openings: readonly Opening[],
+    groundPoint: Vec2 | null,
+  ): { kind: 'opening' | 'wall'; id: string; distance: number } | null {
+    const visibleGroups: THREE.Object3D[] = []
+    const cutawayEntries: WallRenderEntry[] = []
+    for (const entry of this.entries) {
+      if (entry.fullGroup.visible) visibleGroups.push(entry.fullGroup)
+      else if (entry.cutawayGroup.visible) {
+        visibleGroups.push(entry.cutawayGroup)
+        cutawayEntries.push(entry)
+      }
+    }
+
+    let best: { kind: 'opening' | 'wall'; id: string; distance: number } | null = null
+    if (visibleGroups.length > 0) {
+      const hits = raycaster.intersectObjects(visibleGroups, true)
+      for (const hit of hits) {
+        const openingId = hit.object.userData.openingId
+        if (typeof openingId === 'string') {
+          best = { kind: 'opening', id: openingId, distance: hit.distance }
+          break
+        }
+        const wallId = hit.object.userData.wallId
+        if (typeof wallId === 'string') {
+          best = { kind: 'wall', id: wallId, distance: hit.distance }
+          break
+        }
+      }
+    }
+
+    if (groundPoint && cutawayEntries.length > 0) {
+      const cutawayIds = new Set(cutawayEntries.map((e) => e.wallId))
+      const cutawayDoors = openings.filter(
+        (op) => op.placementType === 'in_wall_floor' && cutawayIds.has(op.wallId),
+      )
+      const hitDoor = pickOpening(cutawayEntries, cutawayDoors, groundPoint, 1.5)
+      if (hitDoor) {
+        const distance = raycaster.ray.origin.distanceTo(
+          new THREE.Vector3(groundPoint.x, 0, groundPoint.y),
+        )
+        if (
+          !best ||
+          (best.kind === 'wall' && distance <= best.distance + 25) ||
+          distance < best.distance
+        ) {
+          best = { kind: 'opening', id: hitDoor.opening.id, distance }
+        }
+      }
+    }
+
+    return best
   }
 }

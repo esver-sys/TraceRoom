@@ -99,7 +99,8 @@ export function WallInspector({ wallId }: { wallId: string }) {
           />
         </div>
         <p className="text-[11px] leading-relaxed text-[#787066]">
-          输入长度时固定 A 点。拖动墙身平移，拖动 A 或 B 调整墙角。按 Esc 取消。
+          输入长度时固定 A 点。2D 可拖墙身平移，2D/3D 均可拖 A 或 B 调整墙角（默认 0°/45°/90°
+          吸附，按住 Shift 自由角度）。按 Esc 取消。
         </p>
       </div>
       <div className={card}>

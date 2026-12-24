@@ -65,6 +65,19 @@ export class ViewportScene {
   updateWallCutaway(mode: ViewMode, camPos: THREE.Vector3): void {
     if (!this.doc) return
     const is2dPlan = mode === '2d'
+    const trackedWallIds = new Set<string>()
+    if (this.overlay.selectedWallId) trackedWallIds.add(this.overlay.selectedWallId)
+    if (this.overlay.selectedOpeningId) {
+      const op = this.doc.openings.find((o) => o.id === this.overlay.selectedOpeningId)
+      if (op) trackedWallIds.add(op.wallId)
+    }
+    const prevVisibility = new Map<string, string>()
+    for (const id of trackedWallIds) {
+      const entry = this.walls.entries.find((e) => e.wallId === id)
+      if (entry) {
+        prevVisibility.set(id, `${entry.fullGroup.visible}:${entry.cutawayGroup.visible}`)
+      }
+    }
 
     this.floors.sunGroup.visible = !is2dPlan
 
@@ -119,6 +132,17 @@ export class ViewportScene {
         group.visible = !cutWallIds.has(item.host.wallId)
       } else {
         group.visible = true
+      }
+    }
+
+    if (!is2dPlan && trackedWallIds.size > 0) {
+      for (const id of trackedWallIds) {
+        const entry = this.walls.entries.find((e) => e.wallId === id)
+        if (!entry) continue
+        if (prevVisibility.get(id) !== `${entry.fullGroup.visible}:${entry.cutawayGroup.visible}`) {
+          this.overlay.rebuild(this.doc, mode)
+          break
+        }
       }
     }
   }

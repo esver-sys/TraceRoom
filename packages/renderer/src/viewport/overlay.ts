@@ -10,7 +10,7 @@ import {
 import type { Opening, SceneDocument } from '@traceroom/schema'
 import * as THREE from 'three'
 import { createWideEdges, createWideLineFromSegments, disposeObject3D } from '../materials.js'
-import type { WallLayer } from '../wall-layer.js'
+import { CUTAWAY_HEIGHT, type WallLayer } from '../wall-layer.js'
 import type { ItemLayer } from './item-layer.js'
 import type { InteractionTool, OpeningPreview, ViewMode } from './types.js'
 
@@ -20,6 +20,8 @@ export class OverlayLayer {
   selectedWallId: string | null = null
   wallPreview: SceneDocument | null = null
   wallError: string | null = null
+  wallAngleDeg: number | undefined = undefined
+  wallAngleSnapped: boolean | undefined = undefined
   selectedOpeningId: string | null = null
   openingPreview: OpeningPreview | null = null
   private openingOverlay: THREE.Group | null = null
@@ -28,6 +30,8 @@ export class OverlayLayer {
   highlightedAddedIds = new Set<string>()
   drawWallStart: Vec2 | null = null
   drawWallCurrent: Vec2 | null = null
+  drawChainOrigin: Vec2 | null = null
+  drawClosing = false
 
   constructor(
     private readonly resolution: THREE.Vector2,
@@ -44,35 +48,70 @@ export class OverlayLayer {
       previous?.opening.wallId === preview.opening.wallId &&
       previous.error === preview.error
     ) {
-      this.positionOpeningOverlay(this.openingOverlay, preview.opening, preview.cursor)
+      this.positionOpeningOverlay(this.openingOverlay, preview.opening, mode, preview.cursor)
       return previous.opening.offsetCm !== preview.opening.offsetCm
     }
     this.rebuild(doc, mode)
     return true
   }
 
-  private positionOpeningOverlay(group: THREE.Group, op: Opening, cursor?: Vec2): void {
+  private positionOpeningOverlay(
+    group: THREE.Group,
+    op: Opening,
+    mode: ViewMode,
+    cursor?: Vec2,
+  ): void {
+    const y = mode === '2d' ? 400 : 0
     const geom = this.walls.entries.find((entry) => entry.wallId === op.wallId)?.geom
     if (geom) {
       group.rotation.y = -Math.atan2(geom.tangent.y, geom.tangent.x)
       group.position.set(
         geom.start.x + geom.tangent.x * op.offsetCm,
-        400,
+        y,
         geom.start.y + geom.tangent.y * op.offsetCm,
       )
-    } else if (cursor) group.position.set(cursor.x, 400, cursor.y)
+    } else if (cursor) group.position.set(cursor.x, y, cursor.y)
   }
 
-  private drawOpeningOverlay(doc: SceneDocument, palette: ThemePalette): void {
+  private drawOpeningOverlay(doc: SceneDocument, palette: ThemePalette, mode: ViewMode): void {
     const preview = this.openingPreview
     const op = preview?.opening ?? doc.openings.find((o) => o.id === this.selectedOpeningId)
     if (!op) return
     const group = new THREE.Group()
     this.openingOverlay = group
-    this.positionOpeningOverlay(group, op, preview?.cursor)
+    this.positionOpeningOverlay(group, op, mode, preview?.cursor)
     const thickness =
       this.walls.entries.find((entry) => entry.wallId === op.wallId)?.geom.wall.thickness ?? 16
     const color = preview?.error ? '#C44938' : palette.selectionAccent
+
+    if (mode === '3d') {
+      const isCutaway = this.walls.isWallCutaway(op.wallId)
+      const boxH = isCutaway ? CUTAWAY_HEIGHT + 2 : op.height + 4
+      const boxY = isCutaway ? CUTAWAY_HEIGHT / 2 : op.sillHeight + op.height / 2
+      const fillGeom = new THREE.BoxGeometry(op.width + 2, Math.max(4, boxH - 1), thickness + 4)
+      fillGeom.translate(0, boxY, 0)
+      group.add(
+        new THREE.Mesh(
+          fillGeom,
+          new THREE.MeshBasicMaterial({
+            color,
+            transparent: true,
+            opacity: preview ? 0.24 : 0.14,
+            depthWrite: false,
+          }),
+        ),
+      )
+      const edgeGeom = new THREE.BoxGeometry(op.width + 4, boxH, thickness + 6)
+      edgeGeom.translate(0, boxY, 0)
+      group.add(createWideEdges(edgeGeom, color, 2.4, this.resolution, Boolean(preview)))
+      edgeGeom.dispose()
+      if (op.catalogId === 'door_single') {
+        this.walls.symbols.addDoorSwingArcLocal(group, { ...op, offsetCm: 0 }, thickness, palette)
+      }
+      this.group.add(group)
+      return
+    }
+
     if (preview) {
       const backing = new THREE.BoxGeometry(op.width, 0.1, thickness)
       group.add(new THREE.Mesh(backing, new THREE.MeshBasicMaterial({ color: palette.background })))
@@ -98,10 +137,8 @@ export class OverlayLayer {
     this.openingOverlay = null
     if (!doc) return
     const palette = getThemePalette(doc.meta.theme)
-    if (mode === '2d') {
-      this.drawWallOverlay(this.wallPreview ?? doc, palette)
-      this.drawOpeningOverlay(doc, palette)
-    }
+    this.drawWallOverlay(this.wallPreview ?? doc, palette, mode)
+    this.drawOpeningOverlay(doc, palette, mode)
     if (this.selectedItemId) {
       const entry = this.items.entries.get(this.selectedItemId)
       if (entry) {
@@ -183,6 +220,7 @@ export class OverlayLayer {
     }
 
     if (this.tool === 'draw_wall' && this.drawWallStart && this.drawWallCurrent) {
+      const lineColor = this.drawClosing ? palette.diffAdded : palette.selectionAccent
       const verts = [
         this.drawWallStart.x,
         4,
@@ -191,13 +229,49 @@ export class OverlayLayer {
         4,
         this.drawWallCurrent.y,
       ]
-      this.group.add(
-        createWideLineFromSegments(verts, palette.selectionAccent, 2.6, this.resolution, true),
-      )
+      this.group.add(createWideLineFromSegments(verts, lineColor, 2.6, this.resolution, true))
+      if (this.drawChainOrigin && this.drawClosing) {
+        const ox = this.drawChainOrigin.x
+        const oy = this.drawChainOrigin.y
+        const r = 10
+        this.group.add(
+          createWideLineFromSegments(
+            [
+              ox - r,
+              5,
+              oy - r,
+              ox + r,
+              5,
+              oy - r,
+              ox + r,
+              5,
+              oy - r,
+              ox + r,
+              5,
+              oy + r,
+              ox + r,
+              5,
+              oy + r,
+              ox - r,
+              5,
+              oy + r,
+              ox - r,
+              5,
+              oy + r,
+              ox - r,
+              5,
+              oy - r,
+            ],
+            palette.diffAdded,
+            2.4,
+            this.resolution,
+          ),
+        )
+      }
     }
   }
 
-  private drawWallOverlay(doc: SceneDocument, palette: ThemePalette): void {
+  private drawWallOverlay(doc: SceneDocument, palette: ThemePalette, mode: ViewMode): void {
     const id = typeof this.tool === 'object' ? this.tool.wallId : this.selectedWallId
     if (!id) return
     // Keep the original plan visible for reference. Preview only affected edges
@@ -211,11 +285,38 @@ export class OverlayLayer {
       if (!selected && old && dist(old.start, g.start) < EPSILON && dist(old.end, g.end) < EPSILON)
         continue
       const group = new THREE.Group()
-      group.position.set(g.start.x, 350, g.start.y)
       group.rotation.y = -Math.atan2(g.tangent.y, g.tangent.x)
       const d = w.thickness / 2
       const l = g.length
       const color = this.wallError ? '#C44938' : palette.selectionAccent
+
+      if (mode === '3d') {
+        const displayH = this.walls.getWallDisplayHeight(w.id, w.height)
+        group.position.set(g.start.x, 0, g.start.y)
+        const fillGeom = new THREE.BoxGeometry(l + 1, displayH + 1, w.thickness + 2)
+        fillGeom.translate(l / 2, displayH / 2, 0)
+        group.add(
+          new THREE.Mesh(
+            fillGeom,
+            new THREE.MeshBasicMaterial({
+              color,
+              transparent: true,
+              opacity: selected ? 0.14 : 0.08,
+              depthWrite: false,
+            }),
+          ),
+        )
+        const edgeGeom = new THREE.BoxGeometry(l + 2, displayH + 2, w.thickness + 3)
+        edgeGeom.translate(l / 2, displayH / 2, 0)
+        group.add(
+          createWideEdges(edgeGeom, color, selected ? 2.4 : 1.6, this.resolution, !selected),
+        )
+        edgeGeom.dispose()
+        this.group.add(group)
+        continue
+      }
+
+      group.position.set(g.start.x, 350, g.start.y)
       const slab = new THREE.BoxGeometry(l, 0.2, w.thickness)
       slab.translate(l / 2, 0, 0)
       group.add(

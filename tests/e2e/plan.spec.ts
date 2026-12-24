@@ -114,3 +114,103 @@ test('门扇优先于墙身，修改铰链与开门方向后禁止穿过门洞�
   await expect(hinge).toHaveAttribute('aria-pressed', 'true')
   await expect(swing).toHaveAttribute('aria-pressed', 'true')
 })
+
+test('2D 拖墙角默认 0°/45°/90° 正交吸附，按住 Shift 可自由角度调整', async ({ page }) => {
+  const plan = await openPlan(page)
+  await plan.click(310, 0)
+  const length = page.getByLabel('长度 A → B')
+  await expect(length).toHaveValue('520')
+
+  // 带轻微纵向偏移拖动左端点，应自动吸附为 0° 水平（长度精确 560 cm，不产生微斜墙）
+  await plan.drag(0, 0, -40, 5)
+  await expect.poll(async () => Number(await length.inputValue())).toBeCloseTo(560, 0)
+
+  // 撤销后按住 Shift 拖动同一轨迹，解除吸附应允许产生倾斜墙体（长度 > 560 cm）
+  await page.keyboard.press('Control+z')
+  await expect(length).toHaveValue('520')
+  await page.keyboard.down('Shift')
+  await plan.drag(0, 0, -40, 8)
+  await page.keyboard.up('Shift')
+  await expect.poll(async () => Number(await length.inputValue())).toBeGreaterThan(560)
+})
+
+test('2D 连续折线画墙可自动闭合识别新房间，开放折线可按 Enter 结束', async ({ page }) => {
+  const plan = await openPlan(page)
+  await page.getByRole('button', { name: '绘制墙体' }).click()
+
+  // 在南侧空地连续点击四段画出一个闭合新房间，回到起点自动结束折线
+  await plan.click(540, 490)
+  await plan.click(780, 490)
+  await expect(page.getByText(/连续画墙/)).toBeVisible()
+  await plan.click(780, 620)
+  await plan.click(540, 620)
+  await plan.hover(540, 490)
+  await expect(page.getByText(/点击闭合空间/)).toBeVisible()
+  await plan.click(540, 490)
+
+  await expect(page.getByText(/连续画墙/)).not.toBeVisible()
+  await page.getByRole('button', { name: '房间', exact: true }).click()
+  await expect(page.getByText('已识别闭合空间 (3)')).toBeVisible()
+
+  // 开放折线按 Enter 结束当前折线
+  await plan.click(100, 520)
+  await plan.click(260, 520)
+  await expect(page.getByText(/连续画墙/)).toBeVisible()
+  await page.keyboard.press('Enter')
+  await expect(page.getByText(/连续画墙/)).not.toBeVisible()
+})
+
+test('3D 视图支持点选并编辑墙体和门窗，且切换 2D/3D 保留选中状态', async ({ page }) => {
+  await page.getByLabel('墙体剖切模式').selectOption('full')
+  const plan = await openPlan(page)
+  await plan.click(310, 0)
+  await expect(page.getByText('墙体尺寸（cm）')).toBeVisible()
+
+  // 切回 3D 后保留墙体选中并显示 3D 端点 A/B
+  await page.keyboard.press('3')
+  await expect(page.getByText('墙体尺寸（cm）')).toBeVisible()
+  const handleA = page.getByText('A', { exact: true })
+  const handleB = page.getByText('B', { exact: true })
+  await expect(handleA).toBeVisible()
+  await expect(handleB).toBeVisible()
+  const boxA = await handleA.boundingBox()
+  const boxB = await handleB.boundingBox()
+  if (!boxA || !boxB) throw new Error('Missing 3D wall handles')
+  const ax = boxA.x + boxA.width / 2
+  const ay = boxA.y + boxA.height / 2
+  const bx = boxB.x + boxB.width / 2
+  const by = boxB.y + boxB.height / 2
+
+  // 取消选中后，直接在 3D 画布上点击该墙体应重新选中，并支持编辑厚度与拖动 3D 端点 A
+  await page.keyboard.press('Escape')
+  await expect(page.getByText('未选中对象')).toBeVisible()
+  const wallClickX = ax + (bx - ax) * 0.65
+  const wallClickY = ay + (by - ay) * 0.65 + 75
+  await page.mouse.click(wallClickX, wallClickY)
+  await expect(page.getByText('墙体尺寸（cm）')).toBeVisible()
+  const thickness = page.getByLabel('厚度', { exact: true })
+  await thickness.fill('22')
+  await thickness.press('Enter')
+  await expect(thickness).toHaveValue('22')
+
+  const length = page.getByLabel('长度 A → B')
+  await page.mouse.move(ax, ay)
+  await page.mouse.down()
+  await page.mouse.move(ax - 32, ay - 9, { steps: 3 })
+  await page.mouse.up()
+  await expect.poll(async () => Number(await length.inputValue())).toBeGreaterThan(525)
+  await page.keyboard.press('Control+z')
+  await expect(length).toHaveValue('520')
+
+  // 在 3D 画布上直接点击北墙单开门门扇中部，打开门窗属性面板并修改宽度与撤销
+  const doorClickX = ax + (bx - ax) * 0.165
+  const doorClickY = ay + (by - ay) * 0.165 + 125
+  await page.mouse.click(doorClickX, doorClickY)
+  await expect(page.getByRole('heading', { name: '单开平开门' })).toBeVisible()
+  const width = page.getByLabel('宽度', { exact: true })
+  await width.fill('100')
+  await width.press('Enter')
+  await expect(width).toHaveValue('100')
+  await page.keyboard.press('Control+z')
+  await expect(width).toHaveValue('90')
+})

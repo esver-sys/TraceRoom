@@ -1,6 +1,12 @@
 import { TraceRoomEngine, createBlankRoomDoc, getWallGeometry } from '@traceroom/core'
 import { describe, expect, it } from 'vitest'
-import { nearestWall, pickOpening, wallDragInput } from '../../src/plan-interaction.js'
+import {
+  nearestWall,
+  pickOpening,
+  snapDrawAngle,
+  wallDragInput,
+  wallDragInputWithMeta,
+} from '../../src/plan-interaction.js'
 
 function plan() {
   const doc = createBlankRoomDoc()
@@ -43,6 +49,65 @@ describe('Plan interaction without a browser', () => {
       ...g.start,
       x: 30,
       y: 40,
+    })
+  })
+
+  it('snaps dragged corners to 0/45/90 degrees along adjacent walls and supports Shift free angle', () => {
+    const { walls } = plan()
+    const north = walls.find((w) => w.geom.start.y === 0 && w.geom.end.y === 0)?.geom
+    if (!north) throw new Error('missing north wall')
+    const startCorner = north.start.x === 0 ? north.start : north.end
+
+    // Slight vertical hand tremor while stretching horizontally stays strictly 0 deg.
+    const horiz = wallDragInputWithMeta(north, startCorner, { x: -40, y: 5.5 }, startCorner, {
+      walls,
+    })
+    expect(horiz.snapped).toBe(true)
+    expect(horiz.angleDeg).toBe(0)
+    expect(horiz.input.corner).toEqual({ id: startCorner.id, x: -40, y: 0 })
+
+    // Slight horizontal tremor while extending along the adjacent vertical wall snaps to x=0.
+    const vert = wallDragInputWithMeta(north, startCorner, { x: 4.5, y: -45 }, startCorner, {
+      walls,
+    })
+    expect(vert.snapped).toBe(true)
+    expect(vert.input.corner).toEqual({ id: startCorner.id, x: 0, y: -45 })
+
+    // Shift disables angle snapping for deliberate free angles.
+    const free = wallDragInputWithMeta(north, startCorner, { x: -40, y: 5.5 }, startCorner, {
+      walls,
+      freeAngle: true,
+    })
+    expect(free.snapped).toBe(false)
+    expect(free.input.corner).toEqual({ id: startCorner.id, x: -40, y: 5.5 })
+
+    // Near-45-degree drag on an isolated wall snaps to an exact 45-degree diagonal.
+    const isolated = new TraceRoomEngine()
+    const { wallId } = isolated.addWall(0, 0, 200, 0)
+    const g = getWallGeometry(isolated.getDocument(), wallId)
+    if (!g) throw new Error('missing wall')
+    const diag = wallDragInputWithMeta(g, g.start, { x: 50, y: 148 }, g.start)
+    expect(diag.snapped).toBe(true)
+    expect(diag.angleDeg).toBe(135)
+    expect(diag.input.corner).toEqual({ id: g.start.id, x: 51, y: 149 })
+  })
+
+  it('snaps drawn walls to 0/45/90 degrees and honours freeAngle', () => {
+    expect(snapDrawAngle({ x: 100, y: 100 }, { x: 250, y: 121 }, false)).toEqual({
+      x: 250,
+      y: 100,
+    })
+    expect(snapDrawAngle({ x: 100, y: 100 }, { x: 112, y: 260 }, false)).toEqual({
+      x: 100,
+      y: 260,
+    })
+    expect(snapDrawAngle({ x: 100, y: 100 }, { x: 242, y: 248 }, false)).toEqual({
+      x: 250,
+      y: 250,
+    })
+    expect(snapDrawAngle({ x: 100, y: 100 }, { x: 242, y: 248 }, true)).toEqual({
+      x: 240,
+      y: 250,
     })
   })
 })

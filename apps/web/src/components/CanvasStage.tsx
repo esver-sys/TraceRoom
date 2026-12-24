@@ -105,8 +105,10 @@ export function CanvasStage({ ref }: CanvasStageProps) {
         try {
           s.engine.addWall(x1, y1, x2, y2)
           s.showToast('已绘制新墙体并自动更新闭合空间')
+          return true
         } catch (err) {
           s.showToast(err instanceof Error ? err.message : '绘制墙体失败')
+          return false
         }
       },
       onRoomLabelsChange: (labels) => setRoomLabels(labels),
@@ -173,6 +175,11 @@ export function CanvasStage({ ref }: CanvasStageProps) {
           e.preventDefault()
           if (!e.repeat) useStudioStore.getState().duplicateSelectedItem()
         }
+        return
+      }
+      if (e.key === 'Enter' && useStudioStore.getState().tool === 'draw_wall') {
+        e.preventDefault()
+        viewportRef.current?.finishWallDrawing()
         return
       }
       if (e.key === 'Escape') {
@@ -282,6 +289,11 @@ export function CanvasStage({ ref }: CanvasStageProps) {
             className="absolute -translate-x-1/2 -translate-y-1/2 rounded bg-[#2B6251] px-2 py-1 text-white font-mono text-xs shadow-sm whitespace-nowrap"
           >
             {wallSelection.lengthCm} cm
+            {wallSelection.angleDeg !== undefined && (
+              <span className="ml-1.5 opacity-90">
+                · {wallSelection.angleDeg}°{wallSelection.snapped ? ' 吸附' : ''}
+              </span>
+            )}
           </div>
           {wallSelection.error && (
             <div className="inline-block mt-3 rounded-lg border border-[#C44938] bg-white/95 px-3 py-2 text-xs text-[#A83838]">
@@ -293,8 +305,18 @@ export function CanvasStage({ ref }: CanvasStageProps) {
 
       {/* Live Wall Draw Length HUD */}
       {drawPreview && (
-        <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-full border border-[#3D7A68] bg-white/95 px-3 py-1 text-xs font-mono font-medium text-[#2B6251] shadow-xs">
-          墙体长度：{drawPreview.lengthCm} cm（按住 Shift 自由角度 / Esc 取消）
+        <div
+          className={`pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-full border bg-white/95 px-3 py-1 text-xs font-mono font-medium shadow-xs ${
+            drawPreview.closing
+              ? 'border-[#2F6F5B] text-[#225846]'
+              : 'border-[#3D7A68] text-[#2B6251]'
+          }`}
+        >
+          {drawPreview.closing
+            ? `点击闭合空间 · 墙体长度：${drawPreview.lengthCm} cm（Esc 退出）`
+            : drawPreview.chained
+              ? `连续画墙 · 长度：${drawPreview.lengthCm} cm（双击终点 / 右键 / Enter 结束 · Shift 自由角度）`
+              : `墙体长度：${drawPreview.lengthCm} cm（0°/45°/90° 吸附 · 按住 Shift 自由角度 / Esc 取消）`}
         </div>
       )}
 
@@ -328,8 +350,10 @@ export function CanvasStage({ ref }: CanvasStageProps) {
         </div>
 
         <span className="hidden md:inline-block rounded-md border border-[#DED7C8]/80 bg-[#FBF9F4]/85 px-2.5 py-1 text-[11px] text-[#7A7368]">
-          {viewMode === '2d' ? '拖动墙体、门窗或家具' : '左键拖家具 / 拖空白 3D 旋转'} · 右键/Alt
-          平移 · 滚轮缩放 · R 旋转 · 2/3 切换 2D/3D
+          {viewMode === '2d'
+            ? '拖动墙体、门窗或家具 · 角点 0°/45°/90° 吸附（Shift 自由）'
+            : '左键拖家具 / 点选墙体门窗 / 拖空白 3D 旋转'}{' '}
+          · 右键/Alt 平移 · 滚轮缩放 · R 旋转 · 2/3 切换 2D/3D
         </span>
       </div>
     </div>
