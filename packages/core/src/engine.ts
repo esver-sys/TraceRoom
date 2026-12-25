@@ -4,11 +4,13 @@ import type {
   BomSummary,
   CreateRectRoomInput,
   CreateVariantInput,
+  DetachWallEndInput,
   MergeVariantRoomInput,
   ModifyItemInput,
   ModifyOpeningInput,
   ModifyWallGroupInput,
   ModifyWallInput,
+  MoveSelectionInput,
   Opening,
   PlaceAgainstWallInput,
   PlaceAtPositionInput,
@@ -34,6 +36,7 @@ import {
 } from './engine/history.js'
 import * as items from './engine/items.js'
 import * as openings from './engine/openings.js'
+import { previewSelectionMove } from './engine/selection.js'
 import * as variants from './engine/variants.js'
 import { exportSceneToSvg } from './svg.js'
 import { validateLayout } from './validator.js'
@@ -190,7 +193,11 @@ export class TraceRoomEngine {
     y1: number,
     x2: number,
     y2: number,
-    options?: { thickness?: number | undefined; isStructural?: boolean | undefined },
+    options?: {
+      thickness?: number | undefined
+      isStructural?: boolean | undefined
+      precise?: boolean
+    },
   ): { wallId: string } {
     return this.apply(floorplan.addWall(this.doc, x1, y1, x2, y2, options))
   }
@@ -201,6 +208,15 @@ export class TraceRoomEngine {
 
   public modifyWalls(rawInput: ModifyWallGroupInput): void {
     this.apply(floorplan.modifyWalls(this.doc, rawInput))
+  }
+
+  public moveSelection(input: MoveSelectionInput): void {
+    const { next } = previewSelectionMove(this.doc, input)
+    if (next !== this.doc) this.apply({ next, label: '移动所选对象', value: undefined })
+  }
+
+  public detachWallEnd(input: DetachWallEndInput): void {
+    this.apply(floorplan.detachWallEnd(this.doc, input))
   }
 
   public removeWall(wallId: string): boolean {

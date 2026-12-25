@@ -22,6 +22,20 @@ export interface WallGeometry {
   backNormal: Vec2
 }
 
+export function classifyWallDirection(
+  inwardX: number,
+  inwardY: number,
+): 'N' | 'S' | 'E' | 'W' | 'DIAGONAL' {
+  // If inward normal points South (+Y), the wall sits on the North side of the room
+  if (Math.abs(inwardY) >= 0.85) {
+    return inwardY > 0 ? 'N' : 'S'
+  }
+  if (Math.abs(inwardX) >= 0.85) {
+    return inwardX > 0 ? 'W' : 'E'
+  }
+  return 'DIAGONAL'
+}
+
 export function getCornerMap(doc: SceneDocument): Map<string, Corner> {
   return new Map(doc.floorplan.corners.map((c) => [c.id, c]))
 }
@@ -124,6 +138,37 @@ export function getRoomWalls(doc: SceneDocument, room: RoomMeta): Wall[] {
   return doc.floorplan.walls.filter((w) => pairSet.has(`${w.startId}|${w.endId}`))
 }
 
+// Insert one shared vertex for each crossing before splitting any wall.
+// T junctions and collinear overlaps already have endpoints to cut at.
+function insertCrossings(doc: SceneDocument, corners: Corner[], cornerMap: Map<string, Corner>) {
+  const segments = doc.floorplan.walls.flatMap((w) => {
+    const a = cornerMap.get(w.startId)
+    const b = cornerMap.get(w.endId)
+    return a && b ? [{ a, b, dx: b.x - a.x, dy: b.y - a.y }] : []
+  })
+  let serial = 1
+  for (const [i, s] of segments.entries()) {
+    for (let j = 0; j < i; j++) {
+      const r = segments[j]
+      if (!r || s.a === r.a || s.b === r.b || s.a === r.b || s.b === r.a) continue
+      const det = s.dx * r.dy - s.dy * r.dx
+      if (Math.abs(det) < EPSILON) continue
+      const dx = r.a.x - s.a.x
+      const dy = r.a.y - s.a.y
+      const t = (dx * r.dy - dy * r.dx) / det
+      const u = (dx * s.dy - dy * s.dx) / det
+      if (t <= 0 || t >= 1 || u <= 0 || u >= 1) continue
+      const p = { x: quantize(s.a.x + t * s.dx), y: quantize(s.a.y + t * s.dy) }
+      // Use the existing split tolerance near a vertex and at multi-way junctions.
+      if (corners.some((c) => dist(c, p) < 2)) continue
+      while (cornerMap.has(`c${serial}`)) serial++
+      const corner = { id: `c${serial++}`, ...p }
+      corners.push(corner)
+      cornerMap.set(corner.id, corner)
+    }
+  }
+}
+
 function splitWalls(doc: SceneDocument, corners: Corner[], cornerMap: Map<string, Corner>) {
   // 1. Split walls if another corner lies strictly on the interior of a wall (T-junction)
   const walls: Wall[] = []
@@ -147,6 +192,7 @@ function splitWalls(doc: SceneDocument, corners: Corner[], cornerMap: Map<string
     reversed: boolean
   }
   const replacements = new Map<string, Piece[]>()
+  const wallMap = new Map<string, string[]>()
   for (const wall of doc.floorplan.walls) {
     const a = cornerMap.get(wall.startId)
     const b = cornerMap.get(wall.endId)
@@ -157,14 +203,16 @@ function splitWalls(doc: SceneDocument, corners: Corner[], cornerMap: Map<string
       if (c === a || c === b) continue
       const { distance, t } = pointToSegmentDistance(c, a, b)
       const along = t * length
-      if (distance < 1.5 && along >= 2 && length - along >= 2) hits.push({ id: c.id, along })
+      if (distance < 0.5 && along >= 2 && length - along >= 2) hits.push({ id: c.id, along })
     }
     hits.sort((u, v) => u.along - v.along)
     hits.push({ id: b.id, along: length })
     const pieces: Piece[] = []
+    let hasOwnSegment = false
     let startId = a.id
     let start = 0
     for (const hit of hits) {
+      if (hit.along - start < EPSILON) continue
       const endId = hit.id
       const key = [startId, endId].sort().join('|')
       let segment = seen.get(key)
@@ -174,12 +222,13 @@ function splitWalls(doc: SceneDocument, corners: Corner[], cornerMap: Map<string
             ? wall
             : {
                 ...wall,
-                id: startId === a.id ? wall.id : nextSplitId(wall.id),
+                id: hasOwnSegment ? nextSplitId(wall.id) : wall.id,
                 startId,
                 endId,
                 frontSurface: { ...wall.frontSurface },
                 backSurface: { ...wall.backSurface },
               }
+        hasOwnSegment = true
         seen.set(key, segment)
         walls.push(segment)
       }
@@ -187,6 +236,10 @@ function splitWalls(doc: SceneDocument, corners: Corner[], cornerMap: Map<string
       startId = endId
       start = hit.along
     }
+    wallMap.set(
+      wall.id,
+      pieces.map((p) => p.wall.id),
+    )
     if (pieces.length > 1 || pieces[0]?.wall.id !== wall.id) replacements.set(wall.id, pieces)
   }
 
@@ -245,14 +298,17 @@ function splitWalls(doc: SceneDocument, corners: Corner[], cornerMap: Map<string
     return item
   })
 
-  return { walls, openings, items }
+  return { walls, openings, items, wallMap }
 }
 
 /**
- * Clean up topology (split T-junctions, deduplicate walls) and detect all minimal closed room cycles.
- * Preserves existing RoomMeta names/roles/colors whenever a detected polygon matches a prior room.
+ * Clean up topology (split T and X junctions, deduplicate walls) and detect all minimal closed room cycles.
+ * Also returns the ordered map from each input wall ID to its resulting segment IDs.
  */
-export function detectRoomsAndReconcile(doc: SceneDocument): SceneDocument {
+export function reconcileFloorplan(doc: SceneDocument): {
+  doc: SceneDocument
+  wallMap: Map<string, string[]>
+} {
   const corners = doc.floorplan.corners.map((c) => ({
     ...c,
     x: quantize(c.x, 0.1),
@@ -260,7 +316,14 @@ export function detectRoomsAndReconcile(doc: SceneDocument): SceneDocument {
   }))
   const cornerMap = new Map(corners.map((c) => [c.id, c]))
 
-  const { walls, openings, items } = splitWalls(doc, corners, cornerMap)
+  insertCrossings(doc, corners, cornerMap)
+  const { walls, openings, items, wallMap } = splitWalls(doc, corners, cornerMap)
+  const usedCornerIds = new Set<string>()
+  for (const w of walls) {
+    usedCornerIds.add(w.startId)
+    usedCornerIds.add(w.endId)
+  }
+  const activeCorners = corners.filter((c) => usedCornerIds.has(c.id))
 
   // 2. Build planar half-edge adjacency sorted CCW by angle
   interface HalfEdgeKey {
@@ -409,15 +472,26 @@ export function detectRoomsAndReconcile(doc: SceneDocument): SceneDocument {
   }
 
   return {
-    ...doc,
-    openings,
-    items,
-    floorplan: {
-      corners,
-      walls,
-      rooms: nextRooms,
+    doc: {
+      ...doc,
+      openings,
+      items,
+      floorplan: {
+        corners: activeCorners,
+        walls,
+        rooms: nextRooms,
+      },
     },
+    wallMap,
   }
+}
+
+/**
+ * Clean up topology (split T and X junctions, deduplicate walls) and detect all minimal closed room cycles.
+ * Preserves existing RoomMeta names/roles/colors whenever a detected polygon matches a prior room.
+ */
+export function detectRoomsAndReconcile(doc: SceneDocument): SceneDocument {
+  return reconcileFloorplan(doc).doc
 }
 
 /**

@@ -18,6 +18,7 @@ import { useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { useStudioStore } from '../store/use-studio-store.js'
 
 import { openingMeasurements } from './OpeningInspector.js'
+import { MeasurementLabels, useMeasurements } from './SelectionMeasurements.js'
 
 export interface CanvasStageHandle {
   rotateQuarter: (dir: 1 | -1) => void
@@ -70,6 +71,8 @@ export function CanvasStage({ ref }: CanvasStageProps) {
     redo,
   } = useStudioStore()
 
+  const live = useMeasurements((s) => s.projection?.values)
+  const [fixedLength, setFixedLength] = useState<number | null>(null)
   const measurements = openingPreview?.opening.wallId
     ? openingMeasurements(doc, openingPreview.opening)
     : null
@@ -92,10 +95,19 @@ export function CanvasStage({ ref }: CanvasStageProps) {
       onSelectBox: (ids, additive) => useStudioStore.getState().selectBox(ids, additive),
       onSelectWall: (id, options) => useStudioStore.getState().selectWall(id, options),
       onWallSelectionChange: setWallSelection,
+      onMeasurementsChange: (projection) => useMeasurements.setState({ projection }),
+      onMoveSelectionCommit: (input) => {
+        const s = useStudioStore.getState()
+        try {
+          s.commitSelectionMove(input)
+        } catch (err) {
+          s.showToast(err instanceof Error ? err.message : '移动所选对象失败')
+        }
+      },
       onWallEditCommit: (input) => {
         const s = useStudioStore.getState()
         try {
-          s.engine.modifyWall(input)
+          s.commitWallEdit(input)
         } catch (err) {
           s.showToast(err instanceof Error ? err.message : '墙体编辑失败')
         }
@@ -103,7 +115,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
       onWallGroupEditCommit: (input) => {
         const s = useStudioStore.getState()
         try {
-          s.engine.modifyWalls(input)
+          s.commitWallGroupEdit(input)
         } catch (err) {
           s.showToast(err instanceof Error ? err.message : '墙体编辑失败')
         }
@@ -182,10 +194,10 @@ export function CanvasStage({ ref }: CanvasStageProps) {
         useStudioStore.getState().setMeasureProjection(m)
       },
       onCancelTool: () => useStudioStore.getState().setTool('select'),
-      onAddWallCommit: (x1, y1, x2, y2) => {
+      onAddWallCommit: (x1, y1, x2, y2, precise = false) => {
         const s = useStudioStore.getState()
         try {
-          s.engine.addWall(x1, y1, x2, y2)
+          s.engine.addWall(x1, y1, x2, y2, { precise })
           s.showToast('已绘制新墙体并自动更新闭合空间')
           return true
         } catch (err) {
@@ -201,6 +213,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
     vp.setDocument(useStudioStore.getState().doc, true)
     return () => {
       vp.dispose()
+      useMeasurements.setState({ projection: null })
       viewportRef.current = null
     }
   }, [])
@@ -220,6 +233,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
 
   useEffect(() => {
     viewportRef.current?.setTool(tool)
+    if (tool !== 'draw_wall') setFixedLength(null)
   }, [tool])
 
   useEffect(() => {
@@ -236,6 +250,10 @@ export function CanvasStage({ ref }: CanvasStageProps) {
   useEffect(() => {
     viewportRef.current?.setHighlightedAddedItems(highlightedAddedIds)
   }, [highlightedAddedIds])
+
+  useEffect(() => {
+    viewportRef.current?.setDrawLength(fixedLength)
+  }, [fixedLength])
 
   // Global studio keyboard shortcuts
   useEffect(() => {
@@ -270,11 +288,12 @@ export function CanvasStage({ ref }: CanvasStageProps) {
       if (e.key === 'Escape') {
         const cancelledItem = viewportRef.current?.cancelItemInteraction() ?? false
         const cancelledOpening = viewportRef.current?.cancelOpeningInteraction() ?? false
-        viewportRef.current?.cancelWallInteraction()
+        const cancelledWall = viewportRef.current?.cancelWallInteraction()
         viewportRef.current?.clearMeasurement()
         const hadActiveTool = useStudioStore.getState().tool !== 'select'
         setTool('select')
-        if (!cancelledItem && !cancelledOpening && !hadActiveTool) setSelectedItemId(null)
+        if (!cancelledItem && !cancelledOpening && !cancelledWall && !hadActiveTool)
+          setSelectedItemId(null)
         return
       }
       if (e.key === '[') {
@@ -403,26 +422,27 @@ export function CanvasStage({ ref }: CanvasStageProps) {
           aria-label="实时净距标尺"
           className="pointer-events-none absolute inset-0 overflow-hidden"
         >
-          {clearanceLabels.map((lbl) => (
-            <div
-              key={lbl.direction}
-              style={{
-                left: `${lbl.screenX}px`,
-                top: `${lbl.screenY}px`,
-                transform: 'translate(-50%, -50%)',
-              }}
-              className={`absolute rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums whitespace-nowrap shadow-xs border ${
-                lbl.tight
-                  ? 'border-[#D9A75A] bg-[#FFF8EB]/95 text-[#9C6112]'
-                  : 'border-[#9DC6B6] bg-white/95 text-[#24654F]'
-              }`}
-            >
-              {lbl.distanceCm} cm
-            </div>
-          ))}
+          {clearanceLabels
+            .filter((lbl) => !live?.item?.room || lbl.targetKind !== 'wall')
+            .map((lbl) => (
+              <div
+                key={lbl.direction}
+                style={{
+                  left: `${lbl.screenX}px`,
+                  top: `${lbl.screenY}px`,
+                  transform: 'translate(-50%, -50%)',
+                }}
+                className={`absolute rounded-sm px-1 py-0.5 text-[11px] font-semibold tabular-nums whitespace-nowrap ${
+                  lbl.tight ? 'bg-[#FFF8EB]/95 text-[#9C6112]' : 'bg-white/90 text-[#24654F]'
+                }`}
+              >
+                {lbl.distanceCm} cm
+              </div>
+            ))}
         </div>
       )}
 
+      <MeasurementLabels />
       {/* Opening placement / drag HUD */}
       {(isOpeningPlacementTool(tool) || openingPreview) && (
         <div
@@ -527,6 +547,14 @@ export function CanvasStage({ ref }: CanvasStageProps) {
 
       {wallSelection && (
         <div className="pointer-events-none absolute inset-0 text-center">
+          {wallSelection.corners?.map(({ id, pos }) => (
+            <span
+              key={id}
+              aria-label={`拖动墙角 ${id}`}
+              style={{ left: pos.x, top: pos.y }}
+              className="absolute size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-[3px] border-[#347862] bg-white shadow-sm"
+            />
+          ))}
           {wallSelection.start &&
             wallSelection.end &&
             (
@@ -559,20 +587,15 @@ export function CanvasStage({ ref }: CanvasStageProps) {
               ↕ 墙高 {wallSelection.heightHandle.heightCm} cm
             </span>
           )}
-          <div
-            style={{ left: wallSelection.label.x, top: wallSelection.label.y }}
-            className="absolute -translate-x-1/2 -translate-y-1/2 rounded bg-[#2B6251] px-2 py-1 text-white font-mono text-xs shadow-sm whitespace-nowrap"
-          >
-            {(wallSelection.segmentCount ?? 1) > 1 && (
-              <span className="mr-1.5 opacity-90">{wallSelection.segmentCount} 段 ·</span>
-            )}
-            {wallSelection.lengthCm} cm
-            {wallSelection.angleDeg !== undefined && (
-              <span className="ml-1.5 opacity-90">
-                · {wallSelection.angleDeg}°{wallSelection.snapped ? ' 吸附' : ''}
-              </span>
-            )}
-          </div>
+          {wallSelection.angleDeg !== undefined && (
+            <div
+              style={{ left: wallSelection.label.x, top: wallSelection.label.y }}
+              className="absolute -translate-x-1/2 -translate-y-1/2 rounded bg-[#2B6251] px-2 py-1 text-white font-mono text-xs shadow-sm whitespace-nowrap"
+            >
+              {wallSelection.start && `${wallSelection.lengthCm} cm · `}
+              {wallSelection.angleDeg}°{wallSelection.snapped ? ' 吸附' : ''}
+            </div>
+          )}
           {wallSelection.error && (
             <div className="inline-block mt-3 rounded-lg border border-[#C44938] bg-white/95 px-3 py-2 text-xs text-[#A83838]">
               {wallSelection.error}
@@ -667,15 +690,59 @@ export function CanvasStage({ ref }: CanvasStageProps) {
         </div>
       )}
 
+      {tool === 'draw_wall' && (
+        <div className="absolute top-3 left-1/2 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-lg border border-[#9DC6B6] bg-white/95 px-3 py-1.5 text-xs text-[#2B6251] shadow-xs">
+          <label className="flex items-center gap-1">
+            预定长度
+            <input
+              key={fixedLength ?? 'free'}
+              aria-label="预定长度"
+              type="number"
+              min={10}
+              step={0.1}
+              placeholder="自由"
+              defaultValue={fixedLength ?? ''}
+              className="w-20 rounded border border-[#B6D5C8] px-1.5 py-1 tabular-nums focus:outline-[#3D7A68]"
+              onKeyDown={(e) => {
+                if (e.key === 'Escape')
+                  e.currentTarget.value = fixedLength === null ? '' : String(fixedLength)
+                if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur()
+              }}
+              onBlur={(e) => {
+                const field = e.currentTarget
+                if (!field.checkValidity()) {
+                  useStudioStore.getState().showToast('预定长度至少 10 cm，保留一位小数')
+                  field.value = fixedLength === null ? '' : String(fixedLength)
+                  return
+                }
+                setFixedLength(field.value ? field.valueAsNumber : null)
+              }}
+            />{' '}
+            cm
+          </label>
+          {fixedLength !== null ? (
+            <button
+              type="button"
+              className="border-l pl-2 hover:underline"
+              onClick={() => setFixedLength(null)}
+            >
+              取消定长
+            </button>
+          ) : (
+            <span className="text-[#787066]">留空自由绘制</span>
+          )}
+        </div>
+      )}
       {/* Live Wall Draw Length HUD */}
       {drawPreview && (
         <div
-          className={`pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-full border bg-white/95 px-3 py-1 text-xs font-mono font-medium shadow-xs ${
+          className={`pointer-events-none absolute top-16 left-1/2 -translate-x-1/2 rounded-full border bg-white/95 px-3 py-1 text-xs font-mono font-medium shadow-xs ${
             drawPreview.closing
               ? 'border-[#2F6F5B] text-[#225846]'
               : 'border-[#3D7A68] text-[#2B6251]'
           }`}
         >
+          {drawPreview.angleDeg !== undefined && `夹角 ${drawPreview.angleDeg}° · `}
           {drawPreview.closing
             ? `点击闭合空间 · 墙体长度：${drawPreview.lengthCm} cm（Esc 退出）`
             : drawPreview.chained
@@ -731,7 +798,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
         <span className="hidden md:inline-block rounded-md border border-[#DED7C8]/80 bg-[#FBF9F4]/85 px-2.5 py-1 text-[11px] text-[#7A7368]">
           {viewMode === '2d'
             ? '拖动墙体、门窗或家具 · 自动吸附与实时净距（Shift 自由）'
-            : '左键拖家具 / 点选墙体门窗 / 拖空白 3D 旋转'}{' '}
+            : '左键拖家具 / 选墙后拖动 / 拖空白 3D 旋转'}{' '}
           · M 测量 · R 旋转 · 2/3 切换 2D/3D
         </span>
       </div>

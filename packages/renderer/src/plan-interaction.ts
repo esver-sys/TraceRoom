@@ -1,12 +1,14 @@
 import {
+  type CollinearWallChain,
   type Vec2,
   type WallGeometry,
   dist,
+  getWallGeometry,
   pointToSegmentDistance,
   quantize,
   radToDeg,
 } from '@traceroom/core'
-import type { Corner, ModifyWallInput, Opening } from '@traceroom/schema'
+import type { Corner, ModifyWallInput, Opening, SceneDocument } from '@traceroom/schema'
 
 type WallEntries = readonly { geom: WallGeometry }[]
 
@@ -189,6 +191,33 @@ export function nearestWall(walls: WallEntries, point: Vec2, margin: number, onl
   return best
 }
 
+// Only free endpoints may snap. A shared vertex already controls all
+// incident walls, and a freshly detached end must be able to pull away.
+export function snapWallEnd(
+  walls: WallEntries,
+  geom: WallGeometry,
+  corner: Corner,
+  point: Vec2,
+  margin: number,
+) {
+  const others = walls.filter(({ geom: g }) => g.wall.id !== geom.wall.id)
+  if (others.some(({ geom: g }) => g.start.id === corner.id || g.end.id === corner.id)) return
+  const hit = nearestWall(others, point, margin)
+  if (!hit) return
+  const { start, end, length } = hit.geom
+  if (dist(corner, start) < 0.1 || dist(corner, end) < 0.1) return
+  // Prefer an existing junction over leaving a very short sliver beside it.
+  const p =
+    hit.offsetCm < 10
+      ? start
+      : length - hit.offsetCm < 10
+        ? end
+        : pointToSegmentDistance(point, start, end).closest
+  const fixed = corner.id === geom.start.id ? geom.end : geom.start
+  if (dist(p, fixed) < 10) return
+  return { x: quantize(p.x), y: quantize(p.y) }
+}
+
 export function wallDragInputWithMeta(
   geom: WallGeometry,
   origin: Vec2,
@@ -225,10 +254,14 @@ export function wallDragInputWithMeta(
     primary,
     options?.snapToleranceCm ?? DEFAULT_CORNER_SNAP_PERP_CM,
   )
+  const joint =
+    options?.walls &&
+    snapWallEnd(options.walls, geom, corner, snap.point, (options.snapToleranceCm ?? 12) / 2)
+  const point = joint ?? snap.point
   return {
-    input: { wallId, corner: { id: corner.id, x: snap.point.x, y: snap.point.y } },
-    snapped: snap.snapped,
-    angleDeg: snap.angleDeg,
+    input: { wallId, corner: { id: corner.id, x: point.x, y: point.y } },
+    snapped: Boolean(joint) || snap.snapped,
+    angleDeg: normalizeWallAngleDeg(point.x - primary.x, point.y - primary.y),
   }
 }
 
@@ -273,4 +306,41 @@ export function pickOpening(
       return { opening, geom, grabOffset: x }
     }
   }
+}
+
+// A shared corner needs exactly one handle. Editing either incident wall
+// updates every adjoining segment through the engine's corner ID.
+export function wallCornerHandles(
+  doc: SceneDocument,
+  ids: readonly string[],
+  chain: CollinearWallChain | undefined,
+  displayHeight: (id: string, height: number) => number,
+) {
+  const geoms = ids.map((id) => getWallGeometry(doc, id)).filter((g): g is WallGeometry => !!g)
+  const seed = geoms[0]
+  if (!seed) return []
+  const corners = new Map<string, { geom: WallGeometry; corner: Corner; planeY: number }>()
+  const pending = new Set(geoms)
+  function visit(geom: WallGeometry) {
+    pending.delete(geom)
+    const planeY = displayHeight(geom.wall.id, geom.wall.height)
+    for (const corner of [geom.start, geom.end]) {
+      if ((corners.get(corner.id)?.planeY ?? -1) < planeY)
+        corners.set(corner.id, { geom, corner, planeY })
+    }
+  }
+  visit(seed)
+  while (pending.size) {
+    const count = pending.size
+    for (const g of pending) if (corners.has(g.start.id) || corners.has(g.end.id)) visit(g)
+    if (count === pending.size) return []
+  }
+  if (chain) {
+    const planeY = Math.max(...Array.from(corners.values(), (h) => h.planeY))
+    for (const id of [chain.start.id, chain.end.id]) {
+      const h = corners.get(id)
+      if (h) h.planeY = planeY
+    }
+  }
+  return [...corners.values()]
 }

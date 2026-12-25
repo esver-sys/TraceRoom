@@ -1,5 +1,6 @@
 import { getCatalogItem } from '@traceroom/catalog'
 import {
+  type RoomRuler,
   type Vec2,
   dist,
   getCollinearChainGeometry,
@@ -10,12 +11,19 @@ import {
   quantize,
 } from '@traceroom/core'
 import * as THREE from 'three'
-import { normalizeWallAngleDeg } from '../plan-interaction.js'
+import { normalizeWallAngleDeg, wallCornerHandles } from '../plan-interaction.js'
 import type { ViewportCamera } from './camera.js'
 import { computeItemResizeHandles } from './item-handles.js'
 import { computeOpeningResizeHandles } from './opening-handles.js'
 import type { ViewportScene } from './scene.js'
-import type { ClearanceLabelProjection, RoomLabelProjection, ViewportCallbacks } from './types.js'
+import type {
+  ClearanceLabelProjection,
+  ItemSelectionProjection,
+  MeasurementProjection,
+  RoomLabelProjection,
+  ViewportCallbacks,
+  WallSelectionProjection,
+} from './types.js'
 
 export class ViewportLabels {
   constructor(
@@ -118,12 +126,18 @@ export class ViewportLabels {
     })
   }
 
+  private wallSelection: WallSelectionProjection | null = null
+
   emitWallSelection(): void {
+    this.wallSelection = this.projectWall()
+    this.callbacks.onWallSelectionChange?.(this.wallSelection)
+  }
+
+  private projectWall(): WallSelectionProjection | null {
     const doc = this.scene.overlay.wallPreview ?? this.scene.doc
-    const wallIds = this.scene.overlay.editableWallIds
+    const wallIds = this.scene.overlay.previewEditableWallIds
     if (!doc || wallIds.length === 0) {
-      this.callbacks.onWallSelectionChange?.(null)
-      return
+      return null
     }
     this.camera.active.updateMatrixWorld()
     const is3d = this.camera.mode === '3d'
@@ -137,19 +151,25 @@ export class ViewportLabels {
     }
 
     const chain = getCollinearChainGeometry(doc, wallIds)
+    const handles = wallCornerHandles(doc, wallIds, chain, (id, h) =>
+      is3d ? this.scene.walls.getWallDisplayHeight(id, h) : 0,
+    )
+    const corners = handles
+      .filter((h) => h.corner.id !== chain?.start.id && h.corner.id !== chain?.end.id)
+      .map((h) => ({ id: h.corner.id, pos: project(h.corner, h.planeY) }))
+      .filter((h) => !h.pos.behind)
     if (chain) {
       const fullIds = chain.wallIds.filter((id) => !this.scene.walls.isWallCutaway(id))
       const allCutaway = is3d && fullIds.length === 0
       const displayH = is3d
         ? allCutaway
           ? this.scene.walls.getWallDisplayHeight(chain.wallIds[0] ?? '', chain.maxHeight)
-          : chain.maxHeight
+          : Math.max(...handles.map((h) => h.planeY))
         : 0
       const start = project(chain.start, displayH)
       const end = project(chain.end, displayH)
       if (is3d && start.behind && end.behind) {
-        this.callbacks.onWallSelectionChange?.(null)
-        return
+        return null
       }
 
       let labelX: number
@@ -168,14 +188,18 @@ export class ViewportLabels {
         }
         const mid = project(midPt, displayH + (heightHandle ? 36 : 18))
         labelX = mid.x
-        labelY = mid.y
+        labelY = heightHandle ? Math.min(mid.y, heightHandle.pos.y - 29) : mid.y
       } else {
-        const gap = 23 + chain.maxThickness / (2 * this.camera.planCmPerPixel)
+        const gap =
+          23 +
+          Math.abs(chain.frontNormal.x) * 19 +
+          chain.maxThickness / (2 * this.camera.planCmPerPixel)
         labelX = (start.x + end.x) / 2 - chain.frontNormal.x * gap
         labelY = (start.y + end.y) / 2 - chain.frontNormal.y * gap
       }
 
-      this.callbacks.onWallSelectionChange?.({
+      return {
+        corners,
         start: { x: start.x, y: start.y },
         end: { x: end.x, y: end.y },
         lengthCm: quantize(chain.length),
@@ -188,8 +212,7 @@ export class ViewportLabels {
           x: Math.max(40, Math.min(this.resolution.x - 40, labelX)),
           y: Math.max(16, Math.min(this.resolution.y - 16, labelY)),
         },
-      })
-      return
+      }
     }
 
     // Arbitrary multi-selected non-collinear walls: project centroid badge and 3D shared height handle.
@@ -197,8 +220,7 @@ export class ViewportLabels {
       .map((id) => getWallGeometry(doc, id))
       .filter((g): g is NonNullable<typeof g> => g !== undefined)
     if (geoms.length === 0) {
-      this.callbacks.onWallSelectionChange?.(null)
-      return
+      return null
     }
     const midPt = {
       x: geoms.reduce((s, g) => s + (g.start.x + g.end.x) / 2, 0) / geoms.length,
@@ -211,10 +233,12 @@ export class ViewportLabels {
     const handleProj = is3d && hasFull ? project(midPt, displayH) : null
     const labelProj = project(midPt, is3d ? displayH + (handleProj ? 36 : 18) : 0)
     if (is3d && labelProj.behind) {
-      this.callbacks.onWallSelectionChange?.(null)
-      return
+      return null
     }
-    this.callbacks.onWallSelectionChange?.({
+    return {
+      corners,
+      angleDeg: this.scene.overlay.wallAngleDeg,
+      snapped: this.scene.overlay.wallAngleSnapped,
       lengthCm: quantize(totalLen),
       segmentCount: geoms.length,
       heightHandle:
@@ -226,7 +250,7 @@ export class ViewportLabels {
         x: Math.max(40, Math.min(this.resolution.x - 40, labelProj.x)),
         y: Math.max(16, Math.min(this.resolution.y - 16, labelProj.y)),
       },
-    })
+    }
   }
 
   emitOpeningSelection(): void {
@@ -298,22 +322,183 @@ export class ViewportLabels {
     })
   }
 
+  private emitMeasurements(item: ItemSelectionProjection | null): void {
+    if (!this.callbacks.onMeasurementsChange) return
+    const { measurements: values, rulerHeight } = this.scene.overlay
+    if (!values) {
+      this.callbacks.onMeasurementsChange(null)
+      return
+    }
+    const camera = this.camera.active
+    camera.updateMatrixWorld()
+    const project = (p: Vec2, h: number) => {
+      const v = new THREE.Vector3(p.x, h, p.y).project(camera)
+      return {
+        x: ((v.x + 1) * this.resolution.x) / 2,
+        y: ((1 - v.y) * this.resolution.y) / 2,
+        behind: v.z > 1,
+      }
+    }
+    const labels: MeasurementProjection['labels'] = []
+    // Keep edit handles accessible even when a ruler is shorter than its label.
+    const occupied: { pos: Vec2; halfWidth: number; halfHeight: number }[] = []
+    const reserve = (pos: Vec2 | undefined, halfWidth: number, halfHeight: number) => {
+      if (pos) occupied.push({ pos, halfWidth, halfHeight })
+    }
+    const doc = this.scene.overlay.wallPreview ?? this.scene.doc
+    if (doc)
+      for (const room of doc.floorplan.rooms) {
+        reserve(project(polygonCentroid(getRoomPolygon(doc, room)), 6), 56, 11)
+      }
+    const wall = this.wallSelection
+    if (wall && (wall.start || wall.angleDeg !== undefined)) {
+      reserve(wall.label, values.walls.length === 1 ? 45 : 65, 14)
+      if (wall.angleDeg === undefined && values.walls.length) {
+        const wallIds = this.scene.overlay.previewEditableWallIds
+        labels.push({
+          key: `length-${wallIds.join(':')}`,
+          pos: wall.label,
+          value: wall.lengthCm,
+          target: { kind: 'length', wallIds, primary: true },
+        })
+      }
+    }
+    reserve(wall?.heightHandle?.pos, 54, 14)
+    reserve(wall?.start, 10, 10)
+    reserve(wall?.end, 10, 10)
+    for (const c of wall?.corners ?? []) reserve(c.pos, 9, 9)
+    reserve(item?.handle?.pos, 48, 14)
+    for (const h of item?.resizeHandles ?? []) reserve(h.pos, 6, 6)
+    for (const r of this.scene.overlay.clearanceRulers) {
+      if (r.targetKind !== 'wall')
+        reserve(
+          project({ x: (r.from.x + r.to.x) / 2, y: (r.from.y + r.to.y) / 2 }, rulerHeight),
+          32,
+          11,
+        )
+    }
+    type Target = MeasurementProjection['labels'][number]['target']
+    const add = (key: string, value: number, target: Target, points: Vec2[]) => {
+      const halfWidth = target.kind === 'angle' ? 20 : 28
+      // Try positions on the dimension line before offsetting a crowded label.
+      for (const dy of [0, -22, 22, -44, 44, -66, 66, -88, 88]) {
+        for (const p of points) {
+          const x = Math.max(halfWidth, Math.min(this.resolution.x - halfWidth, p.x))
+          const y = Math.max(12, Math.min(this.resolution.y - 12, p.y)) + dy
+          if (
+            y < 12 ||
+            y > this.resolution.y - 12 ||
+            occupied.some(
+              (o) =>
+                Math.abs(o.pos.x - x) < halfWidth + o.halfWidth &&
+                Math.abs(o.pos.y - y) < 11 + o.halfHeight,
+            )
+          )
+            continue
+          const pos = { x, y }
+          reserve(pos, halfWidth, 11)
+          labels.push({ key, pos, value, target })
+          return
+        }
+      }
+    }
+    const seen = new Set<string>()
+    const addGap = (gap: RoomRuler, target: Target) => {
+      const key =
+        target.kind === 'wallGap' ? [target.wallId, gap.wallId].sort().join(':') : gap.wallId
+      if (seen.has(key)) return
+      seen.add(key)
+      const a = project(gap.from, rulerHeight)
+      const b = project(gap.to, rulerHeight)
+      if (a.behind || b.behind) return
+      const at = (t: number) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t })
+      const points = [0.5, 0.35, 0.65, 0.2, 0.8].map(at)
+      // For very short clearances put the number past the outer tick,
+      // leaving the footprint and its resize handles free for dragging.
+      if (Math.abs(b.x - a.x) < 66 && Math.abs(b.y - a.y) < 34) {
+        const n = project({ x: gap.to.x - gap.normal.x, y: gap.to.y - gap.normal.y }, rulerHeight)
+        const dx = n.x - b.x
+        const dy = n.y - b.y
+        const scale = 1 / Math.max(Math.abs(dx) / 33, Math.abs(dy) / 16, 0.001)
+        points.unshift({ x: b.x + dx * scale, y: b.y + dy * scale })
+      }
+      add(key, gap.distanceCm, target, points)
+    }
+    if (values.item)
+      for (const gap of values.item.room?.rulers ?? []) {
+        addGap(gap, { kind: 'itemGap', itemId: values.item.id, wallId: gap.wallId })
+      }
+    for (const wall of values.walls) {
+      const { wallId } = wall
+      const h =
+        this.camera.mode === '2d' ? 0 : this.scene.walls.getWallDisplayHeight(wallId, wall.heightCm)
+      if (values.walls.length > 1 && doc) {
+        const p = project(wall.mid, h)
+        const geom = getWallGeometry(doc, wallId)
+        if (!p.behind && geom) {
+          // Keep the middle of each segment available for dragging the selection.
+          const a = project(geom.start, h)
+          const b = project(geom.end, h)
+          const dx = b.x - a.x
+          const dy = b.y - a.y
+          const length = Math.max(0.001, Math.hypot(dx, dy))
+          const padding =
+            this.camera.mode === '2d' ? geom.wall.thickness / (2 * this.camera.planCmPerPixel) : 6
+          const offset = (16 + (17 * Math.abs(dy)) / length + padding) / length
+          const positions = [1, -1].map((side) => ({
+            x: p.x + side * dy * offset,
+            y: p.y - side * dx * offset,
+          }))
+          add(
+            `${wallId}-length`,
+            wall.lengthCm,
+            { kind: 'length', wallIds: [wallId], primary: false },
+            positions,
+          )
+        }
+      }
+      for (const angle of wall.angles) {
+        const { corner, bisector, angleDeg, otherId } = angle
+        const p = project(corner, h)
+        if (p.behind) continue
+        const q = project({ x: corner.x + bisector.x, y: corner.y + bisector.y }, h)
+        const dx = q.x - p.x
+        const dy = q.y - p.y
+        const scale = 40 / Math.max(0.001, Math.hypot(dx, dy))
+        add(
+          `${wallId}-angle-${otherId}`,
+          angleDeg,
+          { kind: 'angle', wallId, otherId, cornerId: corner.id },
+          [{ x: p.x + dx * scale, y: p.y + dy * scale }],
+        )
+      }
+      for (const side of wall.sides)
+        for (const gap of side.opposite) {
+          addGap(gap, { kind: 'wallGap', wallId, oppositeId: gap.wallId })
+        }
+    }
+    this.callbacks.onMeasurementsChange({ values, labels })
+  }
+
   emitItemSelection(): void {
+    const selection = this.projectItem()
+    this.emitMeasurements(selection)
+    this.callbacks.onItemSelectionChange?.(selection)
+  }
+
+  private projectItem(): ItemSelectionProjection | null {
     const doc = this.scene.doc
     const selectedId = this.scene.overlay.selectedItemId
     if (!doc || !selectedId) {
-      this.callbacks.onItemSelectionChange?.(null)
-      return
+      return null
     }
     const entry = this.scene.items.entries.get(selectedId)
     if (!entry || !entry.group.visible) {
-      this.callbacks.onItemSelectionChange?.(null)
-      return
+      return null
     }
     const { item } = entry
     if (item.locked) {
-      this.callbacks.onItemSelectionChange?.(null)
-      return
+      return null
     }
 
     const activeHandleId = this.scene.overlay.activeItemHandleId
@@ -361,11 +546,10 @@ export class ViewportLabels {
     }
 
     if (!handle && resizeHandles.length === 0) {
-      this.callbacks.onItemSelectionChange?.(null)
-      return
+      return null
     }
 
-    this.callbacks.onItemSelectionChange?.({
+    return {
       itemId: item.id,
       ...(mode && handle ? { mode, handle } : {}),
       resizeHandles,
@@ -377,6 +561,6 @@ export class ViewportLabels {
       elevationCm: quantize(item.transform.z, 0.1),
       resizing: activeHandleId !== null,
       ...(activeHandleId ? { activeHandleId } : {}),
-    })
+    }
   }
 }

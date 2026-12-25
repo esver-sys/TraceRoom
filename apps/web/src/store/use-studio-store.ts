@@ -9,6 +9,9 @@ import {
   getRoomPolygon,
   localToWorld2D,
   pointInPolygon,
+  previewSelectionMove,
+  previewWallEditResult,
+  previewWallGroupEditResult,
   surfaceOffset,
 } from '@traceroom/core'
 import {
@@ -23,6 +26,9 @@ import {
 import type {
   BomSummary,
   ModifyItemInput,
+  ModifyWallGroupInput,
+  ModifyWallInput,
+  MoveSelectionInput,
   SceneDocument,
   SceneItem,
   ThemeId,
@@ -96,6 +102,9 @@ interface StudioState extends ObjectSelection {
   selectBox: (ids: ObjectSelection, additive: boolean) => void
   duplicateSelectedItem: () => SceneItem | null
   editItem: (input: ModifyItemInput) => void
+  commitWallEdit: (input: ModifyWallInput) => void
+  commitWallGroupEdit: (input: ModifyWallGroupInput) => void
+  commitSelectionMove: (input: MoveSelectionInput) => void
   setSelectedWallId: (id: string) => void
   selectWall: (id: string, options?: WallSelectOptions) => void
   setSelectedWallIds: (ids: string[]) => void
@@ -443,6 +452,45 @@ export const useStudioStore = create<StudioState>((set, get) => {
         engine.modifyItem(input)
       } catch (error) {
         get().showToast(error instanceof Error ? error.message : String(error))
+      }
+    },
+    commitWallEdit: (input) => {
+      const { doc: before, selectedWallIds } = get()
+      const tracked = selectedWallIds.length > 0 ? selectedWallIds : [input.wallId]
+      engine.modifyWall(input)
+      if (get().doc === before) return
+      const { wallIds } = previewWallEditResult(before, input, tracked)
+      if (wallIds.length > 0 && wallIds.join('|') !== get().selectedWallIds.join('|')) {
+        get().setSelectedWallIds(wallIds)
+      }
+    },
+    commitWallGroupEdit: (input) => {
+      const { doc: before, selectedWallIds } = get()
+      const tracked = selectedWallIds.length > 0 ? selectedWallIds : input.wallIds
+      engine.modifyWalls(input)
+      if (get().doc === before) return
+      const { wallIds } = previewWallGroupEditResult(before, input, tracked)
+      if (wallIds.length > 0 && wallIds.join('|') !== get().selectedWallIds.join('|')) {
+        get().setSelectedWallIds(wallIds)
+      }
+    },
+    commitSelectionMove: (input) => {
+      const { doc: before } = get()
+      engine.moveSelection(input)
+      if (get().doc === before || input.selectedWallIds.length === 0) return
+      const { wallIds } = previewSelectionMove(before, input)
+      if (wallIds.length > 0) {
+        const latest = get()
+        if (wallIds.join('|') !== latest.selectedWallIds.join('|')) {
+          latest.selectBox(
+            {
+              selectedWallIds: wallIds,
+              selectedOpeningIds: latest.selectedOpeningIds,
+              selectedItemIds: latest.selectedItemIds,
+            },
+            false,
+          )
+        }
       }
     },
     duplicateSelectedItem: () => {

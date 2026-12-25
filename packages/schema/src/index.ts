@@ -404,12 +404,27 @@ export const ModifyWallGroupInputSchema = ModifyWallBaseInputSchema.omit({
 })
   .extend({
     wallIds: z.array(WallSchema.shape.id).min(1),
+    translation: CornerSchema.omit({ id: true }).optional(),
   })
   .refine(
-    (v) => [v.lengthCm, v.shiftCm].filter((x) => x !== undefined).length <= 1,
+    (v) => [v.lengthCm, v.shiftCm, v.translation].filter((x) => x !== undefined).length <= 1,
     '一次只能调整总长或整体平移墙体',
   )
 export type ModifyWallGroupInput = z.input<typeof ModifyWallGroupInputSchema>
+
+export const MoveSelectionInputSchema = z.object({
+  selectedWallIds: z.array(WallSchema.shape.id),
+  selectedOpeningIds: z.array(OpeningSchema.shape.id),
+  selectedItemIds: z.array(SceneItemSchema.shape.id),
+  translation: CornerSchema.omit({ id: true }),
+})
+export type MoveSelectionInput = z.input<typeof MoveSelectionInputSchema>
+
+export const DetachWallEndInputSchema = z.object({
+  wallId: WallSchema.shape.id,
+  cornerId: CornerSchema.shape.id,
+})
+export type DetachWallEndInput = z.input<typeof DetachWallEndInputSchema>
 
 export const RemoveWallInputSchema = z.object({
   wallId: WallSchema.shape.id,

@@ -12,6 +12,7 @@ import { Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useStudioStore } from '../store/use-studio-store.js'
 import { DimensionField } from './DimensionField.js'
+import { WallDistances } from './SelectionMeasurements.js'
 
 const card = 'space-y-2 rounded-lg border border-[#E2DACB] bg-white p-3'
 const button =
@@ -56,6 +57,8 @@ export function WallInspector({ wallId }: { wallId: string }) {
   const {
     doc,
     engine,
+    commitWallEdit,
+    commitWallGroupEdit,
     showToast,
     setTool,
     removeSelectedWall,
@@ -77,12 +80,19 @@ export function WallInspector({ wallId }: { wallId: string }) {
     collinearIds.every((id) => activeSet.has(id))
 
   const { wall, length } = geom
+  const connectedEnds = isMulti
+    ? []
+    : [geom.start, geom.end].filter((c) =>
+        doc.floorplan.walls.some(
+          (w) => w.id !== wallId && (w.startId === c.id || w.endId === c.id),
+        ),
+      )
   const update = (patch: Omit<ModifyWallGroupInput, 'wallIds'>) => {
     try {
       if (isMulti) {
-        engine.modifyWalls({ wallIds: activeIds, ...patch })
+        commitWallGroupEdit({ wallIds: activeIds, ...patch })
       } else {
-        engine.modifyWall({ wallId, ...patch })
+        commitWallEdit({ wallId, ...patch })
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : '墙体编辑失败')
@@ -124,10 +134,36 @@ export function WallInspector({ wallId }: { wallId: string }) {
           )}
         </h3>
         <span className="text-[11px] text-[#787066] truncate">
-          {rooms.map((r) => r.name).join(' / ') || '独立墙'}
+          {rooms.map((r) => r.name).join(' / ') || (connectedEnds.length ? '已连接' : '独立墙')}
         </span>
       </div>
 
+      {connectedEnds.length > 0 && (
+        <div className="flex gap-2">
+          {connectedEnds.map((c) => {
+            const end = c.id === wall.startId ? 'A' : 'B'
+            return (
+              <button
+                type="button"
+                className={`${button} flex-1`}
+                key={c.id}
+                title="仅解除这一端的连接，保持墙长和位置"
+                onClick={() => {
+                  try {
+                    engine.detachWallEnd({ wallId, cornerId: c.id })
+                    showToast(`已断开 ${end} 端，可单独拖动该端点`)
+                  } catch (err) {
+                    showToast(err instanceof Error ? err.message : '断开墙端失败')
+                  }
+                }}
+              >
+                断开 {end} 端
+              </button>
+            )
+          })}
+        </div>
+      )}
+      <WallDistances />
       {(collinearIds.length > 1 || isMulti) && (
         <div className={card}>
           <div className="flex items-center justify-between">
@@ -164,7 +200,7 @@ export function WallInspector({ wallId }: { wallId: string }) {
           )}
           {isMulti && !chain && (
             <p className="text-[11px] leading-relaxed text-[#787066]">
-              已自由多选 {activeIds.length} 段非共线墙体，可统一修改厚度、高度、承重与墙色。
+              已选 {activeIds.length} 段非共线墙体。相连时拖动圆点调整相接墙段，拖墙身可整组平移。
             </p>
           )}
         </div>
@@ -206,10 +242,10 @@ export function WallInspector({ wallId }: { wallId: string }) {
         </div>
         <p className="text-[11px] leading-relaxed text-[#787066]">
           {isMulti && chain
-            ? '输入长度时固定外侧 A 点。2D 拖动任一段可整条共线平移，2D/3D 均可拖外侧 A/B 调角点，3D 全高墙可拖顶部「墙高」统一调高。'
+            ? '点击画布数字可改各段长度或共线墙总长，修改总长时固定外侧 A 点。2D/3D 拖墙身整条平移，拖 A/B 或中间圆点调整墙段，3D 全高墙可拖顶部「墙高」统一调高。'
             : isMulti
               ? '3D 全高墙可上下拖动顶部「墙高」手柄统一调整高度；Shift+点击可增减墙体。'
-              : '输入长度时固定 A 点。2D 可拖墙身平移，2D/3D 均可拖 A 或 B 调整墙角（默认 0°/45°/90° 吸附，按住 Shift 自由角度）；3D 全高墙可上下拖动顶部「墙高」手柄。按 Esc 取消。'}
+              : '点击画布墙长可修改长度，固定 A 点。独立墙可自由拖动，连接其他墙时沿垂直于墙面的方向平移。拖 A 或 B 调整墙角（默认 0°/45°/90° 吸附，按住 Shift 自由角度）；3D 全高墙可上下拖动顶部「墙高」手柄。按 Esc 取消。'}
         </p>
       </div>
       <div className={card}>
