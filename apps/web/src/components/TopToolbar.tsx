@@ -123,9 +123,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
       {/* Left: Brand & Title */}
       <div className="flex items-center gap-2.5 min-w-0">
         <div className="flex items-center gap-1.5 font-semibold tracking-tight text-[#2A2723]">
-          <span className="inline-flex h-6 w-6 items-center justify-center rounded border border-[#2A2723] bg-[#EFE7DA] text-[11px] font-bold">
-            描
-          </span>
+          <img src="/traceroom.svg" alt="" width="24" height="24" />
           <span className="text-sm">TraceRoom</span>
         </div>
         <span className="text-[#C8BFA8]">/</span>

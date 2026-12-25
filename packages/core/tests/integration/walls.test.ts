@@ -7,10 +7,105 @@ import {
   getCollinearWallIds,
   getWallGeometry,
   previewWallEdit,
+  previewWallEditResult,
   previewWallGroupEdit,
+  previewWallGroupEditResult,
 } from '../../src/index.js'
 
 describe('T junctions and wall editing', () => {
+  it('splits every crossing once, retains opening centres, and restores the whole stroke on undo', () => {
+    const e = new TraceRoomEngine()
+    const { wallId } = e.addWall(0, 0, 600, 0)
+    e.addOpening({ wallId, catalogId: 'door_single', offsetCm: 500 })
+    e.addWall(0, 220, 600, 220)
+    const before = e.getDocument()
+    e.addWall(200, -100, 200, 400)
+    const after = e.getDocument()
+    expect(after.floorplan.walls).toHaveLength(7)
+    for (const y of [0, 220]) {
+      const hits = after.floorplan.corners.filter((c) => c.x === 200 && c.y === y)
+      expect(hits).toHaveLength(1)
+      expect(
+        after.floorplan.walls.filter((w) => w.startId === hits[0]?.id || w.endId === hits[0]?.id),
+      ).toHaveLength(4)
+    }
+    const door = after.openings[0]
+    if (!door) throw new Error('missing door')
+    expect(getWallGeometry(after, door.wallId)?.start.x).toBe(200)
+    expect(door.offsetCm).toBe(300)
+    expect(new TraceRoomEngine(after).getDocument()).toEqual(after)
+    e.undo()
+    expect(e.getDocument()).toEqual(before)
+    e.redo()
+    expect(e.getDocument()).toEqual(after)
+    expect(() => e.addWall(500, -100, 500, 100)).toThrow('穿过门窗')
+    expect(e.getDocument()).toEqual(after)
+  })
+  it('shares a single vertex across diagonal strokes and a third stroke through an existing joint', () => {
+    const e = new TraceRoomEngine()
+    e.addWall(0, 0, 300, 300)
+    e.addWall(300, 0, 0, 300)
+    e.addWall(150, 0, 150, 300)
+    const { walls, corners } = e.getDocument().floorplan
+    expect(walls).toHaveLength(6)
+    const joints = corners.filter((c) => c.x === 150 && c.y === 150)
+    expect(joints).toHaveLength(1)
+    expect(walls.every((w) => w.startId === joints[0]?.id || w.endId === joints[0]?.id)).toBe(true)
+  })
+  it('cuts both walls on an endpoint edit and on a translated wall, with the same preview and commit', () => {
+    const e = new TraceRoomEngine()
+    e.addWall(0, 0, 500, 0)
+    const { wallId } = e.addWall(200, 80, 200, 200)
+    const doc = e.getDocument()
+    const g = getWallGeometry(doc, wallId)
+    if (!g) throw new Error('missing wall')
+    const input = { wallId, corner: { ...g.start, y: -80 } }
+    const preview = previewWallEdit(doc, input)
+    expect(preview.floorplan.walls).toHaveLength(4)
+    e.modifyWall(input)
+    expect(e.getDocument()).toEqual(preview)
+    e.undo()
+    const move = { wallIds: [wallId], translation: { x: 20, y: -120 } }
+    const translated = previewWallGroupEdit(doc, move)
+    expect(translated.floorplan.walls).toHaveLength(4)
+    e.modifyWalls(move)
+    expect(e.getDocument()).toEqual(translated)
+  })
+  it('keeps one copy of overlapping walls and returns a real ID even for a covered stroke', () => {
+    const e = new TraceRoomEngine()
+    e.addWall(0, 0, 400, 0)
+    const extension = e.addWall(180, 0, 520, 0)
+    const doc = e.getDocument()
+    expect(doc.floorplan.walls).toHaveLength(3)
+    expect(getWallGeometry(doc, extension.wallId)?.length).toBe(120)
+    const duplicate = e.addWall(520, 0, 180, 0)
+    expect(duplicate.wallId).toBe(extension.wallId)
+    expect(e.getDocument()).toEqual(doc)
+  })
+  it('detaches only the chosen end in place, survives reload and rejoins the split vertex', () => {
+    const e = new TraceRoomEngine()
+    e.addWall(0, 0, 400, 0)
+    const { wallId } = e.addWall(200, 0, 200, 150)
+    const before = e.getDocument()
+    const g = getWallGeometry(before, wallId)
+    if (!g) throw new Error('missing wall')
+    expect(() => e.detachWallEnd({ wallId, cornerId: g.end.id })).toThrow('没有连接')
+    e.detachWallEnd({ wallId, cornerId: g.start.id })
+    const after = e.getDocument()
+    const detached = getWallGeometry(after, wallId)
+    if (!detached) throw new Error('missing detached wall')
+    expect(detached.start.id).not.toBe(g.start.id)
+    expect(detached.start).toMatchObject({ x: 200, y: 0 })
+    expect(detached.end).toEqual(g.end)
+    expect(new TraceRoomEngine(after).getDocument()).toEqual(after)
+    e.undo()
+    expect(e.getDocument()).toEqual(before)
+    e.redo()
+    e.modifyWall({ wallId, corner: { ...detached.start, y: 40 } })
+    expect(e.getDocument().floorplan.corners.find((c) => c.id === g.start.id)).toEqual(g.start)
+    e.modifyWall({ wallId, corner: detached.start })
+    expect(e.getDocument()).toEqual(before)
+  })
   it('rejects short walls and endpoints snapped to the same corner without leaving a draft', () => {
     const engine = new TraceRoomEngine()
     const before = engine.getDocument()
@@ -134,7 +229,7 @@ describe('T junctions and wall editing', () => {
     expect(() => engine.modifyWall({ wallId, height: 190 })).toThrow('墙高')
     expect(() => engine.modifyWall({ wallId, lengthCm: 100 })).toThrow('门窗')
     expect(() => engine.modifyWall({ wallId, corner: { ...geom.end, x: 300, y: 500 } })).toThrow(
-      '交叉',
+      '穿过门窗',
     )
     expect(() => engine.modifyWall({ wallId, corner: { ...geom.end, x: 0, y: 0 } })).toThrow('重合')
     expect(() => engine.modifyWall({ wallId, thickness: -1 })).toThrow()
@@ -257,5 +352,59 @@ describe('T junctions and wall editing', () => {
     // Second wall is reversed relative to chain tangent, so its backSurface faces the chain front.
     expect(w2?.backSurface.color).toBe('#112233')
     expect(w2?.frontSurface.color).toBe('#445566')
+  })
+
+  it('maps split and overlapping walls in preview results and rejects sliver crossings under 10 cm', () => {
+    const e = new TraceRoomEngine(createStarterStudioDoc())
+    const { wallId: freeVert } = e.addWall(220, -180, 220, -80)
+    const beforeVert = e.getDocument()
+    const gVert = getWallGeometry(beforeVert, freeVert)
+    if (!gVert) throw new Error('missing vertical wall')
+
+    // Dragging the B end past the north wall splits both walls and returns both collinear pieces.
+    const crossPreview = previewWallEditResult(beforeVert, {
+      wallId: freeVert,
+      corner: { ...gVert.end, x: 220, y: 120 },
+    })
+    expect(crossPreview.wallIds).toHaveLength(2)
+    expect(getCollinearChainGeometry(crossPreview.doc, crossPreview.wallIds)?.length).toBe(300)
+
+    // Tiny sliver crossings (< 10 cm) and near-vertex uncut crossings (< 2 cm) are rejected atomically.
+    expect(() =>
+      previewWallEditResult(beforeVert, {
+        wallId: freeVert,
+        corner: { ...gVert.end, x: 220, y: 5 },
+      }),
+    ).toThrow('10 cm')
+    expect(() =>
+      previewWallEditResult(beforeVert, {
+        wallId: freeVert,
+        corner: { ...gVert.end, x: 220, y: 1.2 },
+      }),
+    ).toThrow('交点距已有墙角过近')
+    expect(() => e.addWall(5, -100, 5, 100)).toThrow('10 cm')
+    expect(e.getDocument()).toEqual(beforeVert)
+
+    // Translating a horizontal wall onto the north wall maps every overlapped segment plus the extension.
+    const { wallId: freeHoriz } = e.addWall(430, -80, 970, -80)
+    const beforeHoriz = e.getDocument()
+    const overlapPreview = previewWallGroupEditResult(beforeHoriz, {
+      wallIds: [freeHoriz],
+      translation: { x: 0, y: 80 },
+    })
+    expect(overlapPreview.wallIds).toHaveLength(3)
+    expect(getCollinearChainGeometry(overlapPreview.doc, overlapPreview.wallIds)?.length).toBe(540)
+    expect(
+      overlapPreview.wallIds.map((id) => getWallGeometry(overlapPreview.doc, id)?.length),
+    ).toEqual([90, 380, 70])
+
+    // Full overlap reuses the existing segment instead of dropping the tracked wall ID.
+    const { wallId: covered } = e.addWall(560, -140, 860, -140)
+    const coveredPreview = previewWallGroupEditResult(e.getDocument(), {
+      wallIds: [covered],
+      translation: { x: 0, y: 140 },
+    })
+    expect(coveredPreview.wallIds).toHaveLength(1)
+    expect(getWallGeometry(coveredPreview.doc, coveredPreview.wallIds[0] ?? '')?.length).toBe(300)
   })
 })

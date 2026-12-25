@@ -8,6 +8,9 @@ import {
   dist,
   getRoomPolygon,
   getWallGeometry,
+  measureRoomClearances,
+  measureWalls,
+  quantize,
 } from '@traceroom/core'
 import type { Opening, SceneDocument } from '@traceroom/schema'
 import * as THREE from 'three'
@@ -20,6 +23,7 @@ import {
   type ItemResizeHandleId,
   type OpeningPreview,
   type OpeningResizeHandleId,
+  type SelectionMeasurements,
   type ViewMode,
   isOpeningPlacementTool,
 } from './types.js'
@@ -29,7 +33,12 @@ export class OverlayLayer {
   tool: InteractionTool = 'select'
   selectedWallIds: string[] = []
   wallPreview: SceneDocument | null = null
+  previewWallIds: string[] | null = null
   wallError: string | null = null
+  wallShiftCm: number | undefined
+  translation: Vec2 | undefined
+  measurements: SelectionMeasurements | null = null
+  rulerHeight = 0
   wallAngleDeg: number | undefined = undefined
   wallAngleSnapped: boolean | undefined = undefined
 
@@ -45,6 +54,11 @@ export class OverlayLayer {
 
   get editableWallIds(): string[] {
     return this.selectedOpeningIds.length || this.selectedItemIds.length ? [] : this.selectedWallIds
+  }
+
+  get previewEditableWallIds(): string[] {
+    if (this.editableWallIds.length === 0) return []
+    return this.wallPreview && this.previewWallIds ? this.previewWallIds : this.editableWallIds
   }
 
   get selectedOpeningId(): string | null {
@@ -121,7 +135,9 @@ export class OverlayLayer {
     cursor?: Vec2,
   ): void {
     const y = mode === '2d' ? 400 : 0
-    const geom = this.walls.entries.find((entry) => entry.wallId === op.wallId)?.geom
+    const geom = this.wallPreview
+      ? getWallGeometry(this.wallPreview, op.wallId)
+      : this.walls.entries.find((entry) => entry.wallId === op.wallId)?.geom
     if (geom) {
       group.rotation.y = -Math.atan2(geom.tangent.y, geom.tangent.x)
       group.position.set(
@@ -288,46 +304,57 @@ export class OverlayLayer {
   }
 
   private drawClearanceRulers(palette: ThemePalette, mode: ViewMode): void {
-    if (this.clearanceRulers.length === 0) return
-    const y = mode === '2d' ? 385 : Math.max(2.6, this.clearanceHeightCm + 1.2)
+    const values = this.measurements
+    const gaps =
+      values?.item?.room?.rulers ??
+      values?.walls.flatMap((w) => w.sides.flatMap((s) => s.opposite)) ??
+      []
+    const local = values?.item?.room
+      ? this.clearanceRulers.filter((r) => r.targetKind !== 'wall')
+      : this.clearanceRulers
+    const rulers = [...local, ...gaps]
+    const y = mode === '2d' ? 385 : this.rulerHeight
     const tick = 5.5
-    for (const ruler of this.clearanceRulers) {
+    for (const ruler of rulers) {
       const dx = ruler.to.x - ruler.from.x
       const dy = ruler.to.y - ruler.from.y
       const len = Math.hypot(dx, dy)
       if (len < 0.5) continue
       const px = (-dy / len) * tick
       const py = (dx / len) * tick
-      const color = ruler.tight ? '#C17A1C' : palette.selectionAccent
-      this.group.add(
-        createWideLineFromSegments(
-          [
-            ruler.from.x,
-            y,
-            ruler.from.y,
-            ruler.to.x,
-            y,
-            ruler.to.y,
-            ruler.from.x - px,
-            y,
-            ruler.from.y - py,
-            ruler.from.x + px,
-            y,
-            ruler.from.y + py,
-            ruler.to.x - px,
-            y,
-            ruler.to.y - py,
-            ruler.to.x + px,
-            y,
-            ruler.to.y + py,
-          ],
-          color,
-          1.7,
-          this.resolution,
-          false,
-          0.92,
-        ),
+      const color = 'tight' in ruler && ruler.tight ? '#C17A1C' : palette.selectionAccent
+      const line = createWideLineFromSegments(
+        [
+          ruler.from.x,
+          y,
+          ruler.from.y,
+          ruler.to.x,
+          y,
+          ruler.to.y,
+          ruler.from.x - px,
+          y,
+          ruler.from.y - py,
+          ruler.from.x + px,
+          y,
+          ruler.from.y + py,
+          ruler.to.x - px,
+          y,
+          ruler.to.y - py,
+          ruler.to.x + px,
+          y,
+          ruler.to.y + py,
+        ],
+        color,
+        1.7,
+        this.resolution,
+        false,
+        0.92,
       )
+      if ('wallId' in ruler) {
+        line.material.depthTest = false
+        line.renderOrder = 10
+      }
+      this.group.add(line)
     }
   }
 
@@ -466,11 +493,35 @@ export class OverlayLayer {
     this.openingOverlay = null
     if (!doc) return
     const palette = getThemePalette(doc.meta.theme)
+    const entry = this.selectedItemId ? this.items.entries.get(this.selectedItemId) : undefined
+    this.rulerHeight = Math.max(2.6, (entry?.item.transform.z ?? this.clearanceHeightCm) + 1.2)
+    this.measurements = null
+    if (this.tool === 'select' && entry) {
+      const { item, original } = entry
+      const room = measureRoomClearances(doc, item)
+      const delta = {
+        x: quantize(item.transform.x - original.transform.x),
+        y: quantize(item.transform.y - original.transform.y),
+      }
+      this.measurements = { item: { id: item.id, room, delta }, walls: [] }
+    } else if (
+      this.tool === 'select' &&
+      (this.editableWallIds.length || this.translation || this.wallError)
+    ) {
+      const wallIds = this.previewEditableWallIds
+      this.measurements = {
+        walls: wallIds.length ? measureWalls(this.wallPreview ?? doc, wallIds) : [],
+        translation: this.translation,
+        error: this.editableWallIds.length ? null : this.wallError,
+        shiftCm: this.wallPreview ? this.wallShiftCm : undefined,
+      }
+    }
     this.drawWallOverlay(this.wallPreview ?? doc, palette, mode)
     if (this.openingPreview) this.drawOpeningOverlay(this.openingPreview.opening, palette, mode)
     else if (this.selectedOpeningIds.length) {
       const ids = new Set(this.selectedOpeningIds)
-      for (const op of doc.openings) if (ids.has(op.id)) this.drawOpeningOverlay(op, palette, mode)
+      for (const op of (this.wallPreview ?? doc).openings)
+        if (ids.has(op.id)) this.drawOpeningOverlay(op, palette, mode)
     }
     this.drawItemPlacementOverlay(doc, palette, mode)
     this.drawSnapGuides(palette, mode)
@@ -610,11 +661,13 @@ export class OverlayLayer {
   }
 
   private drawWallOverlay(doc: SceneDocument, palette: ThemePalette, mode: ViewMode): void {
+    const activeWallIds =
+      this.wallPreview && this.previewWallIds ? this.previewWallIds : this.selectedWallIds
     const selectedSet = isOpeningPlacementTool(this.tool)
       ? this.tool.wallId
         ? new Set([this.tool.wallId])
         : new Set<string>()
-      : new Set(this.selectedWallIds)
+      : new Set(activeWallIds)
     if (selectedSet.size === 0) return
     // Keep the original plan visible for reference. Preview only affected edges
     // and their opening symbols instead of rebuilding the full 3D scene per event.

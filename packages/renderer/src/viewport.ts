@@ -16,6 +16,7 @@ import type {
 export {
   isItemPlacementTool,
   isOpeningPlacementTool,
+  wallSideLabel,
 } from './viewport/types.js'
 export type {
   ClearanceLabelProjection,
@@ -27,6 +28,8 @@ export type {
   ItemResizeHandleProjection,
   ItemSelectionProjection,
   MeasureProjection,
+  MeasurementProjection,
+  SelectionMeasurements,
   ObjectSelection,
   SelectionBox,
   OpeningPlacementTool,
@@ -122,7 +125,7 @@ export class TraceRoomViewport {
   }
 
   public setTool(tool: InteractionTool): void {
-    this.pointer.cancelBoxSelection()
+    this.pointer.cancelItemInteraction()
     this.pointer.resetPlacementRotation()
     this.pointer.clearDynamicOverlays()
     this.plan.setTool(tool)
@@ -162,10 +165,10 @@ export class TraceRoomViewport {
     this.layers.overlay.selectedOpeningIds = ids.selectedOpeningIds
     this.layers.overlay.selectedItemIds = ids.selectedItemIds
     this.layers.overlay.selectedRoomId = roomId
+    this.layers.overlay.rebuild(this.layers.doc, this.camera.mode)
     this.labels.emitWallSelection()
     this.labels.emitOpeningSelection()
     this.labels.emitItemSelection()
-    this.layers.overlay.rebuild(this.layers.doc, this.camera.mode)
   }
 
   public setHighlightedAddedItems(ids: readonly string[]): void {
@@ -173,8 +176,10 @@ export class TraceRoomViewport {
     this.layers.overlay.rebuild(this.layers.doc, this.camera.mode)
   }
 
-  public cancelWallInteraction(): void {
+  public cancelWallInteraction(): boolean {
+    const cancelled = this.plan.draggingWall
     this.plan.cancelWallInteraction()
+    return cancelled
   }
 
   public cancelOpeningInteraction(): boolean {
@@ -183,6 +188,10 @@ export class TraceRoomViewport {
 
   public cancelItemInteraction(): boolean {
     return this.pointer.cancelItemInteraction()
+  }
+
+  public setDrawLength(lengthCm: number | null): void {
+    this.plan.setDrawLength(lengthCm)
   }
 
   public finishWallDrawing(): void {

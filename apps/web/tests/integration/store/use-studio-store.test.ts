@@ -276,4 +276,21 @@ describe('Studio selection and editing', () => {
     expect(state().variants).toHaveLength(1)
     state().loadTemplate('studio')
   })
+
+  it('tracks split wall segments after crossing edits and restores single selection on undo', () => {
+    const { engine } = state()
+    state().loadTemplate('studio')
+    const { wallId } = engine.addWall(220, -180, 220, -80)
+    const wall = state().doc.floorplan.walls.find((w) => w.id === wallId)
+    if (!wall) throw new Error('Expected vertical wall')
+
+    state().selectWall(wallId)
+    state().commitWallEdit({ wallId, corner: { id: wall.endId, x: 220, y: 120 } })
+    expect(state().selectedWallIds).toHaveLength(2)
+    expect(state().selectedWallIds).toContain(wallId)
+
+    state().undo()
+    expect(state().selectedWallIds).toEqual([wallId])
+    state().loadTemplate('studio')
+  })
 })

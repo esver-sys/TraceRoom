@@ -171,6 +171,16 @@ export class ItemLayer {
   }
 
   // Only move render entries. The host application commits the final position on release.
+  previewTransforms(doc: SceneDocument): void {
+    for (const {
+      id,
+      transform: { x, y, rotationDeg },
+    } of doc.items) {
+      const entry = this.entries.get(id)
+      if (entry) moveEntry(entry, x, y, rotationDeg)
+    }
+  }
+
   previewMove(id: string, x: number, y: number, rotationDeg?: number): boolean {
     const entry = this.entries.get(id)
     if (!entry) return false

@@ -345,8 +345,16 @@ export function modifyItem(
   }
 
   const next = structuredClone(doc)
+  const item = editItemDraft(next, input)
+  if (!item) return { value: structuredClone(original) }
+  return { next, label: `调整「${item.name}」`, value: item }
+}
+
+// Reuse host reconciliation and surface validation on a private group draft.
+export function editItemDraft(next: SceneDocument, input: ModifyItemInput) {
   const item = next.items.find((i) => i.id === input.itemId)
   if (!item) throw new Error(`未找到物品 ${input.itemId}`)
+  const original = structuredClone(item)
 
   const def = getCatalogItem(item.catalogId)
   const nextX = input.x !== undefined ? quantize(input.x, 0.1) : item.transform.x
@@ -388,7 +396,7 @@ export function modifyItem(
   reconcileHostAfterTransform(next, item, movedXY, rotated)
 
   if (JSON.stringify(original) === JSON.stringify(item)) {
-    return { value: structuredClone(original) }
+    return undefined
   }
 
   const resized =
@@ -422,7 +430,7 @@ export function modifyItem(
     }
   }
 
-  return { next, label: `调整「${item.name}」`, value: item }
+  return item
 }
 
 export function removeItem(doc: SceneDocument, itemId: string): CommandResult<boolean> {

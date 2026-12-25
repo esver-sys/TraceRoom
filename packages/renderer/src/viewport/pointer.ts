@@ -11,12 +11,20 @@ import {
   localToWorld2D,
   measureItemClearances,
   normalizeAngleDeg,
+  previewSelectionMove,
   quantize,
   snapItemPlacement,
   snapMeasurePoint,
 } from '@traceroom/core'
-import type { ModifyItemInput, Opening, PlaceAtPositionInput, SceneItem } from '@traceroom/schema'
+import type {
+  ModifyItemInput,
+  MoveSelectionInput,
+  Opening,
+  PlaceAtPositionInput,
+  SceneItem,
+} from '@traceroom/schema'
 import * as THREE from 'three'
+import { nearestWall, pickOpening, wallCornerHandles } from '../plan-interaction.js'
 import { CUTAWAY_HEIGHT } from '../wall-layer.js'
 import { objectsInBox } from './box-selection.js'
 import type { ViewportCamera } from './camera.js'
@@ -35,7 +43,7 @@ import {
 
 type Pending3DPick =
   | { kind: 'opening'; id: string }
-  | { kind: 'wall'; id: string }
+  | { kind: 'wall'; id: string; drag?: { geom: WallGeometry; origin: Vec2; planeY: number } }
   | { kind: 'room'; id: string | null }
 
 interface ItemHeightDrag {
@@ -96,6 +104,16 @@ function clampValue(v: number, min: number, max: number): number {
 
 export class ViewportPointer {
   private readonly raycaster = new THREE.Raycaster()
+  private groupDrag: {
+    pointerId: number
+    clientX: number
+    clientY: number
+    origin: Vec2
+    planeY: number
+    hit: { kind: 'wall' | 'item' | 'opening'; id: string }
+    input: MoveSelectionInput
+    moved: boolean
+  } | null = null
   private boxStart: {
     pointerId: number
     clientX: number
@@ -297,25 +315,25 @@ export class ViewportPointer {
   ): { geom: WallGeometry; corner: WallGeometry['start']; planeY: number } | null {
     if (this.overlay.editableWallIds.length === 0 || !this.scene.doc) return null
     const chain = getCollinearChainGeometry(this.scene.doc, this.overlay.selectedWallIds)
-    if (!chain) return null
-    const allCutaway = chain.wallIds.every((id) => this.scene.walls.isWallCutaway(id))
-    const planeY = allCutaway ? CUTAWAY_HEIGHT : chain.maxHeight
-
-    const candidates: Array<{ wallId: string; corner: WallGeometry['start'] }> = [
-      { wallId: chain.startWallId, corner: chain.start },
-      { wallId: chain.endWallId, corner: chain.end },
-    ]
-    let best: { geom: WallGeometry; corner: WallGeometry['start']; distPx: number } | null = null
-    for (const { wallId, corner } of candidates) {
-      const geom = this.scene.walls.entries.find((entry) => entry.wallId === wallId)?.geom
-      if (!geom) continue
+    const candidates = wallCornerHandles(
+      this.scene.doc,
+      this.overlay.editableWallIds,
+      chain,
+      (id, h) => this.scene.walls.getWallDisplayHeight(id, h),
+    )
+    let best = null
+    let bestDistance = 14
+    for (const candidate of candidates) {
+      const { corner, planeY } = candidate
       const off = this.screenOffsetToWorld3D(e, new THREE.Vector3(corner.x, planeY, corner.y))
-      const d = off ? Math.hypot(off.x, off.y) : null
-      if (d !== null && d <= 14 && (!best || d < best.distPx)) {
-        best = { geom, corner, distPx: d }
+      if (!off) continue
+      const d = Math.hypot(off.x, off.y)
+      if (d <= bestDistance) {
+        best = candidate
+        bestDistance = d
       }
     }
-    return best ? { geom: best.geom, corner: best.corner, planeY } : null
+    return best
   }
 
   private pickSelectedOpeningHeightHandle3D(
@@ -752,7 +770,104 @@ export class ViewportPointer {
     return true
   }
 
+  // Pure wall selections have their own corner/height handles in PlanEditor.
+  // Delay narrowing a mixed selection until release so a drag keeps all members.
+  private beginGroupDrag(e: PointerEvent, pt: Vec2): boolean {
+    const { selectedWallIds, selectedItemIds, selectedOpeningIds } = this.overlay
+    const count = selectedItemIds.length + selectedOpeningIds.length
+    const doc = this.scene.doc
+    if (!doc || !count || count + selectedWallIds.length < 2) return false
+    const item = this.scene.items.pickHit(this.raycaster)
+    let hit: NonNullable<typeof this.groupDrag>['hit'] | undefined
+    let planeY = 0
+    if (this.camera.mode === '3d') {
+      const wall = this.scene.walls.pick3D(this.raycaster, doc.openings, pt)
+      const picked =
+        item && (!wall || item.distance <= wall.distance)
+          ? { kind: 'item' as const, ...item }
+          : wall
+      if (!picked) return false
+      hit = picked
+      planeY = this.raycaster.ray.at(picked.distance, new THREE.Vector3()).y
+    } else {
+      const entries = this.scene.walls.entries
+      const scale = this.camera.planCmPerPixel
+      const op = pickOpening(entries, doc.openings, pt, scale)?.opening
+      if (op) hit = { kind: 'opening', id: op.id }
+      else if (item) hit = { kind: 'item', id: item.id }
+      else {
+        const wall = nearestWall(entries, pt, 4 * scale)?.geom.wall
+        if (wall) hit = { kind: 'wall', id: wall.id }
+      }
+    }
+    if (!hit) return false
+    const ids =
+      hit.kind === 'item'
+        ? selectedItemIds
+        : hit.kind === 'opening'
+          ? selectedOpeningIds
+          : selectedWallIds
+    if (!ids.includes(hit.id)) return false
+    const origin = planeY ? this.castPointerAtY(e, planeY) : pt
+    if (!origin) return false
+    this.groupDrag = {
+      pointerId: e.pointerId,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      origin,
+      planeY,
+      hit,
+      moved: false,
+      input: { selectedWallIds, selectedItemIds, selectedOpeningIds, translation: { x: 0, y: 0 } },
+    }
+    this.dom.style.cursor = 'grabbing'
+    return true
+  }
+
+  private moveGroup(e: PointerEvent): void {
+    const drag = this.groupDrag
+    const doc = this.scene.doc
+    if (!doc || !drag || drag.pointerId !== e.pointerId) return
+    if (!drag.moved && Math.hypot(e.clientX - drag.clientX, e.clientY - drag.clientY) < 4) return
+    const pt = this.castPointerAtY(e, drag.planeY)
+    if (!pt) return
+    drag.moved = true
+    drag.input.translation = {
+      x: quantize(pt.x - drag.origin.x, 0.5),
+      y: quantize(pt.y - drag.origin.y, 0.5),
+    }
+    try {
+      const { next, delta, wallIds } = previewSelectionMove(doc, drag.input)
+      this.overlay.translation = delta
+      this.overlay.wallPreview = next
+      this.overlay.previewWallIds = wallIds
+      this.overlay.wallError = null
+      this.scene.items.previewTransforms(next)
+    } catch (error) {
+      this.overlay.translation = undefined
+      this.overlay.wallPreview = null
+      this.overlay.previewWallIds = null
+      this.overlay.wallError = error instanceof Error ? error.message : '无法移动所选对象'
+      this.scene.items.previewTransforms(doc)
+    }
+    this.dom.style.cursor = this.overlay.wallError ? 'not-allowed' : 'grabbing'
+    this.overlay.rebuild(doc, this.camera.mode)
+    this.labels.emitRoomLabels()
+  }
+
   public cancelItemInteraction(): boolean {
+    if (this.groupDrag) {
+      this.groupDrag = null
+      this.overlay.translation = undefined
+      this.overlay.wallPreview = null
+      this.overlay.previewWallIds = null
+      this.overlay.wallError = null
+      if (this.scene.doc) this.scene.items.previewTransforms(this.scene.doc)
+      this.dom.style.cursor = 'default'
+      this.overlay.rebuild(this.scene.doc, this.camera.mode)
+      this.labels.emitRoomLabels()
+      return true
+    }
     if (this.cancelBoxSelection()) return true
     this.pendingItemToggle = false
     const id = this.itemHeightDrag?.itemId ?? this.itemResizeDrag?.itemId ?? this.draggingItemId
@@ -803,8 +918,8 @@ export class ViewportPointer {
     else this.callbacks.onSelectWall?.(id)
     this.labels.emitWallSelection()
     this.labels.emitOpeningSelection()
-    this.labels.emitItemSelection()
     this.overlay.rebuild(this.scene.doc, this.camera.mode)
+    this.labels.emitItemSelection()
   }
 
   private selectOpening(id: string): void {
@@ -818,8 +933,8 @@ export class ViewportPointer {
     this.callbacks.onSelectOpening?.(id)
     if (hadWall) this.labels.emitWallSelection()
     this.labels.emitOpeningSelection()
-    this.labels.emitItemSelection()
     this.overlay.rebuild(this.scene.doc, this.camera.mode)
+    this.labels.emitItemSelection()
   }
 
   private selectRoom(id: string | null): void {
@@ -834,12 +949,13 @@ export class ViewportPointer {
     this.callbacks.onSelectRoom?.(id)
     if (hadWall) this.labels.emitWallSelection()
     this.labels.emitOpeningSelection()
-    this.labels.emitItemSelection()
     this.overlay.rebuild(this.scene.doc, this.camera.mode)
+    this.labels.emitItemSelection()
   }
 
   private onPointerDown = (e: PointerEvent): void => {
     if (
+      this.groupDrag ||
       this.boxStart ||
       this.draggingItemId ||
       this.plan.activePointerId !== undefined ||
@@ -893,6 +1009,7 @@ export class ViewportPointer {
       if (pt) this.plan.drawPoint(pt, e.shiftKey)
       return
     }
+    if (pt && !e.shiftKey && this.overlay.tool === 'select' && this.beginGroupDrag(e, pt)) return
     if (this.camera.mode === '2d') {
       const itemResizeHit = this.pickSelectedItemResizeHandle(e)
       if (itemResizeHit && this.beginItemResizeDrag(e, itemResizeHit.item, itemResizeHit.handle)) {
@@ -927,7 +1044,7 @@ export class ViewportPointer {
         const pt3d = this.castPointerAtY(e, handleHit.planeY)
         if (pt3d) {
           this.lastWallClick3D = null
-          this.plan.beginCornerDrag3D(
+          this.plan.beginCornerDrag(
             handleHit.geom,
             handleHit.corner,
             pt3d,
@@ -1053,6 +1170,20 @@ export class ViewportPointer {
       this.pending3DPick = wallOrOpeningHit
         ? { kind: wallOrOpeningHit.kind, id: wallOrOpeningHit.id }
         : { kind: 'room', id: clickedRoomId }
+      if (
+        !e.shiftKey &&
+        this.pending3DPick?.kind === 'wall' &&
+        wallOrOpeningHit &&
+        this.overlay.editableWallIds.includes(wallOrOpeningHit.id)
+      ) {
+        const geom = this.scene.walls.entries.find(
+          (entry) => entry.wallId === wallOrOpeningHit.id,
+        )?.geom
+        // Keep the pointer on the picked horizontal plane so a tall wall
+        // moves at the same screen speed as the pointer.
+        const hit = this.raycaster.ray.at(wallOrOpeningHit.distance, new THREE.Vector3())
+        if (geom) this.pending3DPick.drag = { geom, origin: { x: hit.x, y: hit.z }, planeY: hit.y }
+      }
       dom.style.cursor = 'grab'
       return
     }
@@ -1076,11 +1207,15 @@ export class ViewportPointer {
     this.callbacks.onSelectItem?.(itemId)
     if (hadWall) this.labels.emitWallSelection()
     this.labels.emitOpeningSelection()
-    this.labels.emitItemSelection()
     this.overlay.rebuild(this.scene.doc, this.camera.mode)
+    this.labels.emitItemSelection()
   }
 
   private onPointerMove = (e: PointerEvent): void => {
+    if (this.groupDrag) {
+      this.moveGroup(e)
+      return
+    }
     if (this.boxStart) {
       const start = this.boxStart
       if (start.pointerId !== e.pointerId) return
@@ -1282,6 +1417,16 @@ export class ViewportPointer {
     if (this.isOrbiting && this.camera.mode === '3d') {
       const dx = e.clientX - this.orbitStartClient.x
       const dy = e.clientY - this.orbitStartClient.y
+      if (this.pending3DPick?.kind === 'wall' && this.pending3DPick.drag) {
+        if (Math.hypot(dx, dy) <= 3) return
+        const { geom, origin, planeY } = this.pending3DPick.drag
+        this.pending3DPick = null
+        this.isOrbiting = false
+        this.lastWallClick3D = null
+        this.plan.beginWallDrag(geom, origin, e.pointerId, planeY)
+        this.plan.moveWallPreview(this.castPointerAtY(e, planeY))
+        return
+      }
       if (Math.hypot(dx, dy) > 3) {
         this.orbitMoved = true
         this.lastWallClick3D = null
@@ -1424,7 +1569,10 @@ export class ViewportPointer {
       }
       const pt = this.castPointer(e)
       const hit = this.scene.walls.pick3D(this.raycaster, this.scene.doc?.openings ?? [], pt)
-      if (hit?.kind === 'opening' && hit.id === this.overlay.selectedOpeningId) {
+      if (
+        (hit?.kind === 'opening' && hit.id === this.overlay.selectedOpeningId) ||
+        (hit?.kind === 'wall' && this.overlay.editableWallIds.includes(hit.id))
+      ) {
         this.dom.style.cursor = 'grab'
       } else if (hit) {
         this.dom.style.cursor = 'pointer'
@@ -1440,6 +1588,20 @@ export class ViewportPointer {
       dom.releasePointerCapture(e.pointerId)
     }
 
+    if (this.groupDrag) {
+      const drag = this.groupDrag
+      if (drag.pointerId !== e.pointerId) return
+      this.moveGroup(e)
+      const delta = this.overlay.translation
+      this.cancelItemInteraction()
+      if (!drag.moved) {
+        const { kind, id } = drag.hit
+        if (kind === 'item') this.selectItem(id)
+        else if (kind === 'opening') this.selectOpening(id)
+        else this.selectWall(id)
+      } else if (delta && (delta.x || delta.y)) this.callbacks.onMoveSelectionCommit?.(drag.input)
+      return
+    }
     if (this.boxStart) {
       const start = this.boxStart
       if (start.pointerId !== e.pointerId) return

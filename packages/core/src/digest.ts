@@ -1,26 +1,13 @@
 import type { BomSummary, SceneDigest, SceneDocument, WallDigest } from '@traceroom/schema'
 import { polygonBounds, polygonPerimeter, polygonSignedArea, quantize } from './math.js'
 import {
+  classifyWallDirection,
   computeWallFreeSegments,
   getRoomPolygon,
   getRoomWalls,
   getWallRoomSide,
 } from './topology.js'
 import { validateLayout } from './validator.js'
-
-function classifyWallDirection(
-  inwardX: number,
-  inwardY: number,
-): 'N' | 'S' | 'E' | 'W' | 'DIAGONAL' {
-  // If inward normal points South (+Y), the wall sits on the North side of the room
-  if (Math.abs(inwardY) >= 0.85) {
-    return inwardY > 0 ? 'N' : 'S'
-  }
-  if (Math.abs(inwardX) >= 0.85) {
-    return inwardX > 0 ? 'W' : 'E'
-  }
-  return 'DIAGONAL'
-}
 
 export function buildSceneDigest(doc: SceneDocument, filterRoomId?: string): SceneDigest {
   const targetRooms = filterRoomId

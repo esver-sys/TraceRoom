@@ -92,6 +92,25 @@ describe('Plan interaction without a browser', () => {
     expect(diag.input.corner).toEqual({ id: g.start.id, x: 51, y: 149 })
   })
 
+  it('snaps a free end to the face centerline and respects Shift for a deliberate gap', () => {
+    const engine = new TraceRoomEngine()
+    engine.addWall(0, 0, 500, 0)
+    const { wallId } = engine.addWall(200, 150, 200, 60)
+    const doc = engine.getDocument()
+    const walls = doc.floorplan.walls.map((w) => {
+      const geom = getWallGeometry(doc, w.id)
+      if (!geom) throw new Error('missing wall')
+      return { geom }
+    })
+    const g = getWallGeometry(doc, wallId)
+    if (!g) throw new Error('missing wall')
+    const drag = (freeAngle: boolean) =>
+      wallDragInputWithMeta(g, g.end, { x: 200, y: 11 }, g.end, { walls, freeAngle })
+    expect(drag(true).input.corner?.y).toBe(11)
+    expect(drag(false).input.corner?.y).toBe(0)
+    engine.modifyWall(drag(false).input)
+    expect(engine.getDocument().floorplan.walls).toHaveLength(3)
+  })
   it('snaps drawn walls to 0/45/90 degrees and honours freeAngle', () => {
     expect(snapDrawAngle({ x: 100, y: 100 }, { x: 250, y: 121 }, false)).toEqual({
       x: 250,

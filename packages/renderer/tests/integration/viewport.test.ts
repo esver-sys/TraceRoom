@@ -96,6 +96,137 @@ afterEach(() => {
 })
 
 describe('TraceRoomViewport', () => {
+  it('keeps a 3D furniture selection together and cancels without committing', () => {
+    const onMoveSelectionCommit = vi.fn()
+    const onSelectItem = vi.fn()
+    const onMeasurementsChange = vi.fn()
+    const { vp, pointer } = mount(
+      { onMoveSelectionCommit, onSelectItem, onMeasurementsChange },
+      createStarterStudioDoc(),
+    )
+    vp.setViewMode('3d')
+    const ids = { selectedItemIds: ['it4', 'it3'], selectedOpeningIds: [], selectedWallIds: [] }
+    vp.setObjectSelection(ids)
+    frame()
+    const drag = () => {
+      pointer('pointerdown', 167.5, 265, {}, 40)
+      pointer('pointermove', 197.5, 285, {}, 40)
+    }
+    drag()
+    expect(onMeasurementsChange.mock.lastCall?.[0]?.values.translation.x).toBeGreaterThan(25)
+    vp.cancelItemInteraction()
+    pointer('pointerup', 197.5, 285, {}, 40)
+    expect(onMoveSelectionCommit).not.toHaveBeenCalled()
+    frame()
+    drag()
+    pointer('pointerup', 197.5, 285, {}, 40)
+    expect(onMoveSelectionCommit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(ids))
+    expect(onSelectItem).not.toHaveBeenCalled()
+  })
+
+  it('translates an isolated wall in both axes without changing its size or rotation', () => {
+    const engine = new TraceRoomEngine()
+    const { wallId } = engine.addWall(0, 0, 300, 0)
+    const onWallGroupEditCommit = vi.fn()
+    const onMeasurementsChange = vi.fn()
+    const { vp, pointer } = mount(
+      { onWallGroupEditCommit, onMeasurementsChange },
+      engine.getDocument(),
+    )
+    vp.setSelection(null, null, null, wallId)
+    for (const [dx, dy] of [
+      [80, 0],
+      [0, -60],
+      [-80, 35],
+    ] as const) {
+      pointer('pointerdown', 150, 0)
+      pointer('pointermove', 150 + dx, dy)
+      expect(onMeasurementsChange.mock.lastCall?.[0]?.values.walls[0]).toMatchObject({
+        lengthCm: 300,
+        mid: { x: 150 + dx, y: dy },
+      })
+      expect(onWallGroupEditCommit).not.toHaveBeenCalled()
+      pointer('pointerup', 150 + dx, dy)
+      expect(onWallGroupEditCommit).toHaveBeenCalledExactlyOnceWith({
+        wallIds: [wallId],
+        translation: { x: dx, y: dy },
+      })
+      onWallGroupEditCommit.mockClear()
+    }
+    vp.setWallCutawayMode('full')
+    vp.setViewMode('3d')
+    frame()
+    pointer('pointerdown', 150, 0, {}, 140)
+    pointer('pointermove', 210, 0, {}, 140)
+    pointer('pointerup', 210, 0, {}, 140)
+    expect(onWallGroupEditCommit.mock.lastCall?.[0].translation.x).toBeGreaterThan(50)
+    expect(onWallGroupEditCommit.mock.lastCall?.[0].translation.y).toBeCloseTo(0)
+  })
+
+  it('drags connected corners in either view and translates the selected 3D wall on its hit plane', () => {
+    const onWallEditCommit = vi.fn()
+    const onWallSelectionChange = vi.fn()
+    const onMeasurementsChange = vi.fn()
+    const { vp, doc, pointer } = mount({
+      onWallEditCommit,
+      onWallSelectionChange,
+      onMeasurementsChange,
+    })
+    const ids = doc.floorplan.walls
+      .filter((w) => {
+        const g = getWallGeometry(doc, w.id)
+        return g && ((g.start.x === 0 && g.start.y === 0) || (g.end.x === 0 && g.end.y === 0))
+      })
+      .map((w) => w.id)
+    vp.setSelection(null, null, null, ids[0], ids)
+    expect(onWallSelectionChange.mock.lastCall?.[0].corners).toHaveLength(3)
+    pointer('pointerdown', 0, 0)
+    pointer('pointermove', -40, -40, { shiftKey: true })
+    const measurements = onMeasurementsChange.mock.lastCall?.[0]
+    expect(measurements.values.walls.map((w: { lengthCm: number }) => w.lengthCm)).toEqual([
+      541.5, 441.8,
+    ])
+    expect(onWallEditCommit).not.toHaveBeenCalled()
+    vp.cancelWallInteraction()
+    vp.setWallCutawayMode('full')
+    vp.setViewMode('3d')
+    frame()
+    pointer('pointerdown', 0, 0, {}, 280)
+    pointer('pointermove', -40, 0, {}, 280)
+    pointer('pointerup', -40, 0, {}, 280)
+    expect(onWallEditCommit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ corner: expect.objectContaining({ x: -40, y: 0 }) }),
+    )
+    onWallEditCommit.mockClear()
+    vp.setSelection(null, null, null, ids[0])
+    pointer('pointerdown', 310, 0, {}, 140)
+    pointer('pointermove', 310, 45, {}, 140)
+    expect(onMeasurementsChange.mock.lastCall?.[0].values.shiftCm).toBeGreaterThan(35)
+    pointer('pointerup', 310, 45, {}, 140)
+    expect(onWallEditCommit).toHaveBeenCalledExactlyOnceWith({
+      wallId: ids[0],
+      shiftCm: expect.any(Number),
+    })
+  })
+
+  it('applies the preset to the preview and commit and displays the included angle while chaining', () => {
+    const onAddWallCommit = vi.fn()
+    const onDrawPreviewChange = vi.fn()
+    const { vp, pointer } = mount({ onAddWallCommit, onDrawPreviewChange })
+    vp.setTool('draw_wall')
+    pointer('pointerdown', 100, 100)
+    pointer('pointermove', 180, 100)
+    vp.setDrawLength(125.3)
+    expect(onDrawPreviewChange.mock.lastCall?.[0].lengthCm).toBe(125.3)
+    pointer('pointerdown', 180, 100)
+    expect(onAddWallCommit).toHaveBeenCalledWith(100, 100, 225.3, 100, true)
+    pointer('pointermove', 305, 180)
+    expect(onDrawPreviewChange.mock.lastCall?.[0]).toMatchObject({ angleDeg: 135, lengthCm: 125.3 })
+    vp.setDrawLength(null)
+    expect(onDrawPreviewChange.mock.lastCall?.[0].lengthCm).not.toBe(125.3)
+    expect(() => vp.setDrawLength(0)).toThrow('预定长度')
+  })
+
   it('keeps the projection callback order on document refresh, mode switches and zoom', () => {
     const events: string[] = []
     const { vp, canvas, doc } = mount({
@@ -264,6 +395,7 @@ describe('TraceRoomViewport', () => {
       start: { x: 100, y: 260 },
       end: { x: 100, y: 100 },
       lengthCm: 160,
+      angleDeg: 90,
       chained: true,
       closing: true,
     })
@@ -1214,5 +1346,65 @@ describe('TraceRoomViewport', () => {
     pointer('pointerdown', 250, 200, { button: 2 })
     pointer('pointerup', 250, 200, { button: 2 })
     expect(onMeasureChange).toHaveBeenLastCalledWith(null)
+  })
+
+  it('keeps full length, live split segments and handles when dragging a wall across or onto existing walls', () => {
+    const engine = new TraceRoomEngine(createStarterStudioDoc())
+    const { wallId: vertId } = engine.addWall(220, -180, 220, -80)
+    const { wallId: horizId } = engine.addWall(430, -80, 970, -80)
+    const onWallSelectionChange = vi.fn()
+    const onMeasurementsChange = vi.fn()
+    const onWallEditCommit = vi.fn()
+    const onWallGroupEditCommit = vi.fn()
+    const { vp, pointer } = mount(
+      {
+        onWallSelectionChange,
+        onMeasurementsChange,
+        onWallEditCommit,
+        onWallGroupEditCommit,
+      },
+      engine.getDocument(),
+    )
+
+    // 1. Dragging B end of vertical wall across the north wall keeps full length (300 cm) and shows both split lengths.
+    vp.setSelection(null, null, null, vertId)
+    pointer('pointerdown', 220, -80)
+    pointer('pointermove', 220, 120)
+    const crossSel = onWallSelectionChange.mock.lastCall?.[0]
+    expect(crossSel).toMatchObject({ lengthCm: 300, segmentCount: 2, error: null })
+    expect(crossSel.corners).toHaveLength(1)
+    expect(crossSel.end.y).toBeGreaterThan(crossSel.corners[0].pos.y + 10)
+    expect(
+      onMeasurementsChange.mock.lastCall?.[0]?.values.walls.map(
+        (w: { lengthCm: number }) => w.lengthCm,
+      ),
+    ).toEqual([180, 120])
+    pointer('pointerup', 220, 120)
+    expect(onWallEditCommit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        wallId: vertId,
+        corner: expect.objectContaining({ x: 220, y: 120 }),
+      }),
+    )
+
+    // 2. Translating horizontal wall onto the north wall preserves the 540 cm chain and all 3 segments in preview.
+    vp.setSelection(null, null, null, horizId)
+    pointer('pointerdown', 700, -80)
+    pointer('pointermove', 700, 0)
+    expect(onWallSelectionChange.mock.lastCall?.[0]).toMatchObject({
+      lengthCm: 540,
+      segmentCount: 3,
+      error: null,
+    })
+    expect(
+      onMeasurementsChange.mock.lastCall?.[0]?.values.walls.map(
+        (w: { lengthCm: number }) => w.lengthCm,
+      ),
+    ).toEqual([90, 380, 70])
+    pointer('pointerup', 700, 0)
+    expect(onWallGroupEditCommit).toHaveBeenCalledExactlyOnceWith({
+      wallIds: [horizId],
+      translation: { x: 0, y: 80 },
+    })
   })
 })

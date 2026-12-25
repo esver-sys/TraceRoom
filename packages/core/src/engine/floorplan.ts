@@ -1,6 +1,8 @@
 import {
   type CreateRectRoomInput,
   CreateRectRoomInputSchema,
+  type DetachWallEndInput,
+  DetachWallEndInputSchema,
   type ModifyWallGroupInput,
   ModifyWallGroupInputSchema,
   type ModifyWallInput,
@@ -8,7 +10,7 @@ import {
   type SceneDocument,
 } from '@traceroom/schema'
 import { dist, quantize } from '../math.js'
-import { findRoomContainingPoint } from '../topology.js'
+import { findRoomContainingPoint, getWallGeometry } from '../topology.js'
 import { previewWallEdit, previewWallGroupEdit, reconcileWallChange } from '../walls.js'
 import { type CommandResult, nextShortId } from './command.js'
 
@@ -73,7 +75,7 @@ export function createRectRoom(
     }
   }
 
-  const reconciled = reconcileWallChange(next)
+  const reconciled = reconcileWallChange(next, input.clearExisting ? undefined : doc)
   const center = { x: input.x + input.widthCm / 2, y: input.y + input.depthCm / 2 }
   const targetRoom = findRoomContainingPoint(reconciled, center)
   if (targetRoom) {
@@ -96,17 +98,28 @@ export function addWall(
   y1: number,
   x2: number,
   y2: number,
-  options?: { thickness?: number | undefined; isStructural?: boolean | undefined },
+  options?: {
+    thickness?: number | undefined
+    isStructural?: boolean | undefined
+    precise?: boolean
+  },
 ): CommandResult<{ wallId: string }> {
-  const p1 = { x: quantize(x1, 0.5), y: quantize(y1, 0.5) }
-  const p2 = { x: quantize(x2, 0.5), y: quantize(y2, 0.5) }
+  // Fixed-length previews already resolve the endpoint. Re-snapping it
+  // to a nearby corner could silently change the requested length.
+  const step = options?.precise ? 0.1 : 0.5
+  const p1 = { x: quantize(x1, step), y: quantize(y1, step) }
+  const p2 = { x: quantize(x2, step), y: quantize(y2, step) }
   if (dist(p1, p2) < 10) {
     throw new Error('墙体长度至少需要 10cm')
   }
   const next = structuredClone(doc)
   const findOrCreateCorner = (p: { x: number; y: number }): string => {
-    const snap = next.floorplan.corners.find((c) => dist(c, p) < 12)
-    if (snap) return snap.id
+    const snap = next.floorplan.corners.find((c) => dist(c, p) < (options?.precise ? 2 : 12))
+    if (snap) {
+      if (options?.precise && dist(snap, p) > 0)
+        throw new Error('定长端点距已有墙角不足 2 cm，请调整长度或方向')
+      return snap.id
+    }
     const id = nextShortId(
       'c',
       next.floorplan.corners.map((c) => c.id),
@@ -133,8 +146,18 @@ export function addWall(
     frontSurface: { color: '#F5F2EB' },
     backSurface: { color: '#ECE8DF' },
   })
-  const reconciled = reconcileWallChange(next)
-  return { next: reconciled, label: '绘制墙体', value: { wallId } }
+  const reconciled = reconcileWallChange(next, doc)
+  // A fully covered stroke reuses the existing segment at its start.
+  const result =
+    reconciled.floorplan.walls.find((w) => w.id === wallId) ??
+    reconciled.floorplan.walls.find((w) => {
+      const g = getWallGeometry(reconciled, w.id)
+      if (!g || !(g.start.id === startId || g.end.id === startId)) return false
+      const sign = g.start.id === startId ? 1 : -1
+      return sign * ((p2.x - p1.x) * g.tangent.x + (p2.y - p1.y) * g.tangent.y) > dist(p1, p2) - 0.1
+    })
+  if (!result) throw new Error('未找到分段后的墙体')
+  return { next: reconciled, label: '绘制墙体', value: { wallId: result.id } }
 }
 
 export function modifyWall(doc: SceneDocument, rawInput: ModifyWallInput): CommandResult<void> {
@@ -155,6 +178,38 @@ export function modifyWalls(
     next,
     label: input.wallIds.length > 1 ? `批量编辑 ${input.wallIds.length} 段墙体` : '编辑墙体',
     value: undefined,
+  }
+}
+
+export function detachWallEnd(doc: SceneDocument, raw: DetachWallEndInput): CommandResult<void> {
+  const { wallId, cornerId } = DetachWallEndInputSchema.parse(raw)
+  const next = structuredClone(doc)
+  const { walls, corners } = next.floorplan
+  const wall = walls.find((w) => w.id === wallId)
+  const corner = corners.find((c) => c.id === cornerId)
+  if (!wall || !corner || (wall.startId !== cornerId && wall.endId !== cornerId))
+    throw new Error('端点不属于所选墙体')
+  if (!walls.some((w) => w !== wall && (w.startId === cornerId || w.endId === cornerId)))
+    throw new Error('该端点没有连接其他墙体')
+  // Connectivity is by ID. Keep both positions and the split host segments
+  // intact so detaching never shortens a wall or moves an opening.
+  const id = nextShortId(
+    'c',
+    corners.map((c) => c.id),
+  )
+  corners.push({ ...corner, id })
+  const start = wall.startId === cornerId
+  if (start) wall.startId = id
+  else wall.endId = id
+  for (const item of next.items) {
+    const { host } = item
+    if (host.type === 'corner' && host.cornerId === cornerId && host.primaryWallId === wallId)
+      item.host = { type: 'none' }
+  }
+  return {
+    next: reconcileWallChange(next, doc),
+    value: undefined,
+    label: `断开墙体 ${start ? 'A' : 'B'} 端`,
   }
 }
 
@@ -180,6 +235,6 @@ export function removeWall(doc: SceneDocument, wallId: string): CommandResult<bo
     usedCorners.add(w.endId)
   }
   next.floorplan.corners = next.floorplan.corners.filter((c) => usedCorners.has(c.id))
-  const reconciled = reconcileWallChange(next)
+  const reconciled = reconcileWallChange(next, doc)
   return { next: reconciled, label: '删除墙体', value: true }
 }

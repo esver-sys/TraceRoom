@@ -1,10 +1,11 @@
-import type { Vec2 } from '@traceroom/core'
+import type { Vec2, measureRoomClearances, measureWalls } from '@traceroom/core'
 import type {
   AddOpeningInput,
   ModifyItemInput,
   ModifyOpeningInput,
   ModifyWallGroupInput,
   ModifyWallInput,
+  MoveSelectionInput,
   Opening,
   PlaceAtPositionInput,
   SceneItem,
@@ -40,7 +41,38 @@ export function isItemPlacementTool(tool: InteractionTool): tool is ItemPlacemen
   return typeof tool === 'object' && tool.kind === 'item'
 }
 
+export const wallSideLabel = {
+  N: '北侧墙',
+  E: '东侧墙',
+  S: '南侧墙',
+  W: '西侧墙',
+  DIAGONAL: '斜墙',
+}
+
+export interface SelectionMeasurements {
+  translation?: Vec2 | undefined
+  error?: string | null
+  item?: { id: string; room: ReturnType<typeof measureRoomClearances>; delta: Vec2 } | undefined
+  walls: ReturnType<typeof measureWalls>
+  shiftCm?: number | undefined
+}
+
+export interface MeasurementProjection {
+  values: SelectionMeasurements
+  labels: {
+    key: string
+    pos: Vec2
+    value: number
+    target:
+      | { kind: 'itemGap'; itemId: string; wallId: string }
+      | { kind: 'wallGap'; wallId: string; oppositeId: string }
+      | { kind: 'angle'; wallId: string; otherId: string; cornerId: string }
+      | { kind: 'length'; wallIds: string[]; primary: boolean }
+  }[]
+}
+
 export interface WallSelectionProjection {
+  corners?: { id: string; pos: Vec2 }[]
   start?: Vec2 | undefined
   end?: Vec2 | undefined
   label: Vec2
@@ -163,6 +195,7 @@ export interface DrawWallPreview {
   start: Vec2
   end: Vec2
   lengthCm: number
+  angleDeg?: number | undefined
   chained?: boolean | undefined
   closing?: boolean | undefined
 }
@@ -186,6 +219,8 @@ export interface SelectionBox {
 }
 
 export interface ViewportCallbacks {
+  onMoveSelectionCommit?: (input: MoveSelectionInput) => void
+  onMeasurementsChange?: (projection: MeasurementProjection | null) => void
   onSelectionBoxChange?: (box: SelectionBox | null) => void
   onSelectBox?: (ids: ObjectSelection, additive: boolean) => void
   onSelectWall?: (wallId: string, options?: WallSelectOptions) => void
@@ -208,7 +243,13 @@ export interface ViewportCallbacks {
   onClearanceLabelsChange?: (labels: ClearanceLabelProjection[]) => void
   onMeasureChange?: (measure: MeasureProjection | null) => void
   onCancelTool?: () => void
-  onAddWallCommit?: (x1: number, y1: number, x2: number, y2: number) => boolean | undefined
+  onAddWallCommit?: (
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    precise?: boolean,
+  ) => boolean | undefined
   onRoomLabelsChange?: (labels: RoomLabelProjection[]) => void
   onDrawPreviewChange?: (preview: DrawWallPreview | null) => void
 }

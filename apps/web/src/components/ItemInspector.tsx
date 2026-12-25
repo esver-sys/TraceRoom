@@ -5,6 +5,7 @@ import { Copy, Lock, RotateCw, Trash2, Unlock } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useStudioStore } from '../store/use-studio-store.js'
 import { DimensionField } from './DimensionField.js'
+import { ItemDistances } from './SelectionMeasurements.js'
 
 const ITEM_SWATCHES = [
   '#DCE2D7',
@@ -137,6 +138,7 @@ export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
         </div>
       </div>
 
+      <ItemDistances id={selectedItem.id} />
       {/* Parametric Dimensions */}
       <div className="rounded-lg border border-[#E2DACB] bg-white p-2.5 space-y-2.5">
         <div className="text-[11px] font-medium text-[#524C44]">参数化尺寸（cm）</div>

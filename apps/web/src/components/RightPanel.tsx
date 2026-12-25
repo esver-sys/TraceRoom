@@ -110,7 +110,8 @@ export function RightPanel({ onRotatePlacement, onClearMeasurement }: RightPanel
                 {selectedItemIds.length} 件
               </p>
               <p className="text-[11px] leading-relaxed">
-                Shift + 点击增减对象，2D 下按住 Shift 框选可追加。按 Esc 清空选择。
+                拖动已选对象可整组移动，门窗沿墙移动。Shift + 点击增减对象，2D 下按住 Shift
+                框选可追加。按 Esc 清空选择。
               </p>
               {linkedCount > 0 && (
                 <p className="text-[#9A4937]">
