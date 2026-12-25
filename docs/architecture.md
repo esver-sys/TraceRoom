@@ -21,7 +21,8 @@ flowchart TD
     CAT["@traceroom/catalog (Parametric Furniture)"]
     CORE["@traceroom/core (Headless Spatial Kernel)"]
     REN["@traceroom/renderer (Three.js 2.5D Line-Art)"]
-    MCP["@traceroom/mcp (MCP Server + Local Bridge)"]
+    MCP["@traceroom/mcp (stdio + Streamable HTTP)"]
+    API["Vercel Functions"] --> MCP
     WEB["@traceroom/web (Vite + React 19 Workbench)"]
 
     CAT --> S
@@ -44,7 +45,7 @@ flowchart TD
 - `packages/core`：仅依赖 `schema`、`catalog` 与纯数学计算库，**禁止引用 `three` / `react` / `ws` / DOM**。
 - `packages/catalog`：仅依赖 `schema`，输出声明式尺寸约束、参数化零件配方与净空区定义。
 - `packages/renderer`：纯 Three.js 渲染与交互封装，**禁止依赖 `react` / `react-dom` / `mcp`**。
-- `packages/mcp`：基于 `@modelcontextprotocol/sdk` 与本地 WebSocket Bridge，直接驱动 `@traceroom/core`。
+- `packages/mcp` 基于 `@modelcontextprotocol/sdk` 直接驱动 `@traceroom/core`。本地 stdio 和远程 Streamable HTTP 共用工具注册。
 - `apps/web`：Vite + React 19 + Tailwind CSS v4 + Zustand + Dexie.js 工作台。
 
 ---
@@ -143,6 +144,31 @@ flowchart TD
 
 ### 3.4 外部 MCP 与本地桥接
 
+#### 远程配对与部署
+
+第三方用户按[网页配对步骤](../README.md#让外部-ai-编辑画布)操作。站点管理员在正式发布前完成以下配置。
+
+1. 在 Vercel 项目中连接支持 [Redis REST API](https://upstash.com/docs/redis/features/restapi) 的 Upstash Redis，或为 Production 手动设置以下一组服务端环境变量。数据库需支持 `EVAL`、哈希表、读写和过期命令，令牌须具备读写权限。
+
+   | 来源 | HTTPS 地址 | 服务端令牌 |
+   | --- | --- | --- |
+   | Upstash | `UPSTASH_REDIS_REST_URL` | `UPSTASH_REDIS_REST_TOKEN` |
+   | Vercel KV 集成 | `KV_REST_API_URL` | `KV_REST_API_TOKEN` |
+
+   优先使用 Upstash 整组配置。变量不要加 `VITE_` 前缀。缺少配置时远程接口返回 503，本地绘图和本地桥接仍可用。
+2. 保留仓库根目录作为 Vercel 项目根目录。按[手动发布流程](#6-手动发布)发布 Web 和根目录 `api/` 下的两个 [Node.js 函数](https://vercel.com/docs/functions/runtimes/node-js)。无需开启分支预览。
+3. 发布后用示范户型创建配对，通过客户端调用 `get_scene_digest` 和 `apply_theme`，核对网页更新。结束配对后，使用旧配置访问应返回 401。
+
+**数据流与限制**
+
+- 网页同源请求 `/api/pairing`。POST 创建会话，GET 按 `since` 检查版本，无更新返回 204，PUT 携带原版本提交快照，DELETE 撤销。网页管理令牌只存在当前页面内存中。离开页面时使用 `keepalive` 尝试撤销，浏览器异常退出时依靠 Redis 到期清理。
+- 外部客户端向 `/api/mcp` 发送 Streamable HTTP POST，每次一条 JSON-RPC 消息。配置使用独立的 Bearer 令牌，不支持仅能填写 URL 或只支持 OAuth 的客户端。GET 返回 405，不建立长期 SSE 连接。每次请求按会话恢复引擎，工具成功后才写回有变化的画布。
+- Redis 用令牌摘要隔离会话，仅保存当前和上一个快照，远程 `undo_last_action` 可撤销最近一次同步写入。自创建起固定 30 分钟过期，更新不会续期。写入用 Lua 原子比对版本，冲突返回 409。网页暂停并提示用户选择版本，外部客户端需重新读取后再操作。
+- 画布限 512 KiB，墙体数与端点数的乘积不超过 250,000。单次 MCP 消息限 64 KiB。每个来源 IP 每分钟最多发起 10 次创建请求，每个配对的网页同步和 MCP 请求分别限每分钟 120 次。限流返回 429。
+- 开发时同时运行 `pnpm dev` 和 `pnpm dev:remote`。Vite 将这两个 API 转发到 `127.0.0.1:4788`，服务使用单进程内存，重启即清空。生产必须使用共享 Redis。
+
+#### 本地 stdio 与 WebSocket
+
 `@traceroom/mcp` 提供独立的命令行入口。在仓库根目录执行 `pnpm build` 后，可让 MCP 客户端以 `node` 启动 `packages/mcp/dist/cli.js`（使用绝对路径）。需要实时画布时追加 `--bridge-port 4789`。开发时也可以运行 `pnpm dev:mcp`，从标准错误输出读取本次启动的桥接地址。配对令牌只供本机会话使用。
 
 - 基于 `@modelcontextprotocol/sdk` 实现标准 `stdio` MCP Server，将内核语义能力封装为 24 个 Zod 强类型 Tool（覆盖房间、墙体精编、门窗增删改、家具语义摆放、方案分支派生/切换/按房间局部合并、空间体检、BOM 与无头 SVG 导出）。
@@ -191,6 +217,7 @@ flowchart TD
 | 工具状态、复制、分支、自动保存与互斥选择 | Web 的 `use-studio-store.ts`、`lib/storage.ts`、`ProjectsPanel.tsx`、`VariantCompareModal.tsx` | `tests/integration/store/use-studio-store.test.ts`、根目录 `tests/e2e/studio.spec.ts` |
 | 内置 AI 工具执行与原子事务 | Web 的 `lib/ai-client.ts` | `tests/integration/lib/ai-client.test.ts` |
 | 外部协议与本地桥接 | mcp 的 `server.ts`、`bridge.ts` | `tests/integration/server.test.ts`、`tests/security/bridge.test.ts` |
+| 远程配对与双向同步 | mcp 的 `remote/`、Web 的 `lib/remote-canvas.ts` | mcp 的 `tests/integration/remote.test.ts`、Web 的 `tests/integration/lib/remote-canvas.test.ts`、根目录 `tests/e2e/remote-mcp.spec.ts` |
 
 渲染器包内测试使用真实的 Three.js 相机、射线和场景对象，模拟画布事件、帧调度、尺寸监听和 WebGL 渲染器。根目录 Playwright 用例验证浏览器事件、工作台与内核联动，以及最终 WebGL 画面。
 
@@ -198,7 +225,7 @@ flowchart TD
 
 ### 4.2 Playwright 浏览器回归
 
-首次使用或更新 Playwright 后执行 `pnpm test:browser:install`，再运行 `pnpm test:browser`。根配置 `playwright.config.ts` 通过 Turbo 构建 Web 及依赖，允许复用同一版本的构建缓存。测试在 `http://127.0.0.1:4173` 启动独立的 Vite 生产预览，端口占用时直接失败，防止误测已有服务。
+首次使用或更新 Playwright 后执行 `pnpm test:browser:install`，再运行 `pnpm test:browser`。根配置 `playwright.config.ts` 通过 Turbo 构建 Web 及依赖，允许复用同一版本的构建缓存。测试启动独立的 Vite 生产预览（`127.0.0.1:4173`）和配对服务（`127.0.0.1:4788`），端口占用时直接失败，防止误测已有服务。
 
 | 命令 | 仓库根目录 | 验证内容 |
 | --- | --- | --- |
@@ -257,7 +284,7 @@ Vite 将 React、Three.js 基础模块和 WebGL 渲染模块独立缓存。这�
 
 1. 只读检查任务固定手动触发时的提交。[版本脚本](../scripts/release.ts)根据该提交的根清单生成候选版本，在临时工作区运行全量检查。检查失败时远端版本保持不变。
 2. 只有发布任务拥有 `contents: write`。它重新检出同一提交，核对候选清单的 Git 对象哈希和远端主分支位置，仅提交根 `package.json`。若 `main` 已前进，任务停止，禁止强推。工作流不创建 Git Tag 或 GitHub Release。
-3. [Vercel Git 集成](../vercel.json)仅允许 `main`，通过提交者邮箱和 `TraceRoom-Release: <运行 ID>` 标记筛选发布提交。Vercel 执行 `pnpm check`，成功后发布 `apps/web/dist`。部署检查根据提交 SHA 查询 Vercel 状态，并核对[正式站点](https://traceroom-one.vercel.app)的版本。修改生产域名时同步更新工作流。
+3. [Vercel Git 集成](../vercel.json)仅允许 `main`，通过提交者邮箱和 `TraceRoom-Release: <运行 ID>` 标记筛选发布提交。Vercel 执行 `pnpm check`，成功后发布 `apps/web/dist` 和 `api/` 下的远程 MCP 函数。部署检查根据提交 SHA 查询 Vercel 状态，并核对[正式站点](https://traceroom-one.vercel.app)的版本。修改生产域名时同步更新工作流。
 
 仓库须允许发布任务向 `main` 推送，且发起人的 GitHub 账号须关联对应的 Vercel 项目。提交标记用于过滤构建，仓库写权限仍需单独管理。
 

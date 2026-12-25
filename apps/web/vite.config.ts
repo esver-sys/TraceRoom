@@ -40,5 +40,9 @@ export default defineConfig({
   server: {
     host: '127.0.0.1',
     port: 5173,
+    // Keep the browser's Host for the same-origin pairing check.
+    proxy: {
+      '^/api/(pairing|mcp)(\\?|$)': { target: 'http://127.0.0.1:4788', changeOrigin: false },
+    },
   },
 })

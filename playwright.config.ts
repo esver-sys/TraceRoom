@@ -29,11 +29,14 @@ export default defineConfig({
     screenshot: 'only-on-failure',
     trace: 'retain-on-failure',
   },
-  webServer: {
-    command:
-      'pnpm exec turbo run build --filter=@traceroom/web && pnpm --filter @traceroom/web preview --host 127.0.0.1 --strictPort',
-    url: baseURL,
-    reuseExistingServer: false,
-    timeout: 180_000,
-  },
+  webServer: [
+    { command: 'pnpm dev:remote', port: 4788, reuseExistingServer: false },
+    {
+      command:
+        'pnpm exec turbo run build --filter=@traceroom/web && pnpm --filter @traceroom/web preview --host 127.0.0.1 --strictPort',
+      url: baseURL,
+      reuseExistingServer: false,
+      timeout: 180_000,
+    },
+  ],
 })

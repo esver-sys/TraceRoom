@@ -28,6 +28,7 @@ import type {
   ValidationIssue,
 } from '@traceroom/schema'
 import { create } from 'zustand'
+import { type RemoteState, createRemoteCanvas } from '../lib/remote-canvas.js'
 import type { AutosaveDraftRecord, SavedProjectRecord } from '../lib/storage.js'
 
 export type LeftTab = 'catalog' | 'rooms' | 'audit' | 'projects'
@@ -73,6 +74,10 @@ interface StudioState {
   bridgeUrl: string
   bridgeStatus: BridgeStatus
   bridgeError: string | null
+  remote: RemoteState
+  startRemote: () => Promise<void>
+  stopRemote: () => Promise<void>
+  resolveRemoteConflict: (source: 'local' | 'remote') => void
 
   // Actions
   syncFromEngine: () => void
@@ -149,6 +154,13 @@ function cancelPendingAutosave() {
 }
 
 export const useStudioStore = create<StudioState>((set, get) => {
+  const remote = createRemoteCanvas(engine, (state) => {
+    set({ remote: state })
+    if (state.status === 'conflict')
+      get().showToast('两边都修改了画布，请在 MCP 桥接中选择要保留的版本')
+    if (state.error) get().showToast(state.error)
+  })
+
   const pushToBridgeIfConnected = (doc: SceneDocument, revision: number, label?: string) => {
     if (suppressBridgePush) return
     if (bridgeSocket && bridgeSocket.readyState === WebSocket.OPEN) {
@@ -238,6 +250,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
       scheduleAutosave()
     }
     pushToBridgeIfConnected(doc, revision, label)
+    remote.changed(doc.meta.id)
   })
 
   return {
@@ -279,6 +292,13 @@ export const useStudioStore = create<StudioState>((set, get) => {
     bridgeUrl: 'ws://127.0.0.1:4789?token=',
     bridgeStatus: 'disconnected',
     bridgeError: null,
+    remote: { status: 'idle' },
+    startRemote: async () => {
+      if (bridgeSocket) get().disconnectBridge()
+      await remote.start()
+    },
+    stopRemote: remote.stop,
+    resolveRemoteConflict: remote.resolveConflict,
 
     syncFromEngine: () => {
       const history = engine.getHistoryMeta()
@@ -655,6 +675,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
     },
 
     loadTemplate: (kind) => {
+      void remote.stop()
       const nextDoc = kind === 'studio' ? createStarterStudioDoc() : createBlankRoomDoc()
       suppressAutosave = true
       try {
@@ -678,6 +699,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
     },
 
     importProjectDocument: (raw, fileName) => {
+      void remote.stop()
       suppressAutosave = true
       try {
         engine.loadDocument(raw, `导入 ${fileName}`)
@@ -727,6 +749,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
       )
       const saved = await saveProjectAsNewToDb(doc, targetTitle, thumbnail)
       await clearAutosaveDraft()
+      void remote.stop()
       suppressAutosave = true
       try {
         engine.loadDocument(saved.document, `另存为「${saved.title}」`)
@@ -751,6 +774,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
     },
 
     openSavedProject: (record) => {
+      void remote.stop()
       suppressAutosave = true
       try {
         engine.loadDocument(record.document, `打开「${record.title}」`)
@@ -834,6 +858,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
       const draft = get().recoverableDraft
       if (!draft) return
       const { clearAutosaveDraft } = await import('../lib/storage.js')
+      void remote.stop()
       suppressAutosave = true
       try {
         engine.loadDocument(draft.document, `恢复草稿「${draft.title}」`)
@@ -864,6 +889,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
     setBridgeUrl: (bridgeUrl) => set({ bridgeUrl }),
 
     connectBridge: (overrideUrl) => {
+      if (get().remote.status !== 'idle') return
       const url = (overrideUrl ?? get().bridgeUrl).trim()
       if (!url) return
       get().disconnectBridge()
@@ -876,6 +902,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
           get().showToast('已连接本地 MCP 实时画布桥接')
         }
         ws.onmessage = (evt) => {
+          if (bridgeSocket !== ws) return
           try {
             const msg = JSON.parse(String(evt.data)) as {
               type?: string

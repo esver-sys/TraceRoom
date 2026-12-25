@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "pnpm --filter @traceroom/web dev",
     "dev:mcp": "pnpm --filter @traceroom/mcp dev",
+    "dev:remote": "tsx --tsconfig tsconfig.arch.json scripts/remote-mcp.ts",
     "build": "turbo run build",
     "typecheck": "tsc -p tsconfig.tools.json && turbo run typecheck",
     "test": "pnpm check:tests && pnpm test:tools && turbo run test",
@@ -29,9 +30,12 @@
     "check:tests": "tsx scripts/check-tests.ts",
     "check": "pnpm test && pnpm typecheck && pnpm check:arch && pnpm lint && pnpm build",
     "check:ci": "pnpm check && pnpm test:browser",
-    "lint": "biome check packages apps scripts tests vitest.config.ts playwright.config.ts",
-    "format": "biome format --write packages apps scripts tests vitest.config.ts playwright.config.ts",
+    "lint": "biome check packages apps api scripts tests vitest.config.ts playwright.config.ts",
+    "format": "biome format --write packages apps api scripts tests vitest.config.ts playwright.config.ts",
     "check:arch": "pnpm check:tests && depcruise packages apps --config .dependency-cruiser.cjs"
+  },
+  "dependencies": {
+    "@traceroom/mcp": "workspace:*"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",

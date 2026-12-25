@@ -1,5 +1,5 @@
 {
-  "extends": "./tsconfig.base.json",
-  "compilerOptions": { "noEmit": true, "lib": ["ES2022", "DOM", "DOM.Iterable"] },
-  "include": ["scripts/**/*.ts", "vitest.config.ts", "playwright.config.ts", "tests/**/*.ts"]
+  "extends": "./tsconfig.arch.json",
+  "compilerOptions": { "noEmit": true, "resolveJsonModule": true, "lib": ["ES2022", "DOM", "DOM.Iterable"] },
+  "include": ["api/**/*.ts", "scripts/**/*.ts", "vitest.config.ts", "playwright.config.ts", "tests/**/*.ts"]
 }

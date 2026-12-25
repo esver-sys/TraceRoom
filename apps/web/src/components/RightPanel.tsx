@@ -17,6 +17,7 @@ export function RightPanel({ onRotatePlacement, onClearMeasurement }: RightPanel
   const {
     doc,
     rightTab,
+    remote,
     rightSidebarCollapsed,
     setRightTab,
     toggleRightSidebar,
@@ -60,6 +61,12 @@ export function RightPanel({ onRotatePlacement, onClearMeasurement }: RightPanel
               >
                 <Icon className="h-3.5 w-3.5" />
                 <span>{tab.label}</span>
+                {tab.id === 'mcp' && remote.status !== 'idle' && (
+                  <span
+                    title={remote.error ?? (remote.status === 'conflict' ? '同步冲突' : '远程配对')}
+                    className={`h-1.5 w-1.5 rounded-full ${remote.error || remote.status === 'conflict' ? 'bg-amber-600' : 'bg-[#3D7A68]'}`}
+                  />
+                )}
               </button>
             )
           })}

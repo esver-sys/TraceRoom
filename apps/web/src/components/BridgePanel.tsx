@@ -1,8 +1,24 @@
 import { Check, Copy } from 'lucide-react'
 import { useState } from 'react'
 import { useStudioStore } from '../store/use-studio-store.js'
+import { RemotePairingPanel } from './RemotePairingPanel.js'
 
 export function BridgePanel() {
+  const idle = useStudioStore((s) => s.remote.status === 'idle')
+  return (
+    <div className="space-y-3">
+      <RemotePairingPanel />
+      {idle && (
+        <details className="text-xs text-[#655F54]">
+          <summary className="cursor-pointer py-2">本地桥接（开发者）</summary>
+          <LocalBridgePanel />
+        </details>
+      )}
+    </div>
+  )
+}
+
+function LocalBridgePanel() {
   const { bridgeUrl, bridgeStatus, bridgeError, setBridgeUrl, connectBridge, disconnectBridge } =
     useStudioStore()
   const [copiedMcp, setCopiedMcp] = useState(false)
