@@ -63,19 +63,20 @@ export function computeItemDiff(
   after: SceneDocument,
   label: string,
 ): BatchDiff {
-  const beforeMap = new Map(before.items.map((i) => [i.id, JSON.stringify(i)]))
-  const afterMap = new Map(after.items.map((i) => [i.id, JSON.stringify(i)]))
+  const beforeMap = new Map(before.items.map((i) => [i.id, i]))
+  const afterMap = new Map(after.items.map((i) => [i.id, i]))
   const addedItemIds: string[] = []
   const modifiedItemIds: string[] = []
   const removedItemIds: string[] = []
 
-  for (const [id, json] of afterMap) {
+  // A cleared room can reuse short IDs for entirely different furniture in one batch.
+  for (const [id, item] of afterMap) {
     const prev = beforeMap.get(id)
-    if (!prev) addedItemIds.push(id)
-    else if (prev !== json) modifiedItemIds.push(id)
+    if (prev?.catalogId !== item.catalogId) addedItemIds.push(id)
+    else if (JSON.stringify(prev) !== JSON.stringify(item)) modifiedItemIds.push(id)
   }
-  for (const id of beforeMap.keys()) {
-    if (!afterMap.has(id)) removedItemIds.push(id)
+  for (const [id, item] of beforeMap) {
+    if (afterMap.get(id)?.catalogId !== item.catalogId) removedItemIds.push(id)
   }
 
   return { label, addedItemIds, modifiedItemIds, removedItemIds }

@@ -1,8 +1,9 @@
 import { listCatalogItems } from '@traceroom/catalog'
-import { TraceRoomEngine } from '@traceroom/core'
+import type { TraceRoomEngine } from '@traceroom/core'
 import {
   AddOpeningInputSchema,
   AddWallInputSchema,
+  ColorSlotsSchema,
   CreateRectRoomInputSchema,
   ModifyItemInputSchema,
   ModifyOpeningInputSchema,
@@ -15,6 +16,30 @@ import {
   ThemeIdSchema,
   UpdateRoomStyleInputSchema,
 } from '@traceroom/schema'
+
+import { type AiDraft, startAiDraft } from './ai-draft.js'
+
+const EDIT_TARGETS = new Map([
+  ['modify_item', 'itemId'],
+  ['modify_wall', 'wallId'],
+  ['modify_opening', 'openingId'],
+  ['update_room_style', 'roomId'],
+])
+
+// Match individual properties, including dimension and swing fields. A successful change to
+// wall height cannot resolve a failed move on that wall. New placements have no stable ID.
+function editKeys(tool: string, args: Record<string, unknown>): string[] {
+  const idKey = EDIT_TARGETS.get(tool)
+  if (!idKey || typeof args[idKey] !== 'string') return []
+  return Object.entries(args).flatMap(([field, value]) => {
+    if (field === idKey) return []
+    const key = [tool, args[idKey], field]
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      return Object.keys(value).map((part) => JSON.stringify([...key, part]))
+    }
+    return [JSON.stringify(key)]
+  })
+}
 
 export interface AiApiConfig {
   baseUrl: string
@@ -32,7 +57,7 @@ export interface AiToolExecutionLog {
 export interface AiTurnResult {
   reply: string
   logs: AiToolExecutionLog[]
-  addedItemIds: string[]
+  draft: AiDraft | null
 }
 
 const TOOL_DECLARATIONS = [
@@ -152,6 +177,15 @@ const TOOL_DECLARATIONS = [
           x: { type: 'number' },
           y: { type: 'number' },
           rotationDeg: { type: 'number' },
+          colors: {
+            type: 'object',
+            properties: Object.fromEntries(
+              ColorSlotsSchema.keyof().options.map((name) => [
+                name,
+                { type: 'string', minLength: 4 },
+              ]),
+            ),
+          },
           dimensions: {
             type: 'object',
             properties: {
@@ -431,15 +465,14 @@ function executeLocalTool(
         }
       }
       case 'remove_item': {
-        const removed = engine.removeItem(String(args.itemId ?? ''))
-        return {
-          output: { removed },
-          summary: removed ? `已删除 ${String(args.itemId)}` : '未找到目标物品',
-        }
+        if (typeof args.itemId !== 'string' || !engine.removeItem(args.itemId))
+          throw new Error('未找到目标物品')
+        return { output: { removed: true }, summary: `已删除 ${args.itemId}` }
       }
       case 'update_room_style': {
         const ok = engine.updateRoomStyle(UpdateRoomStyleInputSchema.parse(args))
-        return { output: { ok }, summary: ok ? '已更新房间样式' : '未找到房间' }
+        if (!ok) throw new Error('未找到房间')
+        return { output: { ok }, summary: '已更新房间样式' }
       }
       case 'apply_theme': {
         const theme = ThemeIdSchema.parse(args.theme)
@@ -472,9 +505,10 @@ function executeLocalTool(
       case 'remove_wall': {
         const { wallId } = RemoveWallInputSchema.parse(args)
         const removed = engine.removeWall(wallId)
+        if (!removed) throw new Error(`未找到墙体 ${wallId}`)
         return {
           output: { removed, digest: engine.getDigest() },
-          summary: removed ? `已删除墙体 ${wallId}` : `未找到墙体 ${wallId}`,
+          summary: `已删除墙体 ${wallId}`,
         }
       }
       case 'add_opening': {
@@ -494,9 +528,10 @@ function executeLocalTool(
       case 'remove_opening': {
         const { openingId } = RemoveOpeningInputSchema.parse(args)
         const removed = engine.removeOpening(openingId)
+        if (!removed) throw new Error(`未找到门窗 ${openingId}`)
         return {
           output: { removed, issues: engine.validate() },
-          summary: removed ? `已移除门窗 ${openingId}` : `未找到门窗 ${openingId}`,
+          summary: `已移除门窗 ${openingId}`,
         }
       }
       case 'validate_layout': {
@@ -521,7 +556,7 @@ function executeLocalTool(
 
 /**
  * Runs an OpenAI-compatible multi-step semantic tool-calling session against TraceRoomEngine.
- * All scene mutations are wrapped in a single undoable batch transaction.
+ * Only a completed turn can produce a draft for explicit approval.
  */
 export async function runBuiltInAiPrompt(
   engine: TraceRoomEngine,
@@ -540,14 +575,8 @@ export async function runBuiltInAiPrompt(
     { role: 'user', content: userPrompt },
   ]
 
-  let finalReply = ''
-  let addedItemIds: string[] = []
-
-  const revision = engine.getRevision()
-  const beforeSnapshot = engine.getDocument()
-  const beforeIds = new Set(beforeSnapshot.items.map((i) => i.id))
-  const draftEngine = new TraceRoomEngine(beforeSnapshot)
-  let mutated = false
+  const { draftEngine, finish } = startAiDraft(engine, `AI：${userPrompt.slice(0, 18)}`)
+  const failures = new Map<string, { step: number; message: string }>()
 
   for (let step = 0; step < 6; step++) {
     const resp = await fetch(endpoint, {
@@ -573,6 +602,7 @@ export async function runBuiltInAiPrompt(
 
     const data = (await resp.json()) as {
       choices?: Array<{
+        finish_reason?: string | null
         message?: {
           content?: string | null
           tool_calls?: Array<{
@@ -582,28 +612,46 @@ export async function runBuiltInAiPrompt(
         }
       }>
     }
-    const msg = data.choices?.[0]?.message
+    const choice = data.choices?.[0]
+    const msg = choice?.message
     if (!msg) throw new Error('模型返回为空')
-
-    messages.push(msg as Record<string, unknown>)
-
+    signal?.throwIfAborted()
     const toolCalls = msg.tool_calls ?? []
+    if (!Array.isArray(toolCalls)) throw new Error('模型工具调用格式错误')
+    const reason = choice?.finish_reason
+    if (reason && reason !== 'stop' && !(reason === 'tool_calls' && toolCalls.length > 0)) {
+      throw new Error(`模型未正常完成规划（${reason}），未应用任何修改`)
+    }
     if (toolCalls.length === 0) {
-      finalReply = msg.content ?? '已完成本次空间规划。'
-      break
+      if (failures.size) {
+        const errors = new Set([...failures.values()].map((failure) => failure.message))
+        throw new Error(`仍有工具调用失败，未应用任何修改。${[...errors].join('；')}`)
+      }
+      if (typeof msg.content !== 'string' || !msg.content.trim())
+        throw new Error('模型未返回规划结果')
+      return { reply: msg.content, logs, draft: finish() }
     }
 
+    messages.push(msg as Record<string, unknown>)
     for (const tc of toolCalls) {
-      let parsedArgs: Record<string, unknown> = {}
-      try {
-        parsedArgs = JSON.parse(tc.function.arguments || '{}') as Record<string, unknown>
-      } catch {
-        parsedArgs = {}
+      if (
+        !tc?.function ||
+        typeof tc.id !== 'string' ||
+        typeof tc.function.name !== 'string' ||
+        typeof tc.function.arguments !== 'string'
+      )
+        throw new Error('模型工具调用格式错误')
+      const parsedArgs: Record<string, unknown> = JSON.parse(tc.function.arguments)
+      if (!parsedArgs || typeof parsedArgs !== 'object' || Array.isArray(parsedArgs)) {
+        throw new Error('工具参数必须为对象')
       }
-      const revBefore = draftEngine.getRevision()
       const exec = executeLocalTool(draftEngine, tc.function.name, parsedArgs)
-      if (!exec.isError && draftEngine.getRevision() > revBefore) {
-        mutated = true
+      const keys = editKeys(tc.function.name, parsedArgs)
+      if (!keys.length && exec.isError) keys.push(String(logs.length))
+      for (const key of keys) {
+        // Calls issued together cannot be replies to one another's errors.
+        if (exec.isError) failures.set(key, { step, message: exec.summary })
+        else if (failures.get(key)?.step !== step) failures.delete(key)
       }
       logs.push({
         tool: tc.function.name,
@@ -619,22 +667,8 @@ export async function runBuiltInAiPrompt(
     }
   }
 
-  signal?.throwIfAborted()
-  // A bridge sync or an earlier async import can still finish behind the modal.
-  if (engine.getRevision() !== revision) {
-    throw new Error('场景已更新，已放弃本次 AI 草稿，请重试')
-  }
-  if (mutated) {
-    const finalDoc = draftEngine.getDocument()
-    if (JSON.stringify(finalDoc) !== JSON.stringify(beforeSnapshot)) {
-      engine.loadDocument(finalDoc, `AI：${userPrompt.slice(0, 18)}`)
-      addedItemIds = finalDoc.items.filter((i) => !beforeIds.has(i.id)).map((i) => i.id)
-    }
-  }
-
-  return {
-    reply: finalReply || '已完成布局操作，你可以查看画布中的变更效果。',
-    logs,
-    addedItemIds,
-  }
+  const lastFailure = [...failures.values()].at(-1)?.message
+  throw new Error(
+    `已达到 6 轮规划上限，模型尚未完成，未应用任何修改${lastFailure ? `。${lastFailure}` : ''}`,
+  )
 }

@@ -1,5 +1,4 @@
 import {
-  type LocalAiActionLog,
   TraceRoomEngine,
   createBlankRoomDoc,
   createStarterStudioDoc,
@@ -8,7 +7,6 @@ import {
   getRoomPolygon,
   localToWorld2D,
   pointInPolygon,
-  runLocalSmartLayout,
   surfaceOffset,
 } from '@traceroom/core'
 import type {
@@ -88,9 +86,6 @@ interface StudioState {
   refreshProjects: () => Promise<void>
   openSavedProject: (record: SavedProjectRecord) => void
   removeSavedProject: (id: string) => Promise<void>
-  runPresetLayout: (
-    preset: 'cozy_living' | 'minimal_study_bedroom' | 'nordic_refresh',
-  ) => LocalAiActionLog[]
 
   setBridgeUrl: (url: string) => void
   connectBridge: (url?: string) => void
@@ -506,18 +501,6 @@ export const useStudioStore = create<StudioState>((set, get) => {
       const list = await listSavedProjects()
       set({ savedProjects: list })
       get().showToast('已删除本地方案')
-    },
-
-    runPresetLayout: (preset) => {
-      const beforeIds = new Set(engine.getDocument().items.map((i) => i.id))
-      const logs = runLocalSmartLayout(engine, preset)
-      const added = engine
-        .getDocument()
-        .items.filter((i) => !beforeIds.has(i.id))
-        .map((i) => i.id)
-      set({ highlightedAddedIds: added, selectedItemId: null })
-      get().showToast('AI 语义规划已完成，可用右上角一键撤回')
-      return logs
     },
 
     setBridgeUrl: (bridgeUrl) => set({ bridgeUrl }),

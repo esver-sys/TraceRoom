@@ -1,6 +1,7 @@
-import { TraceRoomEngine, createBlankRoomDoc } from '@traceroom/core'
+import { TraceRoomEngine, createBlankRoomDoc, createStarterStudioDoc } from '@traceroom/core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runBuiltInAiPrompt } from '../../../src/lib/ai-client.js'
+import { acceptAiDraft, planPreset, startAiDraft } from '../../../src/lib/ai-draft.js'
 
 const config = {
   baseUrl: 'https://example.test/v1',
@@ -22,6 +23,90 @@ afterEach(() => {
 })
 
 describe('Built-in AI prompt runner', () => {
+  it('shows replacements, deletions and style-only edits without touching the live engine', () => {
+    const engine = new TraceRoomEngine(createStarterStudioDoc())
+    const before = engine.getDocument()
+    const { draft } = planPreset(engine, 'cozy_living')
+    if (!draft) throw new Error('Expected a draft')
+    expect(draft.doc.items).toHaveLength(14)
+    expect(draft.diff.addedItemIds.length).toBeGreaterThan(0)
+    expect(draft.diff.removedItemIds.length).toBeGreaterThan(0)
+    expect(draft.previewUrl).toContain('data:image/svg+xml')
+    const style = planPreset(engine, 'nordic_refresh').draft
+    expect(style?.changes).toContain('调整房间或墙体')
+    const removal = startAiDraft(engine, '移除沙发')
+    removal.draftEngine.removeItem('it1')
+    expect(removal.finish()?.diff.removedItemIds).toEqual(['it1'])
+    const recolor = startAiDraft(engine, '修改沙发颜色')
+    recolor.draftEngine.modifyItem({ itemId: 'it1', colors: { primary: '#52897A' } })
+    expect(recolor.finish()?.changes).toEqual(['起居客厅 · 调整 1 件 · 直排布艺沙发（配色）'])
+    expect(engine.getDocument()).toEqual(before)
+    expect(engine.canUndo()).toBe(false)
+    engine.setTheme('blueprint')
+    expect(() => acceptAiDraft(engine, draft)).toThrow('场景已更新')
+    expect(engine.getDocument().meta.theme).toBe('blueprint')
+    expect(engine.undo()).toBe(true)
+    expect(engine.getDocument()).toEqual(before)
+  })
+
+  it('discards an incomplete replacement after six tool rounds even when a deletion succeeded', async () => {
+    const engine = new TraceRoomEngine(createStarterStudioDoc())
+    const before = engine.getDocument()
+    const fetchMock = vi.fn().mockImplementation(() => {
+      const first = fetchMock.mock.calls.length === 1
+      const call = first
+        ? { name: 'remove_item', arguments: '{"itemId":"it1"}' }
+        : { name: 'place_at_position', arguments: '{"catalogId":"missing","x":80,"y":200}' }
+      return mockJsonResponse({
+        choices: [{ message: { tool_calls: [{ id: 'call', function: call }] } }],
+      })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(runBuiltInAiPrompt(engine, config, '更换沙发')).rejects.toThrow('6 轮')
+    expect(fetchMock).toHaveBeenCalledTimes(6)
+    expect(engine.getDocument()).toEqual(before)
+    expect(engine.canUndo()).toBe(false)
+  })
+
+  it('does not let a final message hide an unresolved error or a truncated turn', async () => {
+    const engine = new TraceRoomEngine(createStarterStudioDoc())
+    const before = engine.getDocument()
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockJsonResponse({
+          choices: [
+            {
+              message: {
+                tool_calls: [
+                  {
+                    id: 'remove',
+                    function: { name: 'remove_item', arguments: '{"itemId":"it1"}' },
+                  },
+                  {
+                    id: 'bad',
+                    function: { name: 'remove_item', arguments: '{"itemId":"missing"}' },
+                  },
+                  { id: 'other', function: { name: 'remove_item', arguments: '{"itemId":"it2"}' } },
+                ],
+              },
+            },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(mockJsonResponse({ choices: [{ message: { content: '已完成' } }] }))
+      .mockResolvedValueOnce(
+        mockJsonResponse({
+          choices: [{ finish_reason: 'length', message: { content: '已完成' } }],
+        }),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(runBuiltInAiPrompt(engine, config, '移除家具')).rejects.toThrow('未找到目标物品')
+    await expect(runBuiltInAiPrompt(engine, config, '移除家具')).rejects.toThrow('未正常完成')
+    expect(engine.getDocument()).toEqual(before)
+    expect(engine.canUndo()).toBe(false)
+  })
+
   it('rejects a stale draft if the live scene changes while awaiting the final reply', async () => {
     const engine = new TraceRoomEngine(createBlankRoomDoc())
     const fetchMock = vi
@@ -56,7 +141,7 @@ describe('Built-in AI prompt runner', () => {
     expect(engine.canUndo()).toBe(false)
   })
 
-  it('commits multi-step wall, opening and furniture tool calls as a single undoable checkpoint', async () => {
+  it('commits multi-step wall, opening and furniture tool calls only after approval as a single undoable checkpoint', async () => {
     const engine = new TraceRoomEngine(createBlankRoomDoc())
     const before = engine.getDocument()
     const startRev = engine.getRevision()
@@ -156,7 +241,13 @@ describe('Built-in AI prompt runner', () => {
       'place_against_wall',
     ])
     expect(res.logs.every((l) => !l.isError)).toBe(true)
-    expect(res.addedItemIds).toHaveLength(1)
+    const draft = res.draft
+    if (!draft) throw new Error('Expected a draft')
+    expect(draft.diff.addedItemIds).toHaveLength(1)
+    expect(engine.getDocument()).toEqual(before)
+    expect(notify).not.toHaveBeenCalled()
+    acceptAiDraft(engine, draft)
+    expect(() => acceptAiDraft(engine, draft)).toThrow('场景已更新')
 
     // Entire multi-step turn emits once and creates exactly one undo step.
     expect(notify).toHaveBeenCalledTimes(1)
@@ -218,7 +309,36 @@ describe('Built-in AI prompt runner', () => {
     expect(notify).not.toHaveBeenCalled()
   })
 
-  it('supports modify_wall, remove_opening and remove_wall while surfacing invalid tool errors', async () => {
+  it.each([
+    {
+      reason: 'a different wall property',
+      rounds: [[{ shiftCm: 10, lengthCm: 400 }], [{ height: 300 }]],
+    },
+    { reason: 'a call issued in the same round', rounds: [[{ height: -1 }, { height: 300 }]] },
+  ])('does not let $reason cover a failed wall edit', async ({ rounds }) => {
+    const engine = new TraceRoomEngine(createBlankRoomDoc())
+    const before = engine.getDocument()
+    const wallId = before.floorplan.walls[0]?.id
+    const fetchMock = vi.fn()
+    for (const edits of rounds) {
+      const tool_calls = edits.map((args, index) => ({
+        id: `wall_${index}`,
+        function: { name: 'modify_wall', arguments: JSON.stringify({ wallId, ...args }) },
+      }))
+      fetchMock.mockResolvedValueOnce(mockJsonResponse({ choices: [{ message: { tool_calls } }] }))
+    }
+    fetchMock.mockResolvedValueOnce(
+      mockJsonResponse({ choices: [{ message: { content: '已完成' } }] }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(runBuiltInAiPrompt(engine, config, '平移并加高墙体')).rejects.toThrow(
+      '仍有工具调用失败',
+    )
+    expect(engine.getDocument()).toEqual(before)
+    expect(engine.canUndo()).toBe(false)
+  })
+
+  it('allows a corrected wall height in the next round alongside opening and wall removals', async () => {
     const engine = new TraceRoomEngine(createBlankRoomDoc())
     const doc = engine.getDocument()
     const door = doc.openings.find((o) => o.catalogId === 'door_single')
@@ -240,11 +360,24 @@ describe('Built-in AI prompt runner', () => {
                       name: 'modify_wall',
                       arguments: JSON.stringify({
                         wallId: door.wallId,
-                        shiftCm: 10,
-                        lengthCm: 400,
+                        height: -1,
                       }),
                     },
                   },
+                ],
+              },
+            },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(
+        mockJsonResponse({
+          choices: [
+            {
+              message: {
+                role: 'assistant',
+                content: null,
+                tool_calls: [
                   {
                     id: 'tc_ok_wall',
                     function: {
@@ -314,6 +447,9 @@ describe('Built-in AI prompt runner', () => {
     const res = await runBuiltInAiPrompt(engine, config, '调整墙体与门洞')
     expect(res.logs[0]?.isError).toBe(true)
     expect(res.logs.slice(1).every((l) => !l.isError)).toBe(true)
+    if (!res.draft) throw new Error('Expected a draft')
+    expect(engine.getDocument()).toEqual(doc)
+    acceptAiDraft(engine, res.draft)
     expect(engine.getDocument().openings.find((o) => o.id === door.id)).toBeUndefined()
     expect(engine.getDocument().floorplan.walls.find((w) => w.id === door.wallId)?.height).toBe(300)
     expect(engine.getDigest().rooms).toHaveLength(1)

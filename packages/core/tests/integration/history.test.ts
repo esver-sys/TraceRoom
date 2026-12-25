@@ -2,6 +2,21 @@ import { describe, expect, it, vi } from 'vitest'
 import { TraceRoomEngine } from '../../src/index.js'
 
 describe('Engine history and notifications', () => {
+  it('reports a change of catalog under a reused short ID as replacement', () => {
+    const engine = new TraceRoomEngine()
+    const old = engine.placeAtPosition({ catalogId: 'desk', x: 100, y: 200 })
+    const diff = engine.runBatch('replace', (draft) => {
+      draft.removeItem(old.id)
+      draft.placeAtPosition({ catalogId: 'armchair', x: 100, y: 200 })
+    })
+    expect(diff).toEqual({
+      label: 'replace',
+      addedItemIds: [old.id],
+      removedItemIds: [old.id],
+      modifiedItemIds: [],
+    })
+  })
+
   it('returns nested item diffs but records and publishes only the outer transaction', () => {
     const engine = new TraceRoomEngine()
     const desk = engine.placeAtPosition({ catalogId: 'desk', x: 200, y: 200 })

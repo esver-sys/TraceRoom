@@ -1,18 +1,12 @@
-import { Bot, Send, Wand2 } from 'lucide-react'
+import { Bot, Maximize2, Send, Wand2 } from 'lucide-react'
 import { useRef, useState } from 'react'
 import type { AiToolExecutionLog } from '../lib/ai-client.js'
+import { type AiDraft, type LayoutPreset, acceptAiDraft, planPreset } from '../lib/ai-draft.js'
 import { useStudioStore } from '../store/use-studio-store.js'
 
 export function AiPanel() {
-  const {
-    rightTab,
-    engine,
-    showToast,
-    highlightedAddedIds,
-    setHighlightedAddedIds,
-    runPresetLayout,
-    undo,
-  } = useStudioStore()
+  const { rightTab, engine, showToast, revision, setSelectedItemId, setHighlightedAddedIds } =
+    useStudioStore()
   // Built-in AI state
   const [prompt, setPrompt] = useState('')
   const [apiBaseUrl, setApiBaseUrl] = useState('https://api.openai.com/v1')
@@ -20,13 +14,40 @@ export function AiPanel() {
   const [apiModel, setApiModel] = useState('gpt-4o-mini')
   const [showApiConfig, setShowApiConfig] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
+  const previewDialog = useRef<HTMLDialogElement>(null)
   const [request, setRequest] = useState<AbortController | null>(null)
   const [aiReply, setAiReply] = useState<string | null>(null)
   const [aiLogs, setAiLogs] = useState<AiToolExecutionLog[]>([])
-  const handleRunPreset = (preset: 'cozy_living' | 'minimal_study_bedroom' | 'nordic_refresh') => {
-    const logs = runPresetLayout(preset)
-    setAiLogs(logs)
-    setAiReply('已通过 TraceRoom 语义指令完成布局更新，画布中以绿色虚线框标出了本次新增项。')
+  const [draft, setDraft] = useState<AiDraft | null>(null)
+  const stale = draft !== null && draft.revision !== revision
+
+  const handleRunPreset = (preset: LayoutPreset) => {
+    setAiLogs([])
+    setDraft(null)
+    try {
+      const result = planPreset(engine, preset)
+      setAiLogs(result.logs)
+      setDraft(result.draft)
+      setAiReply(result.draft ? null : '当前方案已符合该布局，无需修改。')
+    } catch (error) {
+      setAiReply(
+        `规划失败，未应用任何修改。${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+  }
+
+  const handleAccept = () => {
+    if (!draft) return
+    try {
+      acceptAiDraft(engine, draft)
+      setSelectedItemId(null)
+      setHighlightedAddedIds(draft.diff.addedItemIds)
+      setDraft(null)
+      setAiReply('已采纳 AI 方案，可一次撤销全部调整。')
+      showToast('已采纳 AI 方案')
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error))
+    }
   }
 
   const handleSendPrompt = async () => {
@@ -41,6 +62,8 @@ export function AiPanel() {
     const controller = new AbortController()
     dialog.current.showModal()
     setRequest(controller)
+    setDraft(null)
+    setAiLogs([])
     setAiReply(null)
     try {
       const { runBuiltInAiPrompt } = await import('../lib/ai-client.js')
@@ -52,7 +75,7 @@ export function AiPanel() {
       )
       setAiLogs(res.logs)
       setAiReply(res.reply)
-      setHighlightedAddedIds(res.addedItemIds)
+      setDraft(res.draft)
       setPrompt('')
     } catch (err) {
       if (controller.signal.aborted) setAiReply('已取消，未应用 AI 草稿')
@@ -85,32 +108,95 @@ export function AiPanel() {
           取消规划
         </button>
       </dialog>
-      {/* Diff Banner when AI recently added items */}
-      {highlightedAddedIds.length > 0 && (
-        <div className="rounded-lg border border-[#A6D3BF] bg-[#EEF7F3] p-2.5 space-y-2 text-xs">
-          <div className="font-medium text-[#28634E]">
-            AI 变更预览：本次新增 {highlightedAddedIds.length} 件家具
+      {draft && (
+        <section
+          aria-label="AI 方案草稿"
+          className="rounded-lg border border-[#A6D3BF] bg-[#EEF7F3] p-2.5 space-y-2 text-xs"
+        >
+          <div className="flex items-center justify-between text-[#28634E]">
+            <h3 className="font-semibold">AI 方案草稿</h3>
+            <span className="text-[11px]">尚未应用</span>
           </div>
+          <button
+            type="button"
+            aria-label="放大草稿平面图"
+            className="relative block w-full cursor-zoom-in"
+            onClick={() => previewDialog.current?.showModal()}
+          >
+            <img
+              src={draft.previewUrl}
+              alt="AI 草稿平面图"
+              className="w-full rounded border border-[#D1E4D9] bg-white object-contain max-h-48"
+            />
+            <Maximize2 className="absolute right-1 bottom-1 size-5 rounded bg-white/90 p-1 text-[#28634E]" />
+          </button>
+          <dialog
+            ref={previewDialog}
+            aria-label="草稿平面预览"
+            className="m-auto w-[90vw] max-w-6xl rounded-lg bg-[#FBF9F4] p-3 shadow-xl backdrop:bg-black/40"
+          >
+            <div className="flex items-center justify-between pb-2 text-sm">
+              <strong>AI 方案草稿 · 尚未应用</strong>
+              <button
+                type="button"
+                className="rounded border border-[#D1E4D9] px-3 py-1"
+                onClick={() => previewDialog.current?.close()}
+              >
+                关闭预览
+              </button>
+            </div>
+            <img
+              src={draft.previewUrl}
+              alt="放大的 AI 草稿平面图"
+              className="w-full h-[75vh] object-contain"
+            />
+          </dialog>
+          <ul className="space-y-1 leading-relaxed text-[#294A3F]">
+            {draft.changes.map((change) => (
+              <li key={change}>{change}</li>
+            ))}
+          </ul>
+          {draft.issues.length > 0 ? (
+            <details className="text-[#8C5415]">
+              <summary className="cursor-pointer">
+                草稿体检有 {draft.issues.length} 条记录，查看详情
+              </summary>
+              {draft.issues.map((issue) => (
+                <p key={JSON.stringify(issue)} className="mt-1">
+                  {issue.message}
+                </p>
+              ))}
+            </details>
+          ) : (
+            <p className="text-[#28634E]">草稿体检通过</p>
+          )}
+          {stale && (
+            <p role="alert" className="text-[#A83838]">
+              场景已更新，请重新规划。丢弃草稿会保留当前编辑。
+            </p>
+          )}
           <div className="flex gap-1.5">
             <button
               type="button"
-              onClick={() => {
-                setHighlightedAddedIds([])
-                showToast('已确认采纳本次 AI 布局')
-              }}
-              className="flex-1 rounded bg-[#3D7A68] py-1 text-white font-medium hover:bg-[#326757]"
+              disabled={stale}
+              onClick={handleAccept}
+              className="flex-1 rounded bg-[#3D7A68] py-1.5 text-white font-medium hover:bg-[#326757] disabled:opacity-40"
             >
               采纳方案
             </button>
             <button
               type="button"
-              onClick={() => undo()}
-              className="flex-1 rounded border border-[#C6BEB0] bg-white py-1 text-[#4E4840] hover:bg-[#F5F0E6]"
+              onClick={() => {
+                setDraft(null)
+                setAiReply('已丢弃草稿，当前方案未改变。')
+                setAiLogs([])
+              }}
+              className="flex-1 rounded border border-[#C6BEB0] bg-white py-1.5 text-[#4E4840] hover:bg-[#F5F0E6]"
             >
-              整批回滚
+              丢弃草稿
             </button>
           </div>
-        </div>
+        </section>
       )}
 
       {/* Zero-key Instant Semantic Presets */}
@@ -119,9 +205,7 @@ export function AiPanel() {
           <Wand2 className="h-3.5 w-3.5 text-[#3D7A68]" />
           <span>免 Key 语义布局体验</span>
         </div>
-        <p className="text-[11px] text-[#837B70]">
-          直接调用无头内核语义指令 + 确定性空间体检，一键验证 AI 闭环：
-        </p>
+        <p className="text-[11px] text-[#837B70]">先预览布局与体检结果，采纳后才会修改画布。</p>
         <div className="grid grid-cols-1 gap-1.5">
           <button
             type="button"
@@ -209,15 +293,14 @@ export function AiPanel() {
 
       {aiReply && (
         <div className="rounded-lg border border-[#DDD5C5] bg-white p-2.5 text-xs text-[#37332D] leading-relaxed">
+          {draft && <div className="mb-1 font-medium">草稿说明</div>}
           {aiReply}
         </div>
       )}
 
       {aiLogs.length > 0 && (
         <div className="space-y-1">
-          <div className="text-[11px] font-medium text-[#7B746A]">
-            Tool Calling 执行轨迹 ({aiLogs.length})
-          </div>
+          <div className="text-[11px] font-medium text-[#7B746A]">规划记录 ({aiLogs.length})</div>
           {aiLogs.map((log, idx) => (
             <div
               key={`${log.tool}-${idx}`}
