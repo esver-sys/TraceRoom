@@ -21,34 +21,60 @@ describe('Catalog registry', () => {
       'sofa_l',
       'armchair',
       'coffee_table',
+      'coffee_table_round',
+      'side_table',
       'tv_stand',
       'tv_wall',
+      'shoe_cabinet',
+      'ottoman',
       'rug',
       'dining_table',
+      'dining_table_round',
       'dining_chair',
+      'sideboard',
+      'bar_counter',
+      'bar_stool',
       'bed_double',
+      'bed_single',
       'nightstand',
       'wardrobe',
+      'dresser',
+      'dressing_table',
+      'mirror_floor',
       'desk',
+      'desk_l',
       'office_chair',
       'bookshelf',
+      'bookcase_low',
       'kitchen_base',
       'kitchen_upper',
+      'kitchen_island',
       'fridge',
       'toilet',
       'vanity',
+      'shower_enclosure',
+      'bathtub',
+      'washer',
       'plant_pot',
+      'plant_desk',
       'lamp_table',
+      'floor_lamp',
       'monitor_setup',
+      'coffee_machine',
       'wall_art',
+      'ac_wall',
+      'cat_tree',
     ])
   })
 
   it('combines category and available space using inclusive minimum dimensions', () => {
     const space = { category: 'dining', maxWidth: 40, maxDepth: 42 } as const
-    expect(listCatalogItems(space).map((item) => item.id)).toEqual(['dining_chair'])
-    expect(listCatalogItems({ ...space, maxWidth: 39 })).toEqual([])
-    expect(listCatalogItems({ ...space, maxDepth: 41 })).toEqual([])
-    expect(listCatalogItems({ category: 'dining' })).toHaveLength(2)
+    expect(listCatalogItems(space).map((item) => item.id)).toEqual(['dining_chair', 'bar_stool'])
+    expect(listCatalogItems({ ...space, maxWidth: 34, maxDepth: 34 }).map((i) => i.id)).toEqual([
+      'bar_stool',
+    ])
+    expect(listCatalogItems({ ...space, maxWidth: 33 })).toEqual([])
+    expect(listCatalogItems({ ...space, maxDepth: 33 })).toEqual([])
+    expect(listCatalogItems({ category: 'dining' })).toHaveLength(6)
   })
 })
