@@ -1,6 +1,9 @@
+import { CATALOG_ITEMS, getThemePalette } from '@traceroom/catalog'
 import { createBlankRoomDoc, createStarterStudioDoc } from '@traceroom/core'
 import { Mesh, Vector2, Vector3 } from 'three'
 import { describe, expect, it, vi } from 'vitest'
+import { disposeObject3D } from '../../src/materials.js'
+import { buildParametricItemGroup } from '../../src/viewport/item-layer.js'
 import { ViewportScene } from '../../src/viewport/scene.js'
 
 describe('Viewport layers', () => {
@@ -86,5 +89,39 @@ describe('Viewport layers', () => {
     expect(released).toHaveBeenCalledOnce()
     expect(scene.walls.getWallDisplayHeight(wall.id, wall.height)).toBe(18)
     scene.dispose()
+  })
+
+  it('builds every catalog furniture prototype with synchronized rotated edges and clean disposal', () => {
+    const palette = getThemePalette('paper_oak')
+    const resolution = new Vector2(800, 600)
+    const furniture = CATALOG_ITEMS.filter((item) => item.category !== 'openings')
+    expect(furniture.length).toBeGreaterThanOrEqual(45)
+
+    for (const def of furniture) {
+      const group = buildParametricItemGroup(
+        def.id,
+        def.defaultDimensions,
+        def.defaultColors,
+        'paper_oak',
+        palette,
+        resolution,
+        { itemId: `test_${def.id}` },
+      )
+      const parts = def.buildParts(def.defaultDimensions)
+      expect(group.children.length).toBe(parts.length * 2)
+      for (let i = 0; i < parts.length; i++) {
+        const mesh = group.children[i * 2]
+        const edges = group.children[i * 2 + 1]
+        expect(mesh).toBeInstanceOf(Mesh)
+        expect(edges?.position.toArray()).toEqual(mesh?.position.toArray())
+        expect(edges?.rotation.toArray()).toEqual(mesh?.rotation.toArray())
+      }
+      const firstMesh = group.children[0]
+      if (!(firstMesh instanceof Mesh)) throw new Error(`missing mesh for ${def.id}`)
+      const released = vi.fn()
+      firstMesh.geometry.addEventListener('dispose', released)
+      disposeObject3D(group)
+      expect(released).toHaveBeenCalledOnce()
+    }
   })
 })

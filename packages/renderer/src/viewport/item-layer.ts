@@ -64,24 +64,32 @@ export function buildParametricItemGroup(
     const geometry =
       part.kind === 'cylinder'
         ? new THREE.CylinderGeometry(
-            Math.max(1, part.width / 2),
-            Math.max(1, part.width / 2),
+            Math.max(0.25, (part.topWidth ?? part.width) / 2),
+            Math.max(0.3, part.width / 2),
             Math.max(0.2, part.height),
-            14,
+            Math.max(6, Math.round(part.radialSegments ?? 16)),
           )
         : new THREE.BoxGeometry(
-            Math.max(0.5, part.width),
+            Math.max(0.3, part.width),
             Math.max(0.2, part.height),
-            Math.max(0.5, part.depth),
+            Math.max(0.3, part.depth),
           )
-    if (part.kind === 'cylinder' && Math.abs(part.width - part.depth) > 0.5) {
-      geometry.scale(1, 1, part.depth / Math.max(1, part.width))
+    if (part.kind === 'cylinder' && Math.abs(part.width - part.depth) > 0.25) {
+      geometry.scale(1, 1, Math.max(0.3, part.depth) / Math.max(0.6, part.width))
     }
 
     const slotHex = resolveSlotColor(colors, part.colorSlot, theme, palette)
     const mat = createThreeToneMaterial(slotHex, opacity)
     const mesh = new THREE.Mesh(geometry, mat)
     mesh.position.set(part.x, part.z + part.height / 2, part.y)
+    if (part.rotXDeg || part.rotYDeg || part.rotZDeg) {
+      mesh.rotation.order = 'YXZ'
+      mesh.rotation.set(
+        degToRad(part.rotXDeg ?? 0),
+        -degToRad(part.rotZDeg ?? 0),
+        -degToRad(part.rotYDeg ?? 0),
+      )
+    }
     if (options?.itemId) mesh.userData.itemId = options.itemId
     group.add(mesh)
 
@@ -91,6 +99,7 @@ export function buildParametricItemGroup(
     const edgeWidth = part.edgeLevel === 'primary' ? 1.45 : 0.95
     const edges = createWideEdges(geometry, edgeColor, edgeWidth, resolution, dashed)
     edges.position.copy(mesh.position)
+    edges.rotation.copy(mesh.rotation)
     group.add(edges)
   }
 

@@ -22,6 +22,16 @@ export interface GeometryPart {
   width: number
   depth: number
   height: number
+  /** Optional top width in cm for tapered cylinders (cones / frustums). Defaults to `width`. */
+  topWidth?: number | undefined
+  /** Optional radial segment count for cylinders (defaults to 16). */
+  radialSegments?: number | undefined
+  /** Optional local pitch around X axis in degrees (+ tilts top forward toward +Y, - reclines toward -Y). */
+  rotXDeg?: number | undefined
+  /** Optional local roll around Y axis in degrees (+ tilts top right toward +X). */
+  rotYDeg?: number | undefined
+  /** Optional local yaw around vertical Z axis in degrees (plan rotation matching scene convention). */
+  rotZDeg?: number | undefined
   colorSlot: ColorSlotKey
   edgeLevel: 'primary' | 'detail'
 }
