@@ -186,4 +186,38 @@ describe('Furniture snapping, clearance rulers and measurement snapping', () => 
     })
     expect(moved.host).toEqual({ type: 'wall', wallId: north.wallId, side: north.side })
   })
+
+  it('supports new tabletop hosts and companion clearances for expanded furniture items', () => {
+    const engine = new TraceRoomEngine(createBlankRoomDoc())
+    const sideboard = engine.placeAtPosition({
+      catalogId: 'sideboard',
+      x: 200,
+      y: 80,
+      rotationDeg: 0,
+    })
+    const coffeeDraft = createItemPreviewDraft('coffee_machine', 202, 81, 0)
+    if (!coffeeDraft) throw new Error('Expected coffee_machine draft')
+    const snappedCoffee = snapItemPlacement(engine.getDocument(), coffeeDraft)
+    expect(snappedCoffee.blockingError).toBe(false)
+    expect(snappedCoffee.host).toMatchObject({ type: 'item', itemId: sideboard.id })
+    expect(snappedCoffee.z).toBe(sideboard.dimensions.height)
+
+    // Companion bar stool directly in front of bar counter should not trigger clearance conflict
+    const bar = engine.placeAtPosition({
+      catalogId: 'bar_counter',
+      x: 260,
+      y: 220,
+      rotationDeg: 0,
+    })
+    engine.placeRelativeTo({
+      catalogId: 'bar_stool',
+      targetItemId: bar.id,
+      relation: 'facing',
+      gapCm: 8,
+    })
+    const clearanceIssues = engine
+      .validate()
+      .filter((i) => i.code === 'WARN_CLEARANCE_CONFLICT' && i.itemIds.includes(bar.id))
+    expect(clearanceIssues).toHaveLength(0)
+  })
 })

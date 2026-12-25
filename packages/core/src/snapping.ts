@@ -25,9 +25,22 @@ import { surfaceOffset } from './walls.js'
 
 export const SURFACE_HOST_CATALOG_IDS: ReadonlySet<string> = new Set([
   'desk',
+  'desk_l',
   'nightstand',
   'coffee_table',
+  'coffee_table_round',
+  'side_table',
   'dining_table',
+  'dining_table_round',
+  'tv_stand',
+  'shoe_cabinet',
+  'sideboard',
+  'bar_counter',
+  'dresser',
+  'bookcase_low',
+  'kitchen_base',
+  'kitchen_island',
+  'washer',
 ])
 
 export interface SnapGuideLine {
