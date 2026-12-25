@@ -160,6 +160,26 @@ export const SceneMetaSchema = z.object({
 })
 export type SceneMeta = z.infer<typeof SceneMetaSchema>
 
+export const SceneVariantRoomStyleSchema = z.object({
+  roomId: z.string().min(1),
+  name: z.string().min(1),
+  role: RoomRoleSchema.default('other'),
+  floorColor: z.string().min(4).default('#F3ECE1'),
+  floorPattern: FloorPatternSchema.default('wood_plank'),
+})
+export type SceneVariantRoomStyle = z.infer<typeof SceneVariantRoomStyleSchema>
+
+export const SceneVariantSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  theme: ThemeIdSchema.default('paper_oak'),
+  roomStyles: z.array(SceneVariantRoomStyleSchema).default([]),
+  items: z.array(SceneItemSchema).default([]),
+  createdAt: z.number().finite().default(0),
+  updatedAt: z.number().finite().default(0),
+})
+export type SceneVariant = z.infer<typeof SceneVariantSchema>
+
 export const SceneDocumentSchema = z.object({
   schemaVersion: z.literal(SCHEMA_VERSION).default(SCHEMA_VERSION),
   meta: SceneMetaSchema,
@@ -170,6 +190,8 @@ export const SceneDocumentSchema = z.object({
   }),
   openings: z.array(OpeningSchema).default([]),
   items: z.array(SceneItemSchema).default([]),
+  activeVariantId: z.string().min(1).optional(),
+  variants: z.array(SceneVariantSchema).optional(),
 })
 export type SceneDocument = z.infer<typeof SceneDocumentSchema>
 
@@ -437,6 +459,25 @@ export const UpdateRoomStyleInputSchema = z.object({
   wallColor: z.string().min(4).optional(),
 })
 export type UpdateRoomStyleInput = z.input<typeof UpdateRoomStyleInputSchema>
+
+export const CreateVariantInputSchema = z.object({
+  name: z.string().min(1),
+  baseVariantId: z.string().min(1).optional(),
+  clearItems: z.boolean().default(false),
+})
+export type CreateVariantInput = z.input<typeof CreateVariantInputSchema>
+
+export const SwitchVariantInputSchema = z.object({
+  variantId: z.string().min(1),
+})
+export type SwitchVariantInput = z.input<typeof SwitchVariantInputSchema>
+
+export const MergeVariantRoomInputSchema = z.object({
+  sourceVariantId: z.string().min(1),
+  roomId: z.string().min(1),
+  includeRoomStyle: z.boolean().default(true),
+})
+export type MergeVariantRoomInput = z.input<typeof MergeVariantRoomInputSchema>
 
 export function parseSceneDocument(raw: unknown): SceneDocument {
   return SceneDocumentSchema.parse(raw)

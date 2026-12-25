@@ -14,6 +14,14 @@ export interface BatchDiff {
   removedItemIds: string[]
 }
 
+export interface HistoryTimelineEntry {
+  /** Signed delta relative to current state: negative = undo steps, positive = redo steps */
+  delta: number
+  label: string
+  timestamp: number
+  kind: 'undo' | 'redo'
+}
+
 const HISTORY_LIMIT = 100
 
 export class EngineHistory {
@@ -43,6 +51,32 @@ export class EngineHistory {
       redoLabel: lastRedo?.label,
       count: this.undoStack.length,
     }
+  }
+
+  getTimeline(): HistoryTimelineEntry[] {
+    const entries: HistoryTimelineEntry[] = []
+    // Newest undoable actions first (delta -1, -2, ...), followed by redoable actions (delta +1, +2, ...)
+    for (let i = this.undoStack.length - 1; i >= 0; i--) {
+      const e = this.undoStack[i]
+      if (!e) continue
+      entries.push({
+        delta: i - this.undoStack.length,
+        label: e.label,
+        timestamp: e.timestamp,
+        kind: 'undo',
+      })
+    }
+    for (let i = this.redoStack.length - 1; i >= 0; i--) {
+      const e = this.redoStack[i]
+      if (!e) continue
+      entries.push({
+        delta: this.redoStack.length - i,
+        label: e.label,
+        timestamp: e.timestamp,
+        kind: 'redo',
+      })
+    }
+    return entries
   }
 
   undo(): HistoryEntry | undefined {
