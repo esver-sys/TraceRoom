@@ -205,4 +205,33 @@ describe('Studio selection and editing', () => {
     state().setRightSidebarCollapsed(false)
     expect(state().rightSidebarCollapsed).toBe(false)
   })
+
+  it('tracks unsaved changes, manages variants and jumps along the history timeline', () => {
+    const { engine } = state()
+    state().loadTemplate('studio')
+    expect(state().hasUnsavedChanges).toBe(false)
+
+    expect(state().createVariant('办公方案', true)).toBe(true)
+    expect(state().hasUnsavedChanges).toBe(true)
+    expect(state().variants).toHaveLength(2)
+    expect(state().doc.items).toHaveLength(0)
+
+    const livingId = state().doc.floorplan.rooms[0]?.id
+    if (!livingId) throw new Error('Expected living room')
+    engine.placeAtPosition({ catalogId: 'desk', roomId: livingId, x: 240, y: 200, rotationDeg: 0 })
+    state().switchVariant('v1')
+    expect(state().doc.items.length).toBeGreaterThan(1)
+
+    expect(state().mergeVariantRoom('v2', livingId)).toBe(true)
+    expect(state().doc.items.filter((i) => i.roomId === livingId)).toHaveLength(1)
+
+    // Timeline reflects recent operations and supports multi-step jumping
+    expect(state().historyTimeline.length).toBeGreaterThanOrEqual(4)
+    state().jumpHistory(-1)
+    expect(state().doc.items.filter((i) => i.roomId === livingId).length).toBeGreaterThan(1)
+
+    state().deleteVariant('v2')
+    expect(state().variants).toHaveLength(1)
+    state().loadTemplate('studio')
+  })
 })

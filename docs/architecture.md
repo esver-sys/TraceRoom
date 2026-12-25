@@ -84,7 +84,8 @@ flowchart TD
 | `engine/floorplan.ts` | 创建矩形房间、绘制和编辑墙体、删除墙体及处理附着关系，复用 `walls.ts` 和 `topology.ts` |
 | `engine/openings.ts` | 增删改门窗，复用上一级 `openings.ts` 的洞口约束和吸附规则 |
 | `engine/items.ts` | 靠墙、相对与定点摆放，合并颜色和尺寸，处理锁定、房间归属及台面联动。台面物品通过 `on_top_of` 或 `surfaceHostId` 绑定，修改时校验完整轮廓并同步局部偏移。宿主移动时按旋转增量联动子物品 |
-| `engine/history.ts` | 维护撤销与重做栈、历史标签和家具差异。最多保留 100 条撤销记录 |
+| `engine/history.ts` | 维护撤销与重做栈、历史标签、时间线摘要（`getTimeline()` / `jumpHistory()`）和家具差异。最多保留 100 条撤销记录 |
+| `engine/variants.ts` | 管理共享户型底座上的多方案分支（`listVariants`、`createVariant`、`switchVariant`、`renameVariant`、`deleteVariant`）、按房间局部合并（`mergeVariantRoom`，自动重映射短 ID 冲突并保持台面子物品关联）及双分支 2D 矢量与房间差异对比（`compareVariants`） |
 
 **事务行为**
 
@@ -144,7 +145,7 @@ flowchart TD
 
 `@traceroom/mcp` 提供独立的命令行入口。在仓库根目录执行 `pnpm build` 后，可让 MCP 客户端以 `node` 启动 `packages/mcp/dist/cli.js`（使用绝对路径）。需要实时画布时追加 `--bridge-port 4789`。开发时也可以运行 `pnpm dev:mcp`，从标准错误输出读取本次启动的桥接地址。配对令牌只供本机会话使用。
 
-- 基于 `@modelcontextprotocol/sdk` 实现标准 `stdio` MCP Server，将内核语义能力封装为 20 个 Zod 强类型 Tool（覆盖房间、墙体精编、门窗增删改、家具语义摆放、空间体检、BOM 与无头 SVG 导出）。
+- 基于 `@modelcontextprotocol/sdk` 实现标准 `stdio` MCP Server，将内核语义能力封装为 24 个 Zod 强类型 Tool（覆盖房间、墙体精编、门窗增删改、家具语义摆放、方案分支派生/切换/按房间局部合并、空间体检、BOM 与无头 SVG 导出）。
 - 可选启用本地 WebSocket Bridge（`--bridge-port 4789`）：
   - 仅绑定 `127.0.0.1`。
   - 启动时生成随机一次性会话 Token，强制校验连接 Token 与 `Origin`（仅允许本机开发环境与显式白名单来源），防范本地跨站劫持（CSWSH）。
@@ -178,7 +179,8 @@ flowchart TD
 | 主题契约、素材文件与几何生成 | catalog 的 `themes/`、`items/`、`geometry/` | `tests/integration/catalog.test.ts`、`tests/property/geometry.test.ts` |
 | 墙体几何、分段和房间识别 | core 的 `walls.ts`、`topology.ts` | `tests/unit/wall-joints.test.ts`、`tests/integration/{walls,engine}.test.ts` |
 | 洞口约束与开门干涉 | core 的 `openings.ts`、`validator.ts` | `tests/integration/{openings,validator}.test.ts` |
-| 提交、嵌套批次、历史与通知 | core 的 `engine.ts`、`engine/history.ts` | `tests/integration/history.test.ts`、`tests/property/undo-redo.test.ts` |
+| 提交、嵌套批次、历史时间线与通知 | core 的 `engine.ts`、`engine/history.ts` | `tests/integration/{history,variants}.test.ts`、`tests/property/undo-redo.test.ts` |
+| 多方案分支、对比与按房间合并 | core 的 `engine/variants.ts`、schema 的 `SceneVariantSchema` | `tests/integration/variants.test.ts`、mcp 的 `tests/integration/server.test.ts` |
 | 导入、样式与日光设置 | core 的 `engine/document.ts` | `tests/integration/document.test.ts` |
 | 家具摆放、锁定、吸附净距与台面联动 | core 的 `engine/items.ts`、`walls.ts`、`snapping.ts` | `tests/unit/snapping.test.ts`、`tests/integration/{items,engine}.test.ts` |
 | 2D 拾取和拖动投影 | renderer 的 `plan-interaction.ts` | `tests/unit/plan-interaction.test.ts` |
@@ -186,7 +188,7 @@ flowchart TD
 | 视口交互、回调、尺寸与销毁 | renderer 的 `viewport.ts`、`viewport/{pointer,plan-editor,labels}.ts` | `tests/integration/viewport.test.ts` |
 | 剖切联动与预览资源复用 | renderer 的 `viewport/{scene,overlay}.ts` | `tests/integration/viewport-scene.test.ts` |
 | 墙体材质与资源释放 | renderer 的 `wall-layer.ts` | `tests/integration/wall-layer.test.ts` |
-| 工具状态、复制与互斥选择 | Web 的 `use-studio-store.ts` | `tests/integration/store/use-studio-store.test.ts` |
+| 工具状态、复制、分支、自动保存与互斥选择 | Web 的 `use-studio-store.ts`、`lib/storage.ts`、`ProjectsPanel.tsx`、`VariantCompareModal.tsx` | `tests/integration/store/use-studio-store.test.ts`、根目录 `tests/e2e/studio.spec.ts` |
 | 内置 AI 工具执行与原子事务 | Web 的 `lib/ai-client.ts` | `tests/integration/lib/ai-client.test.ts` |
 | 外部协议与本地桥接 | mcp 的 `server.ts`、`bridge.ts` | `tests/integration/server.test.ts`、`tests/security/bridge.test.ts` |
 

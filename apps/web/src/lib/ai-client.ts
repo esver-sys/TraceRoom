@@ -5,6 +5,8 @@ import {
   AddWallInputSchema,
   ColorSlotsSchema,
   CreateRectRoomInputSchema,
+  CreateVariantInputSchema,
+  MergeVariantRoomInputSchema,
   ModifyItemInputSchema,
   ModifyOpeningInputSchema,
   ModifyWallInputSchema,
@@ -13,6 +15,7 @@ import {
   PlaceRelativeToInputSchema,
   RemoveOpeningInputSchema,
   RemoveWallInputSchema,
+  SwitchVariantInputSchema,
   ThemeIdSchema,
   UpdateRoomStyleInputSchema,
 } from '@traceroom/schema'
@@ -400,6 +403,58 @@ const TOOL_DECLARATIONS = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'list_variants',
+      description: '列出当前工程下的所有装修方案分支（含激活状态、家具件数与体检计数）。',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_variant',
+      description: '在共享户型底座上派生新装修方案分支并自动切换。',
+      parameters: {
+        type: 'object',
+        required: ['name'],
+        properties: {
+          name: { type: 'string' },
+          baseVariantId: { type: 'string' },
+          clearItems: { type: 'boolean' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'switch_variant',
+      description: '切换到指定 ID 的装修方案分支。',
+      parameters: {
+        type: 'object',
+        required: ['variantId'],
+        properties: { variantId: { type: 'string' } },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'merge_variant_room',
+      description: '将来源分支中指定房间的家具和房间样式局部合并到当前分支。',
+      parameters: {
+        type: 'object',
+        required: ['sourceVariantId', 'roomId'],
+        properties: {
+          sourceVariantId: { type: 'string' },
+          roomId: { type: 'string' },
+          includeRoomStyle: { type: 'boolean' },
+        },
+      },
+    },
+  },
 ]
 
 function executeLocalTool(
@@ -539,6 +594,32 @@ function executeLocalTool(
         return {
           output: { issueCount: issues.length, issues },
           summary: `体检完成：${issues.length} 条提示`,
+        }
+      }
+      case 'list_variants': {
+        const variants = engine.listVariants()
+        return { output: { variants }, summary: `读取 ${variants.length} 个方案分支` }
+      }
+      case 'create_variant': {
+        const variant = engine.createVariant(CreateVariantInputSchema.parse(args))
+        return {
+          output: { variant, variants: engine.listVariants() },
+          summary: `已创建方案分支「${variant.name}」`,
+        }
+      }
+      case 'switch_variant': {
+        const variant = engine.switchVariant(SwitchVariantInputSchema.parse(args))
+        return {
+          output: { variant, digest: engine.getDigest() },
+          summary: `已切换至分支「${variant.name}」`,
+        }
+      }
+      case 'merge_variant_room': {
+        const input = MergeVariantRoomInputSchema.parse(args)
+        const result = engine.mergeVariantRoom(input)
+        return {
+          output: { ...result, issues: engine.validate(input.roomId) },
+          summary: `已合并「${result.roomName}」布局（${result.mergedItemCount} 件）`,
         }
       }
       default:

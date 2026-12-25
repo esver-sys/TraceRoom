@@ -148,4 +148,54 @@ describe('TraceRoom MCP server', () => {
     await client.close()
     await server.close()
   })
+
+  it('exposes variant management tools to branch, switch and merge room layouts', async () => {
+    const engine = new TraceRoomEngine(createBlankRoomDoc())
+    const server = createTraceRoomMcpServer(engine)
+    const client = new Client({ name: 'variant-client', version: '0.1.0' })
+
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)])
+
+    const roomId = engine.getDigest().rooms[0]?.id
+    if (!roomId) throw new Error('Expected blank room')
+
+    const createRes = await client.callTool({
+      name: 'create_variant',
+      arguments: { name: '书房方案', clearItems: true },
+    })
+    expect(createRes.isError).toBeFalsy()
+    const created = JSON.parse((createRes.content as Array<{ text: string }>)[0]?.text ?? '{}') as {
+      variant: { id: string }
+    }
+
+    await client.callTool({
+      name: 'place_at_position',
+      arguments: { catalogId: 'desk', roomId, x: 250, y: 200, rotationDeg: 0 },
+    })
+    expect(engine.getDocument().items).toHaveLength(1)
+
+    const swRes = await client.callTool({
+      name: 'switch_variant',
+      arguments: { variantId: 'v1' },
+    })
+    expect(swRes.isError).toBeFalsy()
+    expect(engine.getDocument().items).toHaveLength(0)
+
+    const mergeRes = await client.callTool({
+      name: 'merge_variant_room',
+      arguments: { sourceVariantId: created.variant.id, roomId },
+    })
+    expect(mergeRes.isError).toBeFalsy()
+    expect(engine.getDocument().items).toHaveLength(1)
+
+    const listRes = await client.callTool({ name: 'list_variants', arguments: {} })
+    const listed = JSON.parse((listRes.content as Array<{ text: string }>)[0]?.text ?? '{}') as {
+      variants: unknown[]
+    }
+    expect(listed.variants).toHaveLength(2)
+
+    await client.close()
+    await server.close()
+  })
 })

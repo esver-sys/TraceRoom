@@ -5,6 +5,8 @@ import {
   AddOpeningInputSchema,
   AddWallInputSchema,
   CreateRectRoomInputSchema,
+  CreateVariantInputSchema,
+  MergeVariantRoomInputSchema,
   ModifyItemInputSchema,
   ModifyOpeningInputSchema,
   ModifyWallBaseInputSchema,
@@ -14,6 +16,7 @@ import {
   PlaceRelativeToInputSchema,
   RemoveOpeningInputSchema,
   RemoveWallInputSchema,
+  SwitchVariantInputSchema,
   ThemeIdSchema,
   UpdateRoomStyleInputSchema,
 } from '@traceroom/schema'
@@ -319,6 +322,55 @@ export function createTraceRoomMcpServer(engine: TraceRoomEngine): McpServer {
 
   server.tool('undo_last_action', '撤销上一步空间修改操作。', {}, async () =>
     okJson({ undone: engine.undo(), revision: engine.getRevision() }),
+  )
+
+  server.tool(
+    'list_variants',
+    '列出当前工程下的所有装修方案分支，含激活状态、家具数量与空间体检统计。',
+    {},
+    async () => okJson({ variants: engine.listVariants() }),
+  )
+
+  server.tool(
+    'create_variant',
+    '在当前共享户型底座上派生一个新的装修方案分支并自动切换过去，支持克隆当前软装或清空从毛坯开始。',
+    CreateVariantInputSchema.shape,
+    async (args) => {
+      try {
+        const variant = engine.createVariant(CreateVariantInputSchema.parse(args))
+        return okJson({ variant, variants: engine.listVariants() })
+      } catch (e) {
+        return errText(e)
+      }
+    },
+  )
+
+  server.tool(
+    'switch_variant',
+    '切换到指定 ID 的装修方案分支（自动保存当前分支快照并保留共享户型底座）。',
+    SwitchVariantInputSchema.shape,
+    async (args) => {
+      try {
+        const variant = engine.switchVariant(SwitchVariantInputSchema.parse(args))
+        return okJson({ variant, digest: engine.getDigest() })
+      } catch (e) {
+        return errText(e)
+      }
+    },
+  )
+
+  server.tool(
+    'merge_variant_room',
+    '将来源方案分支中指定房间的家具布局与房间样式局部合并到当前激活方案中，其他房间保持不变。',
+    MergeVariantRoomInputSchema.shape,
+    async (args) => {
+      try {
+        const result = engine.mergeVariantRoom(MergeVariantRoomInputSchema.parse(args))
+        return okJson({ ...result, issues: engine.validate(args.roomId) })
+      } catch (e) {
+        return errText(e)
+      }
+    },
   )
 
   return server

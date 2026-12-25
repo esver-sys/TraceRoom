@@ -15,11 +15,10 @@ import {
   Plus,
   Ruler,
   Search,
-  Trash2,
-  Upload,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useStudioStore } from '../store/use-studio-store.js'
+import { ProjectsPanel } from './ProjectsPanel.js'
 
 const CATEGORY_LABELS: Record<'all' | CatalogCategory, string> = {
   all: '全部',
@@ -48,7 +47,11 @@ const ROOM_ROLES: Array<{ value: RoomRole; label: string }> = [
   { value: 'other', label: '其他空间' },
 ]
 
-export function LeftSidebar() {
+interface LeftSidebarProps {
+  onCapturePng: () => string | null
+}
+
+export function LeftSidebar({ onCapturePng }: LeftSidebarProps) {
   const {
     engine,
     doc,
@@ -59,22 +62,17 @@ export function LeftSidebar() {
     leftSidebarCollapsed,
     selectedRoomId,
     selectedItemId,
-    savedProjects,
     setTool,
     setLeftTab,
     toggleLeftSidebar,
     setSelectedItemId,
     setSelectedRoomId,
-    loadTemplate,
     refreshProjects,
-    openSavedProject,
-    removeSavedProject,
     showToast,
   } = useStudioStore()
 
   const [category, setCategory] = useState<'all' | CatalogCategory>('all')
   const [query, setQuery] = useState('')
-  const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   useEffect(() => {
     if (leftTab === 'projects') {
@@ -129,22 +127,6 @@ export function LeftSidebar() {
     }
 
     setTool({ kind: 'item', catalogId: def.id })
-  }
-
-  const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    try {
-      const text = await file.text()
-      const parsed = JSON.parse(text)
-      engine.loadDocument(parsed, `导入 ${file.name}`)
-      setSelectedItemId(null)
-      showToast(`已成功导入「${file.name}」`)
-    } catch (err) {
-      showToast(`导入失败：${err instanceof Error ? err.message : 'JSON 格式无效'}`)
-    } finally {
-      e.target.value = ''
-    }
   }
 
   return (
@@ -544,103 +526,7 @@ export function LeftSidebar() {
           </div>
         )}
 
-        {leftTab === 'projects' && (
-          <div className="space-y-3">
-            <div className="space-y-1.5">
-              <div className="text-[11px] font-medium text-[#7B746A]">内置起稿模板</div>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => loadTemplate('studio')}
-                  className="rounded-lg border border-[#DDD5C5] bg-white p-2 text-left text-xs hover:border-[#3D7A68]"
-                >
-                  <div className="font-medium text-[#2A2723]">45㎡ 一居示范</div>
-                  <div className="text-[10px] text-[#867E72] mt-0.5">起居室 + 静谧主卧</div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => loadTemplate('blank')}
-                  className="rounded-lg border border-[#DDD5C5] bg-white p-2 text-left text-xs hover:border-[#3D7A68]"
-                >
-                  <div className="font-medium text-[#2A2723]">空白标准房</div>
-                  <div className="text-[10px] text-[#867E72] mt-0.5">5m × 4m 毛坯起点</div>
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".json"
-                onChange={handleImportJson}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="w-full flex items-center justify-center gap-1.5 rounded-md border border-dashed border-[#BEB5A4] bg-white/70 py-2 text-xs text-[#544E46] hover:border-[#3D7A68] hover:text-[#2B6251]"
-              >
-                <Upload className="h-3.5 w-3.5" />
-                导入 .traceroom.json 方案
-              </button>
-            </div>
-
-            <div className="space-y-2 border-t border-[#E6DFD1] pt-3">
-              <div className="text-[11px] font-medium text-[#7B746A]">
-                本地已保存方案 ({savedProjects.length})
-              </div>
-              {savedProjects.length === 0 ? (
-                <p className="text-xs text-[#91897D]">
-                  点击顶部「保存」即可将方案离线存入 IndexedDB。
-                </p>
-              ) : (
-                savedProjects.map((proj) => (
-                  <div
-                    key={proj.id}
-                    className="rounded-lg border border-[#E2DACB] bg-white overflow-hidden"
-                  >
-                    {proj.thumbnailDataUrl && (
-                      <button
-                        type="button"
-                        onClick={() => openSavedProject(proj)}
-                        className="block w-full border-b border-[#EFEAE0]"
-                      >
-                        <img
-                          src={proj.thumbnailDataUrl}
-                          alt={proj.title}
-                          className="h-24 w-full object-cover"
-                        />
-                      </button>
-                    )}
-                    <div className="p-2 flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => openSavedProject(proj)}
-                        className="min-w-0 text-left"
-                      >
-                        <div className="text-xs font-medium text-[#2A2723] truncate">
-                          {proj.title}
-                        </div>
-                        <div className="text-[10px] text-[#8B8377]">
-                          {new Date(proj.updatedAt).toLocaleString()}
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void removeSavedProject(proj.id)}
-                        className="p-1 text-[#999084] hover:text-[#B53D3D]"
-                        title="删除方案"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        )}
+        {leftTab === 'projects' && <ProjectsPanel onCapturePng={onCapturePng} />}
       </div>
     </aside>
   )

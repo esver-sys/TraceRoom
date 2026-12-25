@@ -373,3 +373,124 @@ test('左右侧栏支持按钮与快捷键折叠展开并自适应画布宽度',
   const restoredBox = await canvas.boundingBox()
   expect(Math.abs((restoredBox?.width ?? 0) - initialBox.width)).toBeLessThan(4)
 })
+
+test('多方案分支支持新建、切换、并排对比与按房间局部合并并可一次撤销', async ({ page }) => {
+  const plan = await openPlan(page)
+  await page.getByRole('button', { name: '项目', exact: true }).click()
+
+  // Create an empty branch "极简客厅版"
+  await page.getByRole('button', { name: '新建分支' }).click()
+  await page.getByLabel('新分支名称').fill('极简客厅版')
+  await page.getByLabel('从毛坯开始').check()
+  await page.getByRole('button', { name: '创建并切换' }).click()
+  await expect(page.getByText(/已新建并切换至分支「极简客厅版」/)).toBeVisible()
+  await expect(page.getByTitle('管理方案分支')).toContainText('极简客厅版')
+
+  // Place a single bookshelf in the living room of the new branch
+  await page.getByRole('button', { name: '家具库' }).click()
+  await page.getByRole('button', { name: /开放书架/ }).click()
+  await plan.click(240, 220)
+  await expect(page.getByLabel('家具名称')).toHaveValue('开放书架')
+
+  // Switch back to primary branch and open side-by-side compare modal
+  await page.getByRole('button', { name: '项目', exact: true }).click()
+  await page.getByRole('button', { name: /^主方案/ }).click()
+  await expect(page.getByText(/已切换至方案分支「主方案」/)).toBeVisible()
+  await page.getByRole('button', { name: '对比合并' }).click()
+
+  const modal = page.getByRole('dialog', { name: '方案分支对比与局部合并' })
+  await expect(modal).toBeVisible()
+  await expect(modal.getByAltText('主方案 平面预览')).toBeVisible()
+  await expect(modal.getByAltText('极简客厅版 平面预览')).toBeVisible()
+  await expect(modal).toContainText('开放书架')
+
+  // Merge ONLY the living room layout from 极简客厅版 into 主方案
+  await modal.getByRole('button', { name: '合并「起居客厅」布局' }).click()
+  await expect(modal).toContainText('两套方案此房间布局一致')
+  await modal.getByRole('button', { name: '关闭分支对比' }).click()
+  await expect(modal).toBeHidden()
+
+  // Verify BOM: living room's 实木餐桌 was replaced by 开放书架, while bedroom's 双人床 stayed intact
+  await page.getByRole('button', { name: '体检', exact: true }).click()
+  const leftAside = page.getByLabel('左侧工具与素材栏')
+  await expect(leftAside.getByText('开放书架', { exact: true })).toBeVisible()
+  await expect(leftAside.getByText('双人床', { exact: true })).toBeVisible()
+  await expect(leftAside.getByText('实木餐桌', { exact: true })).toBeHidden()
+
+  // One Ctrl+Z reverts the entire partial room merge atomically
+  await page.keyboard.press('Control+z')
+  await expect(leftAside.getByText('实木餐桌', { exact: true })).toBeVisible()
+  await expect(leftAside.getByText('开放书架', { exact: true })).toBeHidden()
+})
+
+test('方案库支持 Ctrl+S、另存为、复制、重命名、搜索与二次确认删除，以及操作历史跳转', async ({
+  page,
+}) => {
+  const title = page.getByLabel('项目名称')
+  await title.fill('一号原始方案')
+  await title.press('Enter')
+  await page.keyboard.press('Control+s')
+  await expect(page.getByText(/已保存「一号原始方案」/)).toBeVisible()
+
+  await page.getByRole('button', { name: '项目', exact: true }).click()
+  await page.getByRole('button', { name: '另存为副本' }).click()
+  await page.getByLabel('另存为方案名称').fill('二号备用方案')
+  await page.getByRole('button', { name: '确认另存为' }).click()
+  await expect(page.getByText(/已另存为新方案「二号备用方案」/)).toBeVisible()
+  await expect(page.getByText('本地已保存方案 (2)')).toBeVisible()
+
+  // Duplicate & search & rename & confirmed delete
+  await page.getByRole('button', { name: '复制方案 二号备用方案' }).click()
+  await expect(page.getByText('本地已保存方案 (3)')).toBeVisible()
+
+  const search = page.getByPlaceholder('搜索已保存方案...')
+  await search.fill('二号备用方案 副本')
+  await expect(page.getByText('二号备用方案 副本', { exact: true })).toBeVisible()
+  await expect(page.getByText('一号原始方案', { exact: true })).toBeHidden()
+  await search.fill('')
+
+  await page.getByRole('button', { name: '重命名方案 二号备用方案 副本' }).click()
+  await page.getByLabel('重命名本地方案').fill('终稿方案')
+  await page.getByRole('button', { name: '确认重命名方案' }).click()
+  await expect(page.getByText('终稿方案', { exact: true })).toBeVisible()
+
+  await page.getByRole('button', { name: '删除方案 终稿方案' }).click()
+  await expect(page.getByText('确认永久删除此方案？')).toBeVisible()
+  await page.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(page.getByText('本地已保存方案 (3)')).toBeVisible()
+
+  await page.getByRole('button', { name: '删除方案 终稿方案' }).click()
+  await page.getByRole('button', { name: '确认删除', exact: true }).click()
+  await expect(page.getByText('本地已保存方案 (2)')).toBeVisible()
+
+  // History timeline jump back 2 steps in one click
+  const theme = page.getByLabel('纸张白描主题')
+  await theme.selectOption('blueprint')
+  await theme.selectOption('pure_ink')
+  await page.getByRole('button', { name: '操作历史' }).click()
+  const historyList = page.getByRole('region', { name: '操作历史列表' })
+  await expect(historyList).toBeVisible()
+  await historyList.getByRole('button', { name: /切换主题为 blueprint/ }).click()
+  await expect(theme).toHaveValue('paper_oak')
+})
+
+test('未保存修改自动暂存到 IndexedDB，刷新后可通过恢复横幅还原', async ({ page }) => {
+  const title = page.getByLabel('项目名称')
+  await title.fill('未保存自动暂存户型')
+  await title.press('Enter')
+  await page.getByLabel('纸张白描主题').selectOption('pure_ink')
+
+  await page.getByRole('button', { name: '项目', exact: true }).click()
+  await expect(page.getByText(/已自动暂存/)).toBeVisible()
+
+  page.on('dialog', (dialog) => dialog.accept())
+  await page.reload()
+
+  const banner = page.getByRole('region', { name: '自动保存草稿恢复' })
+  await expect(banner).toBeVisible()
+  await expect(banner).toContainText('未保存自动暂存户型')
+  await banner.getByRole('button', { name: '恢复草稿' }).click()
+  await expect(banner).toBeHidden()
+  await expect(title).toHaveValue('未保存自动暂存户型')
+  await expect(page.getByLabel('纸张白描主题')).toHaveValue('pure_ink')
+})
