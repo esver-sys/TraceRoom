@@ -1,3 +1,4 @@
+import { cornerLegs } from '../../geometry/legs.js'
 import type { CatalogItemDef, GeometryPart } from '../../types.js'
 
 export const bedDouble: CatalogItemDef = {
@@ -23,75 +24,145 @@ export const bedDouble: CatalogItemDef = {
   clearance: { left: 50, right: 50, front: 60 },
   aiHint: '床头靠实墙，尽量避免床头正对房门或紧贴窗户；两侧宜留 50cm 下床通道。',
   buildParts: ({ width, depth, height }) => {
-    const headD = 10
+    const legH = 10
+    const headD = 9
     const baseH = 26
-    const mattressH = 22
+    const mattressH = 21
+    const sleepLen = depth - headD
+    const mattressTopZ = baseH + mattressH
+    const duvetLen = sleepLen * 0.6
+    const duvetCenterY = headD / 2 + sleepLen * 0.19
+    const cuffDepth = 15
+    const cuffY = duvetCenterY - duvetLen / 2 + cuffDepth / 2
     const pillowCount = width >= 145 ? 2 : 1
-    const pillowW = pillowCount === 2 ? (width - 28) / 2 : width - 36
+    const pillowW = pillowCount === 2 ? (width - 26) / 2 : width - 34
+
     const parts: GeometryPart[] = [
-      // Headboard
+      // Four discreet tapered corner legs
+      ...cornerLegs({
+        kind: 'cylinder',
+        x: width / 2 - 7,
+        y: depth / 2 - 9,
+        size: 3.8,
+        topSize: 5.2,
+        radialSegments: 14,
+        height: legH,
+      }),
+      // Architectural headboard frame + subtle top cap + upholstered cushion panel
       {
         kind: 'box',
         x: 0,
         y: -depth / 2 + headD / 2,
-        z: 0,
+        z: legH,
         width,
         depth: headD,
-        height,
+        height: height - legH - 3,
         colorSlot: 'frame',
         edgeLevel: 'primary',
       },
-      // Frame
+      {
+        kind: 'box',
+        x: 0,
+        y: -depth / 2 + headD / 2,
+        z: height - 3,
+        width: width + 1,
+        depth: headD + 1.2,
+        height: 3,
+        colorSlot: 'frame',
+        edgeLevel: 'primary',
+      },
+      {
+        kind: 'box',
+        x: 0,
+        y: -depth / 2 + headD + 1.8,
+        z: mattressTopZ + 2,
+        width: width - 12,
+        depth: 4,
+        height: Math.max(18, height - mattressTopZ - 9),
+        colorSlot: 'accent',
+        edgeLevel: 'detail',
+      },
+      // Floating timber bed frame box
       {
         kind: 'box',
         x: 0,
         y: headD / 2,
-        z: 8,
+        z: legH,
         width,
-        depth: depth - headD,
-        height: baseH - 8,
+        depth: sleepLen,
+        height: baseH - legH,
         colorSlot: 'frame',
         edgeLevel: 'primary',
       },
-      // Mattress
+      // Plush mattress inset cleanly in the frame
       {
         kind: 'box',
         x: 0,
         y: headD / 2,
         z: baseH,
         width: width - 6,
-        depth: depth - headD - 6,
+        depth: sleepLen - 6,
         height: mattressH,
         colorSlot: 'primary',
         edgeLevel: 'primary',
       },
-      // Duvet quilt over lower 65% (lifted cleanly above mattress to prevent Z-fighting)
+      // Draped duvet quilt over lower 60%
       {
         kind: 'box',
         x: 0,
-        y: headD / 2 + (depth - headD) * 0.16,
-        z: baseH + mattressH + 0.5,
-        width: width - 4,
-        depth: (depth - headD) * 0.64,
-        height: 4.5,
+        y: duvetCenterY,
+        z: mattressTopZ + 0.4,
+        width: width - 3,
+        depth: duvetLen,
+        height: 4.4,
         colorSlot: 'secondary',
         edgeLevel: 'detail',
       },
+      // Folded-back duvet turn-down cuff along upper edge of quilt
+      {
+        kind: 'box',
+        x: 0,
+        y: cuffY,
+        z: mattressTopZ + 4.9,
+        width: width - 2.6,
+        depth: cuffDepth,
+        height: 1.8,
+        colorSlot: 'primary',
+        edgeLevel: 'detail',
+      },
     ]
+
+    // Gently angled sleeping pillows
     for (let i = 0; i < pillowCount; i++) {
       const px = pillowCount === 2 ? (i === 0 ? -pillowW / 2 - 4 : pillowW / 2 + 4) : 0
       parts.push({
         kind: 'box',
         x: px,
         y: -depth / 2 + headD + 22,
-        z: baseH + mattressH + 0.5,
+        z: mattressTopZ + 0.8,
         width: pillowW,
-        depth: 36,
+        depth: 33,
         height: 11,
+        rotXDeg: -14,
         colorSlot: 'accent',
         edgeLevel: 'detail',
       })
     }
+
+    // Center decorative bolster / lumbar cushion
+    parts.push({
+      kind: 'box',
+      x: 0,
+      y: -depth / 2 + headD + 41,
+      z: mattressTopZ + 0.8,
+      width: Math.min(54, width * 0.34),
+      depth: 12,
+      height: 14,
+      rotXDeg: -16,
+      colorSlot: 'secondary',
+      edgeLevel: 'detail',
+    })
+
     return parts
   },
 }

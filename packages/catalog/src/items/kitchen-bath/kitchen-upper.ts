@@ -1,4 +1,5 @@
-import type { CatalogItemDef, GeometryPart } from '../../types.js'
+import { cabinetDoors } from '../../geometry/cabinet.js'
+import type { CatalogItemDef } from '../../types.js'
 
 export const kitchenUpper: CatalogItemDef = {
   id: 'kitchen_upper',
@@ -15,38 +16,47 @@ export const kitchenUpper: CatalogItemDef = {
     maxHeight: 95,
   },
   defaultElevation: 150,
-  defaultColors: { primary: '#F1EFE9', secondary: '#E5E1D8' },
+  defaultColors: { primary: '#F1EFE9', secondary: '#E5E1D8', frame: '#ADA69A' },
   clearance: {},
   aiHint: '悬挂于橱柜地柜正上方，默认离地 150cm，与地柜合法垂直叠放。',
   buildParts: ({ width, depth, height }) => {
-    const doors = Math.max(2, Math.round(width / 50))
-    const doorW = (width - 4) / doors
-    const parts: GeometryPart[] = [
+    const doors = Math.max(2, Math.round(width / 48))
+    return [
+      // Main wall-hung carcase
       {
         kind: 'box',
         x: 0,
-        y: 0,
-        z: 0,
+        y: -1,
+        z: 1.4,
         width,
-        depth,
-        height,
+        depth: depth - 2,
+        height: height - 1.4,
         colorSlot: 'primary',
         edgeLevel: 'primary',
       },
-    ]
-    for (let i = 0; i < doors; i++) {
-      parts.push({
+      // Subtle under-cabinet LED light bar strip
+      {
         kind: 'box',
-        x: -(width - 4) / 2 + doorW * (i + 0.5),
-        y: depth / 2 + 0.8,
-        z: 3,
-        width: doorW - 2,
-        depth: 1.6,
-        height: height - 6,
-        colorSlot: 'secondary',
+        x: 0,
+        y: -depth / 2 + 8,
+        z: 0,
+        width: width - 8,
+        depth: 4,
+        height: 1.4,
+        colorSlot: 'frame',
         edgeLevel: 'detail',
-      })
-    }
-    return parts
+      },
+      // Framed upper doors with low ergonomic horizontal bar pulls
+      ...cabinetDoors({
+        width: width - 3,
+        frontY: depth / 2 - 0.2,
+        z: 2.2,
+        height: height - 3.6,
+        count: doors,
+        doorDepth: 1.8,
+        handleStyle: 'horizontal',
+        handleZRatio: 0.14,
+      }),
+    ]
   },
 }
