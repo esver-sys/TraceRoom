@@ -18,6 +18,7 @@ import {
 import type { ModifyItemInput, Opening, PlaceAtPositionInput, SceneItem } from '@traceroom/schema'
 import * as THREE from 'three'
 import { CUTAWAY_HEIGHT } from '../wall-layer.js'
+import { objectsInBox } from './box-selection.js'
 import type { ViewportCamera } from './camera.js'
 import { type ComputedItemResizeHandle, computeItemResizeHandles } from './item-handles.js'
 import type { ViewportLabels } from './labels.js'
@@ -95,6 +96,14 @@ function clampValue(v: number, min: number, max: number): number {
 
 export class ViewportPointer {
   private readonly raycaster = new THREE.Raycaster()
+  private boxStart: {
+    pointerId: number
+    clientX: number
+    clientY: number
+    roomId: string | null
+    additive: boolean
+  } | null = null
+  private pendingItemToggle = false
   private isPanning = false
   private panMoved = false
   private panButton = -1
@@ -130,7 +139,7 @@ export class ViewportPointer {
     this.overlay = scene.overlay
   }
 
-  private setRayFromEvent(e: PointerEvent): void {
+  private setRayFromEvent(e: Pick<PointerEvent, 'clientX' | 'clientY'>): void {
     const rect = this.dom.getBoundingClientRect()
     const ndc = new THREE.Vector2(
       ((e.clientX - rect.left) / rect.width) * 2 - 1,
@@ -142,7 +151,7 @@ export class ViewportPointer {
   }
 
   // Furniture, floor and plan picking share the same ray for a pointer event.
-  private castPointerAtY(e: PointerEvent, y = 0): Vec2 | null {
+  private castPointerAtY(e: Pick<PointerEvent, 'clientX' | 'clientY'>, y = 0): Vec2 | null {
     this.setRayFromEvent(e)
     const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -y)
     const hit = new THREE.Vector3()
@@ -150,7 +159,7 @@ export class ViewportPointer {
     return { x: hit.x, y: hit.z }
   }
 
-  private castPointer(e: PointerEvent): Vec2 | null {
+  private castPointer(e: Pick<PointerEvent, 'clientX' | 'clientY'>): Vec2 | null {
     return this.castPointerAtY(e, 0)
   }
 
@@ -252,7 +261,7 @@ export class ViewportPointer {
     anchor: { x: number; y: number; z: number }
     originalHeight: number
   } | null {
-    const wallIds = this.overlay.selectedWallIds
+    const wallIds = this.overlay.editableWallIds
     if (wallIds.length === 0 || !this.scene.doc) return null
     const chain = getCollinearChainGeometry(this.scene.doc, wallIds)
     if (chain) {
@@ -286,7 +295,7 @@ export class ViewportPointer {
   private pickSelectedWallHandle3D(
     e: PointerEvent,
   ): { geom: WallGeometry; corner: WallGeometry['start']; planeY: number } | null {
-    if (this.overlay.selectedWallIds.length === 0 || !this.scene.doc) return null
+    if (this.overlay.editableWallIds.length === 0 || !this.scene.doc) return null
     const chain = getCollinearChainGeometry(this.scene.doc, this.overlay.selectedWallIds)
     if (!chain) return null
     const allCutaway = chain.wallIds.every((id) => this.scene.walls.isWallCutaway(id))
@@ -735,7 +744,17 @@ export class ViewportPointer {
     this.labels.emitMeasureProjection()
   }
 
+  public cancelBoxSelection(): boolean {
+    if (!this.boxStart) return false
+    this.boxStart = null
+    this.callbacks.onSelectionBoxChange?.(null)
+    this.dom.style.cursor = 'default'
+    return true
+  }
+
   public cancelItemInteraction(): boolean {
+    if (this.cancelBoxSelection()) return true
+    this.pendingItemToggle = false
     const id = this.itemHeightDrag?.itemId ?? this.itemResizeDrag?.itemId ?? this.draggingItemId
     if (id) {
       this.itemHeightDrag = null
@@ -768,16 +787,17 @@ export class ViewportPointer {
     } else if (options?.toggle) {
       const existing = this.overlay.selectedWallIds
       if (existing.includes(id)) {
-        this.overlay.selectedWallIds =
-          existing.length > 1 ? existing.filter((w) => w !== id) : existing
+        this.overlay.selectedWallIds = existing.filter((w) => w !== id)
       } else {
         this.overlay.selectedWallIds = [...existing, id]
       }
     } else {
       this.overlay.selectedWallIds = [id]
     }
-    this.overlay.selectedOpeningId = null
-    this.overlay.selectedItemId = null
+    if (!options?.toggle) {
+      this.overlay.selectedOpeningId = null
+      this.overlay.selectedItemId = null
+    }
     this.overlay.selectedRoomId = null
     if (options) this.callbacks.onSelectWall?.(id, options)
     else this.callbacks.onSelectWall?.(id)
@@ -820,6 +840,8 @@ export class ViewportPointer {
 
   private onPointerDown = (e: PointerEvent): void => {
     if (
+      this.boxStart ||
+      this.draggingItemId ||
       this.plan.activePointerId !== undefined ||
       this.itemHeightDrag !== null ||
       this.itemResizeDrag !== null
@@ -880,7 +902,7 @@ export class ViewportPointer {
       if (openingResizeHit && this.beginOpeningResizeHandleDrag(e, openingResizeHit)) {
         return
       }
-      if (!pt || this.plan.beginEdit(pt, e.pointerId)) return
+      if (!pt || this.plan.beginEdit(pt, e.pointerId, e.shiftKey)) return
     }
 
     if (this.camera.mode === '3d') {
@@ -968,6 +990,7 @@ export class ViewportPointer {
 
     if (
       this.camera.mode === '3d' &&
+      !e.shiftKey &&
       wallOrOpeningHit?.kind === 'opening' &&
       wallOrOpeningHit.id === this.overlay.selectedOpeningId &&
       (!itemHit || wallOrOpeningHit.distance <= itemHit.distance + 2)
@@ -999,19 +1022,15 @@ export class ViewportPointer {
       this.plan.clearLastWallClick()
       const itemId = itemHit.id
       const entry = this.scene.items.entries.get(itemId)
-      const hadWall = this.overlay.selectedWallId !== null
-      this.overlay.selectedWallId = null
-      this.overlay.selectedOpeningId = null
-      this.overlay.selectedItemId = itemId
-      this.overlay.selectedRoomId = null
-      this.callbacks.onSelectItem?.(itemId)
-      this.callbacks.onSelectRoom?.(null)
-      if (hadWall) this.labels.emitWallSelection()
-      this.labels.emitOpeningSelection()
-      this.labels.emitItemSelection()
-      this.overlay.rebuild(this.scene.doc, this.camera.mode)
-
-      if (pt && entry && !entry.item.locked && entry.item.placementType !== 'surface') {
+      const canDrag = pt && entry && !entry.item.locked && entry.item.placementType !== 'surface'
+      if (e.shiftKey && !canDrag) {
+        this.callbacks.onSelectItem?.(itemId, true)
+        return
+      }
+      // Shift 拖动仍用于临时关闭吸附，松手未移动才切换选中状态。
+      this.pendingItemToggle = e.shiftKey
+      if (!e.shiftKey) this.selectItem(itemId)
+      if (canDrag) {
         this.draggingItemId = itemId
         this.dragOffset.set(entry.item.transform.x - pt.x, entry.item.transform.y - pt.y)
         this.dragOriginalPos.set(entry.item.transform.x, entry.item.transform.y)
@@ -1025,7 +1044,6 @@ export class ViewportPointer {
 
     if (this.camera.mode === '2d' && pt && this.plan.beginWall(pt, e.pointerId, e.shiftKey)) return
 
-    // 3D clicks select walls, openings or rooms on release so dragging can orbit freely.
     const clickedRoomId = this.scene.floors.pickRoom(this.raycaster)
     if (this.camera.mode === '3d') {
       this.isOrbiting = true
@@ -1038,10 +1056,49 @@ export class ViewportPointer {
       dom.style.cursor = 'grab'
       return
     }
-    this.selectRoom(clickedRoomId)
+    if (this.callbacks.onSelectBox) {
+      this.boxStart = {
+        pointerId: e.pointerId,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        roomId: clickedRoomId,
+        additive: e.shiftKey,
+      }
+    } else this.selectRoom(clickedRoomId)
+  }
+
+  private selectItem(itemId: string): void {
+    const hadWall = this.overlay.selectedWallId !== null
+    this.overlay.selectedWallId = null
+    this.overlay.selectedOpeningId = null
+    this.overlay.selectedItemId = itemId
+    this.overlay.selectedRoomId = null
+    this.callbacks.onSelectItem?.(itemId)
+    if (hadWall) this.labels.emitWallSelection()
+    this.labels.emitOpeningSelection()
+    this.labels.emitItemSelection()
+    this.overlay.rebuild(this.scene.doc, this.camera.mode)
   }
 
   private onPointerMove = (e: PointerEvent): void => {
+    if (this.boxStart) {
+      const start = this.boxStart
+      if (start.pointerId !== e.pointerId) return
+      const width = Math.abs(start.clientX - e.clientX)
+      const height = Math.abs(start.clientY - e.clientY)
+      const rect = this.dom.getBoundingClientRect()
+      this.callbacks.onSelectionBoxChange?.(
+        Math.max(width, height) < 4
+          ? null
+          : {
+              left: Math.min(start.clientX, e.clientX) - rect.left,
+              top: Math.min(start.clientY, e.clientY) - rect.top,
+              width,
+              height,
+            },
+      )
+      return
+    }
     const owner =
       this.itemResizeDrag?.pointerId ?? this.itemHeightDrag?.pointerId ?? this.plan.activePointerId
     if (owner !== undefined && e.pointerId !== owner) return
@@ -1282,6 +1339,15 @@ export class ViewportPointer {
       const orig = entry.original
       const rawX = pt.x + this.dragOffset.x
       const rawY = pt.y + this.dragOffset.y
+      if (this.pendingItemToggle) {
+        if (
+          Math.hypot(rawX - this.dragOriginalPos.x, rawY - this.dragOriginalPos.y) <
+          3 * this.camera.planCmPerPixel
+        )
+          return
+        this.pendingItemToggle = false
+        this.selectItem(this.draggingItemId)
+      }
       const disableSnap = !this.snappingEnabled || e.shiftKey
       const isWallType =
         orig.placementType === 'wall_floor' ||
@@ -1374,6 +1440,29 @@ export class ViewportPointer {
       dom.releasePointerCapture(e.pointerId)
     }
 
+    if (this.boxStart) {
+      const start = this.boxStart
+      if (start.pointerId !== e.pointerId) return
+      this.cancelBoxSelection()
+      if (Math.max(Math.abs(start.clientX - e.clientX), Math.abs(start.clientY - e.clientY)) < 4) {
+        if (!start.additive) this.selectRoom(start.roomId)
+        return
+      }
+      const a = this.castPointer(start)
+      const b = this.castPointer(e)
+      if (a && b && this.scene.doc) {
+        this.callbacks.onSelectBox?.(
+          objectsInBox(
+            this.scene.doc,
+            this.scene.walls.entries.map((w) => w.geom),
+            a,
+            b,
+          ),
+          start.additive,
+        )
+      }
+      return
+    }
     if (this.itemResizeDrag?.pointerId === e.pointerId) {
       const drag = this.itemResizeDrag
       this.itemResizeDrag = null
@@ -1487,7 +1576,8 @@ export class ViewportPointer {
       if (wasClick && pick) {
         if (pick.kind === 'opening') {
           this.lastWallClick3D = null
-          this.selectOpening(pick.id)
+          if (e.shiftKey) this.callbacks.onSelectOpening?.(pick.id, true)
+          else this.selectOpening(pick.id)
         } else if (pick.kind === 'wall') {
           if (e.shiftKey) {
             this.lastWallClick3D = null
@@ -1543,7 +1633,10 @@ export class ViewportPointer {
       this.overlay.clearanceHeightCm = 0
       dom.style.cursor = 'default'
       this.labels.emitClearanceLabels()
-      if (entry && this.dragMoved) {
+      if (this.pendingItemToggle) {
+        this.pendingItemToggle = false
+        this.callbacks.onSelectItem?.(id, true)
+      } else if (entry && this.dragMoved) {
         if (rotated && this.callbacks.onModifyItemCommit) {
           this.callbacks.onModifyItemCommit({
             itemId: id,

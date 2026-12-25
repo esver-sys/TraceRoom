@@ -14,6 +14,7 @@ import {
 import {
   type InteractionTool,
   type MeasureProjection,
+  type ObjectSelection,
   type ViewMode,
   type WallCutawayMode,
   type WallSelectOptions,
@@ -34,7 +35,7 @@ export type LeftTab = 'catalog' | 'rooms' | 'audit' | 'projects'
 export type RightTab = 'inspector' | 'ai' | 'mcp'
 export type BridgeStatus = 'disconnected' | 'connecting' | 'connected' | 'error'
 
-interface StudioState {
+interface StudioState extends ObjectSelection {
   engine: TraceRoomEngine
   doc: SceneDocument
   revision: number
@@ -59,7 +60,6 @@ interface StudioState {
   rightSidebarCollapsed: boolean
   measureProjection: MeasureProjection | null
   selectedWallId: string | null
-  selectedWallIds: string[]
   selectedOpeningId: string | null
   selectedItemId: string | null
   selectedRoomId: string | null
@@ -87,13 +87,15 @@ interface StudioState {
   toggleRightSidebar: () => void
   setMeasureProjection: (measure: MeasureProjection | null) => void
   removeSelectedWall: () => void
+  removeSelection: () => void
+  selectBox: (ids: ObjectSelection, additive: boolean) => void
   duplicateSelectedItem: () => SceneItem | null
   editItem: (input: ModifyItemInput) => void
   setSelectedWallId: (id: string) => void
   selectWall: (id: string, options?: WallSelectOptions) => void
   setSelectedWallIds: (ids: string[]) => void
-  setSelectedOpeningId: (id: string | null) => void
-  setSelectedItemId: (id: string | null) => void
+  setSelectedOpeningId: (id: string | null, toggle?: boolean) => void
+  setSelectedItemId: (id: string | null, toggle?: boolean) => void
   setSelectedRoomId: (id: string | null) => void
   setHighlightedAddedIds: (ids: string[]) => void
   setLeftTab: (tab: LeftTab) => void
@@ -140,6 +142,34 @@ let suppressBridgePush = false
 let suppressAutosave = false
 let toastTimer: ReturnType<typeof setTimeout> | null = null
 let autosaveTimer: ReturnType<typeof setTimeout> | null = null
+
+function toggleId(ids: string[], id: string) {
+  return ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id]
+}
+
+// 单对象编辑只在唯一选中时开放，纯墙组选中仍可使用墙链编辑。
+function selection(
+  selectedWallIds: string[] = [],
+  selectedOpeningIds: string[] = [],
+  selectedItemIds: string[] = [],
+  primaryWall?: string | null,
+) {
+  const count = selectedWallIds.length + selectedOpeningIds.length + selectedItemIds.length
+  return {
+    selectedWallIds,
+    selectedOpeningIds,
+    selectedItemIds,
+    selectedWallId:
+      count === selectedWallIds.length
+        ? primaryWall && selectedWallIds.includes(primaryWall)
+          ? primaryWall
+          : (selectedWallIds[0] ?? null)
+        : null,
+    selectedOpeningId: count === 1 ? (selectedOpeningIds[0] ?? null) : null,
+    selectedItemId: count === 1 ? (selectedItemIds[0] ?? null) : null,
+    selectedRoomId: null,
+  }
+}
 
 function cancelPendingAutosave() {
   if (autosaveTimer !== null) {
@@ -190,8 +220,8 @@ export const useStudioStore = create<StudioState>((set, get) => {
     const {
       selectedWallId,
       selectedWallIds,
-      selectedOpeningId,
-      selectedItemId,
+      selectedOpeningIds,
+      selectedItemIds,
       selectedRoomId,
       highlightedAddedIds,
       tool,
@@ -199,25 +229,19 @@ export const useStudioStore = create<StudioState>((set, get) => {
     const itemIds = new Set(doc.items.map((item) => item.id))
     const wallSet = new Set(doc.floorplan.walls.map((w) => w.id))
     const nextWallIds = selectedWallIds.filter((id) => wallSet.has(id))
-    if (nextWallIds.length === 0 && selectedWallId && wallSet.has(selectedWallId)) {
-      nextWallIds.push(selectedWallId)
-    }
-    const nextWallId =
-      selectedWallId && nextWallIds.includes(selectedWallId)
-        ? selectedWallId
-        : (nextWallIds[0] ?? null)
+    const openingIds = new Set(doc.openings.map((op) => op.id))
     const nextHighlighted =
       highlightedAddedIds.length > 0
         ? highlightedAddedIds.filter((id) => itemIds.has(id))
         : highlightedAddedIds
     const markDirty = !suppressAutosave
     set({
-      selectedWallId: nextWallId,
-      selectedWallIds: nextWallIds,
-      selectedOpeningId: doc.openings.some((op) => op.id === selectedOpeningId)
-        ? selectedOpeningId
-        : null,
-      selectedItemId: selectedItemId && itemIds.has(selectedItemId) ? selectedItemId : null,
+      ...selection(
+        nextWallIds,
+        selectedOpeningIds.filter((id) => openingIds.has(id)),
+        selectedItemIds.filter((id) => itemIds.has(id)),
+        selectedWallId,
+      ),
       selectedRoomId: doc.floorplan.rooms.some((r) => r.id === selectedRoomId)
         ? selectedRoomId
         : null,
@@ -264,11 +288,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
     leftSidebarCollapsed: false,
     rightSidebarCollapsed: false,
     measureProjection: null,
-    selectedWallId: null,
-    selectedWallIds: [],
-    selectedOpeningId: null,
-    selectedItemId: null,
-    selectedRoomId: null,
+    ...selection(),
     highlightedAddedIds: [],
 
     leftTab: 'catalog',
@@ -321,11 +341,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
         if (isItemPlacementTool(tool)) {
           return {
             tool,
-            selectedWallId: null,
-            selectedWallIds: [],
-            selectedOpeningId: null,
-            selectedItemId: null,
-            selectedRoomId: null,
+            ...selection(),
             measureProjection: null,
             rightTab: 'inspector',
           }
@@ -333,15 +349,45 @@ export const useStudioStore = create<StudioState>((set, get) => {
         return {
           tool,
           viewMode: '2d',
-          selectedWallId: null,
-          selectedWallIds: [],
-          selectedOpeningId: null,
-          selectedItemId: null,
-          selectedRoomId: null,
+          ...selection(),
           measureProjection: tool === 'measure' ? s.measureProjection : null,
           rightTab: 'inspector',
         }
       }),
+    removeSelection: () => {
+      const s = get()
+      if (s.selectedWallId) return s.removeSelectedWall()
+      const { selectedWallIds, selectedOpeningIds, selectedItemIds, doc, showToast } = s
+      const count = selectedWallIds.length + selectedOpeningIds.length + selectedItemIds.length
+      if (!count) return
+      try {
+        if (s.selectedOpeningId) {
+          engine.removeOpening(s.selectedOpeningId)
+          return
+        }
+        if (s.selectedItemId) {
+          engine.removeItem(s.selectedItemId)
+          return
+        }
+        const walls = new Set(selectedWallIds)
+        const items = new Set(selectedItemIds)
+        const openings = new Set(selectedOpeningIds)
+        // 内核删除墙体和台面宿主时已连带删除其门窗和台面物品。
+        engine.runBatch(`删除 ${count} 个选中对象`, (e) => {
+          for (const item of doc.items) {
+            if (items.has(item.id) && !(item.host.type === 'item' && items.has(item.host.itemId)))
+              e.removeItem(item.id)
+          }
+          for (const op of doc.openings) {
+            if (openings.has(op.id) && !walls.has(op.wallId)) e.removeOpening(op.id)
+          }
+          for (const id of walls) e.removeWall(id)
+        })
+        showToast(`已删除 ${count} 个选中对象，可撤销`)
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : String(error))
+      }
+    },
     removeSelectedWall: () => {
       const { selectedWallId, selectedWallIds, doc, showToast } = get()
       const ids =
@@ -470,44 +516,20 @@ export const useStudioStore = create<StudioState>((set, get) => {
         return null
       }
     },
-    setSelectedWallId: (selectedWallId) =>
-      set({
-        selectedWallId,
-        selectedWallIds: [selectedWallId],
-        selectedItemId: null,
-        selectedOpeningId: null,
-        selectedRoomId: null,
-        rightTab: 'inspector',
-        tool: 'select',
-      }),
+    setSelectedWallId: (id) => get().selectWall(id),
     selectWall: (id, options) => {
-      const { doc, selectedWallId, selectedWallIds } = get()
-      if (!doc.floorplan.walls.some((w) => w.id === id)) return
-      let nextIds: string[]
-      let nextPrimary: string = id
-      if (options?.chain) {
-        const chain = getCollinearWallIds(doc, id)
-        nextIds = chain.length > 0 ? chain : [id]
-        nextPrimary = id
-      } else if (options?.toggle) {
-        if (selectedWallIds.includes(id)) {
-          nextIds = selectedWallIds.length > 1 ? selectedWallIds.filter((w) => w !== id) : [id]
-          nextPrimary =
-            selectedWallId && nextIds.includes(selectedWallId) ? selectedWallId : (nextIds[0] ?? id)
-        } else {
-          nextIds = [...selectedWallIds, id]
-          nextPrimary = selectedWallId && nextIds.includes(selectedWallId) ? selectedWallId : id
-        }
-      } else {
-        nextIds = [id]
-        nextPrimary = id
-      }
+      const s = get()
+      if (!s.doc.floorplan.walls.some((w) => w.id === id)) return
+      const ids = options?.chain ? getCollinearWallIds(s.doc, id) : [id]
       set({
-        selectedWallId: nextPrimary,
-        selectedWallIds: nextIds,
-        selectedItemId: null,
-        selectedOpeningId: null,
-        selectedRoomId: null,
+        ...(options?.toggle
+          ? selection(
+              toggleId(s.selectedWallIds, id),
+              s.selectedOpeningIds,
+              s.selectedItemIds,
+              s.selectedWallId,
+            )
+          : selection(ids.length ? ids : [id], [], [], id)),
         rightTab: 'inspector',
         tool: 'select',
       })
@@ -516,43 +538,39 @@ export const useStudioStore = create<StudioState>((set, get) => {
       const { doc, selectedWallId } = get()
       const wallSet = new Set(doc.floorplan.walls.map((w) => w.id))
       const valid = Array.from(new Set(ids)).filter((id) => wallSet.has(id))
-      if (valid.length === 0) {
-        set({ selectedWallId: null, selectedWallIds: [] })
-        return
-      }
-      const nextPrimary =
-        selectedWallId && valid.includes(selectedWallId) ? selectedWallId : (valid[0] ?? null)
-      set({
-        selectedWallId: nextPrimary,
-        selectedWallIds: valid,
-        selectedItemId: null,
-        selectedOpeningId: null,
-        selectedRoomId: null,
+      set({ ...selection(valid, [], [], selectedWallId), rightTab: 'inspector', tool: 'select' })
+    },
+    setSelectedOpeningId: (id, toggle) =>
+      set((s) => ({
+        ...(id && toggle
+          ? selection(s.selectedWallIds, toggleId(s.selectedOpeningIds, id), s.selectedItemIds)
+          : selection([], id ? [id] : [])),
         rightTab: 'inspector',
         tool: 'select',
+      })),
+    setSelectedItemId: (id, toggle) =>
+      set((s) => ({
+        ...(id && toggle
+          ? selection(s.selectedWallIds, s.selectedOpeningIds, toggleId(s.selectedItemIds, id))
+          : selection([], [], id ? [id] : [])),
+        tool: typeof s.tool === 'object' ? 'select' : s.tool,
+        rightTab: id ? 'inspector' : s.rightTab,
+      })),
+    setSelectedRoomId: (selectedRoomId) => set({ ...selection(), selectedRoomId }),
+    selectBox: (ids, additive) => {
+      const s = get()
+      const merge = (prev: string[], next: string[]) =>
+        additive ? [...new Set([...prev, ...next])] : next
+      set({
+        ...selection(
+          merge(s.selectedWallIds, ids.selectedWallIds),
+          merge(s.selectedOpeningIds, ids.selectedOpeningIds),
+          merge(s.selectedItemIds, ids.selectedItemIds),
+          additive ? s.selectedWallId : null,
+        ),
+        rightTab: 'inspector',
       })
     },
-    setSelectedOpeningId: (selectedOpeningId) =>
-      set({
-        selectedWallId: null,
-        selectedWallIds: [],
-        selectedOpeningId,
-        selectedItemId: null,
-        selectedRoomId: null,
-        rightTab: 'inspector',
-        tool: 'select',
-      }),
-    setSelectedItemId: (selectedItemId) =>
-      set((s) => ({
-        selectedItemId,
-        selectedWallId: null,
-        selectedWallIds: [],
-        selectedOpeningId: null,
-        tool: typeof s.tool === 'object' ? 'select' : s.tool,
-        rightTab: selectedItemId ? 'inspector' : s.rightTab,
-      })),
-    setSelectedRoomId: (selectedRoomId) =>
-      set({ selectedRoomId, selectedWallId: null, selectedWallIds: [], selectedOpeningId: null }),
     setHighlightedAddedIds: (highlightedAddedIds) => set({ highlightedAddedIds }),
     setLeftTab: (leftTab) => set({ leftTab, leftSidebarCollapsed: false }),
     setRightTab: (rightTab) => set({ rightTab, rightSidebarCollapsed: false }),
@@ -594,10 +612,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
       try {
         const created = engine.createVariant({ name, clearItems })
         set({
-          selectedItemId: null,
-          selectedOpeningId: null,
-          selectedWallId: null,
-          selectedWallIds: [],
+          ...selection(),
         })
         get().showToast(`已新建并切换至分支「${created.name}」`)
         return true
@@ -611,10 +626,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
       try {
         const target = engine.switchVariant({ variantId })
         set({
-          selectedItemId: null,
-          selectedOpeningId: null,
-          selectedWallId: null,
-          selectedWallIds: [],
+          ...selection(),
           highlightedAddedIds: [],
         })
         get().showToast(`已切换至方案分支「${target.name}」`)
@@ -645,7 +657,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
     mergeVariantRoom: (sourceVariantId, roomId, includeRoomStyle = true) => {
       try {
         const res = engine.mergeVariantRoom({ sourceVariantId, roomId, includeRoomStyle })
-        set({ selectedItemId: null, highlightedAddedIds: [] })
+        set({ ...selection(), highlightedAddedIds: [] })
         get().showToast(`已合并「${res.roomName}」布局（${res.mergedItemCount} 件家具），可撤销`)
         return true
       } catch (err) {
@@ -664,11 +676,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
       }
       clearAutosaveQuietly()
       set({
-        selectedItemId: null,
-        selectedRoomId: null,
-        selectedWallId: null,
-        selectedWallIds: [],
-        selectedOpeningId: null,
+        ...selection(),
         highlightedAddedIds: [],
         hasUnsavedChanges: false,
         autosavedAt: null,
@@ -686,11 +694,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
       }
       clearAutosaveQuietly()
       set({
-        selectedItemId: null,
-        selectedRoomId: null,
-        selectedWallId: null,
-        selectedWallIds: [],
-        selectedOpeningId: null,
+        ...selection(),
         highlightedAddedIds: [],
         hasUnsavedChanges: false,
         autosavedAt: null,
@@ -759,11 +763,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
       }
       clearAutosaveQuietly()
       set({
-        selectedItemId: null,
-        selectedRoomId: null,
-        selectedWallId: null,
-        selectedWallIds: [],
-        selectedOpeningId: null,
+        ...selection(),
         highlightedAddedIds: [],
         hasUnsavedChanges: false,
         lastSavedAt: record.updatedAt,
@@ -842,11 +842,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
       }
       await clearAutosaveDraft()
       set({
-        selectedItemId: null,
-        selectedRoomId: null,
-        selectedWallId: null,
-        selectedWallIds: [],
-        selectedOpeningId: null,
+        ...selection(),
         highlightedAddedIds: [],
         recoverableDraft: null,
         hasUnsavedChanges: true,

@@ -15,6 +15,48 @@ afterEach(() => {
 })
 
 describe('Studio selection and editing', () => {
+  it('toggles mixed selections and restores cascaded deletions with one undo', () => {
+    const { doc, engine } = state()
+    const child = doc.items.find((i) => i.host.type === 'item')
+    if (!child || child.host.type !== 'item') throw new Error('Expected surface item')
+    const host = child.host.itemId
+    state().setSelectedItemId(host)
+    state().setSelectedItemId(child.id, true)
+    state().setSelectedOpeningId(opening.id, true)
+    state().selectWall(opening.wallId, { toggle: true })
+    expect(state()).toMatchObject({
+      selectedItemId: null,
+      selectedOpeningId: null,
+      selectedWallId: null,
+      selectedWallIds: [opening.wallId],
+      selectedOpeningIds: [opening.id],
+      selectedItemIds: [host, child.id],
+    })
+    state().selectWall(opening.wallId, { toggle: true })
+    expect(state().selectedWallIds).toEqual([])
+    state().selectBox(
+      {
+        selectedWallIds: [opening.wallId],
+        selectedItemIds: [host],
+        selectedOpeningIds: [opening.id],
+      },
+      true,
+    )
+    expect(state().selectedItemIds).toEqual([host, child.id])
+    expect(state().selectedOpeningIds).toEqual([opening.id])
+    state().removeSelection()
+    expect(state().doc.items.some((i) => i.id === host || i.id === child.id)).toBe(false)
+    expect(state().doc.openings.some((o) => o.id === opening.id)).toBe(false)
+    expect(state().doc.floorplan.walls.some((w) => w.id === opening.wallId)).toBe(false)
+    expect(state()).toMatchObject({
+      selectedWallIds: [],
+      selectedItemIds: [],
+      selectedOpeningIds: [],
+    })
+    engine.undo()
+    expect(state().doc).toEqual(doc)
+  })
+
   it('keeps walls, items and openings mutually exclusive', () => {
     state().setViewMode('2d')
     state().setSelectedItemId(item.id)

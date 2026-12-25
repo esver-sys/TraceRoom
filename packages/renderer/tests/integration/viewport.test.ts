@@ -79,6 +79,7 @@ function mount(callbacks: ViewportCallbacks, doc = createBlankRoomDoc()) {
         clientY: 40 + ((1 - p.y) * host.clientHeight) / 2,
         pointerId: 1,
         button: 0,
+        shiftKey: false,
         ...options,
       }),
     )
@@ -924,6 +925,79 @@ describe('TraceRoomViewport', () => {
     expect(onMoveItemCommit).not.toHaveBeenCalled()
     pointer('pointerup', 243, 211)
     expect(onMoveItemCommit).toHaveBeenCalledExactlyOnceWith(desk.id, 285, 210)
+  })
+
+  it('toggles furniture and door picks in 3D and hides editing handles for mixed selections', () => {
+    const engine = new TraceRoomEngine(createBlankRoomDoc())
+    const desk = engine.placeAtPosition({ catalogId: 'desk', x: 250, y: 200 })
+    const onSelectItem = vi.fn()
+    const onSelectOpening = vi.fn()
+    const onWallSelectionChange = vi.fn()
+    const onItemSelectionChange = vi.fn()
+    const onOpeningSelectionChange = vi.fn()
+    const { vp, pointer, doc } = mount(
+      {
+        onSelectItem,
+        onSelectOpening,
+        onWallSelectionChange,
+        onItemSelectionChange,
+        onOpeningSelectionChange,
+      },
+      engine.getDocument(),
+    )
+    const door = doc.openings.find((o) => o.catalogId === 'door_single')
+    if (!door) throw new Error('missing door')
+    vp.setViewMode('3d')
+    frame()
+    pointer('pointerdown', 250, 200, { shiftKey: true }, desk.dimensions.height)
+    pointer('pointerup', 250, 200, { shiftKey: true }, desk.dimensions.height)
+    expect(onSelectItem).toHaveBeenCalledWith(desk.id, true)
+    pointer('pointerdown', 95, 0, { shiftKey: true }, 100)
+    pointer('pointerup', 95, 0, { shiftKey: true }, 100)
+    expect(onSelectOpening).toHaveBeenCalledWith(door.id, true)
+    vp.setObjectSelection({
+      selectedWallIds: [door.wallId],
+      selectedItemIds: [desk.id],
+      selectedOpeningIds: [door.id],
+    })
+    expect(onWallSelectionChange).toHaveBeenLastCalledWith(null)
+    expect(onItemSelectionChange).toHaveBeenLastCalledWith(null)
+    expect(onOpeningSelectionChange).toHaveBeenLastCalledWith(null)
+  })
+
+  it('box selects complete footprints in both directions and cancels without selecting the floor', () => {
+    const onSelectRoom = vi.fn()
+    const onSelectBox = vi.fn()
+    const onSelectionBoxChange = vi.fn()
+    const { vp, pointer, doc } = mount(
+      { onSelectBox, onSelectRoom, onSelectionBoxChange },
+      createStarterStudioDoc(),
+    )
+    pointer('pointerdown', -30, -30)
+    pointer('pointermove', 550, 120)
+    expect(onSelectionBoxChange).toHaveBeenCalledWith(
+      expect.objectContaining({ width: expect.any(Number) }),
+    )
+    pointer('pointerup', 550, 120)
+    const door = doc.openings.find((op) => op.offsetCm === 95)
+    const ids = {
+      selectedWallIds: [door?.wallId],
+      selectedOpeningIds: [door?.id],
+      selectedItemIds: doc.items
+        .filter((i) => ['plant_pot', 'dining_table'].includes(i.catalogId) && i.transform.x < 520)
+        .map((i) => i.id),
+    }
+    expect(onSelectBox).toHaveBeenLastCalledWith(ids, false)
+    pointer('pointerdown', 550, -30, { shiftKey: true })
+    pointer('pointerup', -30, 120)
+    expect(onSelectBox).toHaveBeenLastCalledWith(ids, true)
+    pointer('pointerdown', -30, -30)
+    pointer('pointermove', 290, 240)
+    expect(vp.cancelItemInteraction()).toBe(true)
+    pointer('pointerup', 290, 240)
+    expect(onSelectionBoxChange).toHaveBeenLastCalledWith(null)
+    expect(onSelectBox).toHaveBeenCalledTimes(2)
+    expect(onSelectRoom).not.toHaveBeenCalled()
   })
 
   it('selects rooms on press in plan view and only on release without orbit in 3D', () => {

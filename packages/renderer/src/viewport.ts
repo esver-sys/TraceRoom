@@ -7,6 +7,7 @@ import { ViewportPointer } from './viewport/pointer.js'
 import { ViewportScene } from './viewport/scene.js'
 import type {
   InteractionTool,
+  ObjectSelection,
   ViewMode,
   ViewportCallbacks,
   WallCutawayMode,
@@ -26,6 +27,8 @@ export type {
   ItemResizeHandleProjection,
   ItemSelectionProjection,
   MeasureProjection,
+  ObjectSelection,
+  SelectionBox,
   OpeningPlacementTool,
   OpeningPreview,
   OpeningResizeHandleId,
@@ -119,6 +122,7 @@ export class TraceRoomViewport {
   }
 
   public setTool(tool: InteractionTool): void {
+    this.pointer.cancelBoxSelection()
     this.pointer.resetPlacementRotation()
     this.pointer.clearDynamicOverlays()
     this.plan.setTool(tool)
@@ -143,9 +147,20 @@ export class TraceRoomViewport {
     wallId: string | null = null,
     wallIds?: readonly string[],
   ): void {
-    this.layers.overlay.selectedWallIds = wallIds ? [...wallIds] : wallId ? [wallId] : []
-    this.layers.overlay.selectedOpeningId = openingId
-    this.layers.overlay.selectedItemId = itemId
+    this.setObjectSelection(
+      {
+        selectedWallIds: wallIds ? [...wallIds] : wallId ? [wallId] : [],
+        selectedOpeningIds: openingId ? [openingId] : [],
+        selectedItemIds: itemId ? [itemId] : [],
+      },
+      roomId,
+    )
+  }
+
+  public setObjectSelection(ids: ObjectSelection, roomId: string | null = null): void {
+    this.layers.overlay.selectedWallIds = ids.selectedWallIds
+    this.layers.overlay.selectedOpeningIds = ids.selectedOpeningIds
+    this.layers.overlay.selectedItemIds = ids.selectedItemIds
     this.layers.overlay.selectedRoomId = roomId
     this.labels.emitWallSelection()
     this.labels.emitOpeningSelection()

@@ -67,9 +67,9 @@ export class ViewportScene {
     if (!this.doc) return
     const is2dPlan = mode === '2d'
     const trackedWallIds = new Set<string>(this.overlay.selectedWallIds)
-    if (this.overlay.selectedOpeningId) {
-      const op = this.doc.openings.find((o) => o.id === this.overlay.selectedOpeningId)
-      if (op) trackedWallIds.add(op.wallId)
+    if (this.overlay.selectedOpeningIds.length) {
+      const ids = new Set(this.overlay.selectedOpeningIds)
+      for (const op of this.doc.openings) if (ids.has(op.id)) trackedWallIds.add(op.wallId)
     }
     const prevVisibility = new Map<string, string>()
     for (const id of trackedWallIds) {

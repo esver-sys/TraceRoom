@@ -7,6 +7,7 @@ import {
   type OpeningPreview,
   type OpeningSelectionProjection,
   type RoomLabelProjection,
+  type SelectionBox,
   TraceRoomViewport,
   type WallSelectionProjection,
   isItemPlacementTool,
@@ -33,6 +34,7 @@ interface CanvasStageProps {
 export function CanvasStage({ ref }: CanvasStageProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const viewportRef = useRef<TraceRoomViewport | null>(null)
+  const [selectionBox, setSelectionBox] = useState<SelectionBox | null>(null)
   const [roomLabels, setRoomLabels] = useState<RoomLabelProjection[]>([])
   const [wallSelection, setWallSelection] = useState<WallSelectionProjection | null>(null)
   const [openingSelection, setOpeningSelection] = useState<OpeningSelectionProjection | null>(null)
@@ -46,7 +48,6 @@ export function CanvasStage({ ref }: CanvasStageProps) {
   const [drawPreview, setDrawPreview] = useState<DrawWallPreview | null>(null)
 
   const {
-    engine,
     doc,
     viewMode,
     wallCutawayMode,
@@ -54,9 +55,8 @@ export function CanvasStage({ ref }: CanvasStageProps) {
     snappingEnabled,
     leftSidebarCollapsed,
     rightSidebarCollapsed,
-    selectedItemId,
-    selectedOpeningId,
-    selectedWallId,
+    selectedItemIds,
+    selectedOpeningIds,
     selectedWallIds,
     selectedRoomId,
     highlightedAddedIds,
@@ -88,6 +88,8 @@ export function CanvasStage({ ref }: CanvasStageProps) {
     const el = containerRef.current
     if (!el) return
     const vp = new TraceRoomViewport(el, {
+      onSelectionBoxChange: setSelectionBox,
+      onSelectBox: (ids, additive) => useStudioStore.getState().selectBox(ids, additive),
       onSelectWall: (id, options) => useStudioStore.getState().selectWall(id, options),
       onWallSelectionChange: setWallSelection,
       onWallEditCommit: (input) => {
@@ -106,7 +108,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
           s.showToast(err instanceof Error ? err.message : '墙体编辑失败')
         }
       },
-      onSelectOpening: (id) => useStudioStore.getState().setSelectedOpeningId(id),
+      onSelectOpening: (id, toggle) => useStudioStore.getState().setSelectedOpeningId(id, toggle),
       onOpeningSelectionChange: setOpeningSelection,
       onOpeningPreviewChange: setOpeningPreview,
       onAddOpeningCommit: (input) => {
@@ -133,7 +135,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
           s.showToast(err instanceof Error ? err.message : '门窗调整失败')
         }
       },
-      onSelectItem: (id) => useStudioStore.getState().setSelectedItemId(id),
+      onSelectItem: (id, toggle) => useStudioStore.getState().setSelectedItemId(id, toggle),
       onItemSelectionChange: setItemSelection,
       onSelectRoom: (id) => useStudioStore.getState().setSelectedRoomId(id),
       onMoveItemCommit: (itemId, x, y) => {
@@ -225,14 +227,11 @@ export function CanvasStage({ ref }: CanvasStageProps) {
   }, [snappingEnabled])
 
   useEffect(() => {
-    viewportRef.current?.setSelection(
-      selectedItemId,
+    viewportRef.current?.setObjectSelection(
+      { selectedItemIds, selectedOpeningIds, selectedWallIds },
       selectedRoomId,
-      selectedOpeningId,
-      selectedWallId,
-      selectedWallIds,
     )
-  }, [selectedItemId, selectedRoomId, selectedOpeningId, selectedWallId, selectedWallIds])
+  }, [selectedItemIds, selectedOpeningIds, selectedRoomId, selectedWallIds])
 
   useEffect(() => {
     viewportRef.current?.setHighlightedAddedItems(highlightedAddedIds)
@@ -303,17 +302,16 @@ export function CanvasStage({ ref }: CanvasStageProps) {
         viewportRef.current?.rotatePlacementPreview(90)
         return
       }
-      const { selectedWallId, selectedOpeningId, selectedItemId: curId } = useStudioStore.getState()
-      if (selectedWallId && (e.key === 'Delete' || e.key === 'Backspace')) {
+      const s = useStudioStore.getState()
+      if (
+        (e.key === 'Delete' || e.key === 'Backspace') &&
+        (s.selectedItemIds.length || s.selectedWallIds.length || s.selectedOpeningIds.length)
+      ) {
         e.preventDefault()
-        if (!e.repeat) useStudioStore.getState().removeSelectedWall()
+        if (!e.repeat) s.removeSelection()
         return
       }
-      if (selectedOpeningId && (e.key === 'Delete' || e.key === 'Backspace')) {
-        e.preventDefault()
-        engine.removeOpening(selectedOpeningId)
-        return
-      }
+      const curId = s.selectedItemId
       if (!curId) return
       if (e.key.toLowerCase() === 'r') {
         const curItem = useStudioStore.getState().doc.items.find((i) => i.id === curId)
@@ -323,14 +321,11 @@ export function CanvasStage({ ref }: CanvasStageProps) {
             rotationDeg: (curItem.transform.rotationDeg + 90) % 360,
           })
         }
-      } else if (e.key === 'Delete' || e.key === 'Backspace') {
-        engine.removeItem(curId)
-        setSelectedItemId(null)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [engine, redo, setSelectedItemId, setTool, setViewMode, undo])
+  }, [redo, setSelectedItemId, setTool, setViewMode, undo])
 
   const snapBadge = itemPlacementPreview
     ? itemPlacementPreview.snappedCorner
@@ -348,6 +343,13 @@ export function CanvasStage({ ref }: CanvasStageProps) {
     <div className="relative flex-1 h-full overflow-hidden">
       <div ref={containerRef} className="w-full h-full" />
 
+      {selectionBox && (
+        <div
+          aria-label="框选范围"
+          className="pointer-events-none absolute z-20 border border-[#30745E] bg-[#398869]/15"
+          style={selectionBox}
+        />
+      )}
       {/* Sidebar expand handles when collapsed */}
       {leftSidebarCollapsed && (
         <button
