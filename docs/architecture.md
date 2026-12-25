@@ -105,10 +105,10 @@ flowchart TD
 | `items/index.ts` | 按侧栏展示顺序显式汇总 `CATALOG_ITEMS`，分类与文件名中的下划线换成短横线 |
 | `registry.ts` | `getCatalogItem` 按 ID 查询，`listCatalogItems` 按分类和可用空间筛选并保留原顺序 |
 | `constraints.ts` | `clampDimensions` 为省略的轴使用默认值，逐轴将尺寸限制在合法范围内 |
-| `geometry/` | 复用生成部件的纯函数，例如 `cornerLegs` 从后到前、从左到右生成四角支脚 |
+| `geometry/` | 复用生成部件的纯函数，例如 `legs.ts`（四角支脚与桌底围框）和 `cabinet.ts`（柜门分格、抽屉堆叠与书架陈列） |
 | `themes/` | 每个主题独立定义，`index.ts` 汇总 `THEME_PALETTES` 并提供 `getThemePalette` |
 
-例如，餐椅的默认宽度为 46 cm，最小宽度为 40 cm。查询 `listCatalogItems({ category: 'dining', maxWidth: 40 })` 时仍可找到餐椅，因为筛选依据是可缩放到的最小尺寸。调用方确定实际尺寸后，`buildParts(dimensions)` 生成以厘米为单位的长方体或圆柱体，附带颜色槽和描边层级。Three.js 网格由 renderer 创建。
+当前内置 51 种参数化白描素材，覆盖门窗、客厅、餐厅、卧室、书房、厨卫与软装。例如，餐椅的默认宽度为 46 cm，最小宽度为 40 cm。查询 `listCatalogItems({ category: 'dining', maxWidth: 40 })` 时仍可找到餐椅与吧台椅，因为筛选依据是可缩放到的最小尺寸。调用方确定实际尺寸后，`buildParts(dimensions)` 生成以厘米为单位的长方体、圆柱体或圆台体（支持可选顶径 `topWidth`、径向分段 `radialSegments` 及局部三轴旋转 `rotXDeg`/`rotYDeg`/`rotZDeg`），附带颜色槽和描边层级。Three.js 网格由 renderer 创建。
 
 ### 3.3 2D/3D 白描渲染引擎（`@traceroom/renderer`）
 
