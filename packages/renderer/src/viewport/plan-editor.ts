@@ -27,7 +27,12 @@ import {
 import type { ViewportCamera } from './camera.js'
 import type { ViewportLabels } from './labels.js'
 import type { ViewportScene } from './scene.js'
-import type { InteractionTool, OpeningPreview, ViewportCallbacks } from './types.js'
+import {
+  type InteractionTool,
+  type OpeningPreview,
+  type ViewportCallbacks,
+  isOpeningPlacementTool,
+} from './types.js'
 
 interface SnappedDrawPoint {
   point: Vec2
@@ -186,10 +191,32 @@ export class PlanEditor {
     this.cancelWallInteraction()
     this.cancelOpeningInteraction()
     this.clearDrawState()
+    this.clearMeasureState()
+    this.overlay.itemPlacementPreview = null
+    this.overlay.snapGuides = []
+    this.overlay.clearanceRulers = []
     this.overlay.tool = tool
     this.overlay.rebuild(this.scene.doc, this.camera.mode)
     this.callbacks.onDrawPreviewChange?.(null)
+    this.callbacks.onItemPlacementPreviewChange?.(null)
+    this.callbacks.onClearanceLabelsChange?.([])
+    this.callbacks.onMeasureChange?.(null)
     this.dom.style.cursor = tool === 'select' ? 'default' : 'crosshair'
+  }
+
+  private clearMeasureState(): void {
+    this.overlay.measureStart = null
+    this.overlay.measureEnd = null
+    this.overlay.measureLocked = false
+    this.overlay.measureSnapPoint = null
+    this.overlay.measureSnapKind = 'none'
+  }
+
+  public clearMeasurement(): void {
+    if (!this.overlay.measureStart && !this.overlay.measureSnapPoint) return
+    this.clearMeasureState()
+    this.overlay.rebuild(this.scene.doc, this.camera.mode)
+    this.labels.emitMeasureProjection()
   }
 
   public clearLastWallClick(): void {
@@ -324,7 +351,7 @@ export class PlanEditor {
 
   // Opening tools, selected handles and openings have priority over furniture.
   beginEdit(pt: Vec2, pointerId: number): boolean {
-    if (typeof this.overlay.tool === 'object') {
+    if (isOpeningPlacementTool(this.overlay.tool)) {
       const result = this.previewOpening(pt)
       if (result?.opening.wallId && !result.error) {
         this.callbacks.onAddOpeningCommit?.({
@@ -553,7 +580,7 @@ export class PlanEditor {
   }
 
   hover(pt: Vec2): void {
-    if (this.openingDrag || typeof this.overlay.tool === 'object') this.previewOpening(pt)
+    if (this.openingDrag || isOpeningPlacementTool(this.overlay.tool)) this.previewOpening(pt)
     else
       this.dom.style.cursor =
         pickOpening(
@@ -774,7 +801,7 @@ export class PlanEditor {
       const along =
         (point.x - geom.start.x) * geom.tangent.x + (point.y - geom.start.y) * geom.tangent.y
       draft = { ...drag.opening, offsetCm: along - grabOffset }
-    } else if (typeof this.overlay.tool === 'object') {
+    } else if (isOpeningPlacementTool(this.overlay.tool)) {
       const hit = nearestWall(
         this.scene.walls.entries,
         point,

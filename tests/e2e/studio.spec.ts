@@ -17,12 +17,12 @@ test('拖动家具后锁定位置，后续拖动不改变坐标', async ({ page 
   const x = page.getByLabel('X (cm)')
   const y = page.getByLabel('Y (cm)')
   await expect(x).toHaveValue('420')
-  await expect(y).toHaveValue('100')
+  await expect(y).toHaveValue('103.5')
   await page.getByTitle('锁定位置').click()
   await expect(x).toBeDisabled()
-  await plan.drag(420, 100, 370, 150)
+  await plan.drag(420, 103.5, 370, 150)
   await expect(x).toHaveValue('420')
-  await expect(y).toHaveValue('100')
+  await expect(y).toHaveValue('103.5')
   await page.getByTitle('解锁').click()
   await expect(x).toBeEnabled()
 })
@@ -123,13 +123,21 @@ test('重排示范户型先生成草稿，丢弃保留人工编辑，采纳只�
   await expect(theme).toHaveValue('blueprint')
 })
 
-test('选中书桌后添加台灯，改名不重置灯的偏移，空房间提示先选择台面', async ({ page }) => {
+test('选中书桌后预览并放置台灯，改名不重置灯的偏移，空房间提示先选择台面', async ({ page }) => {
   const plan = await openPlan(page)
   await plan.click(878, 387)
   const name = page.getByLabel('家具名称')
   await expect(name).toHaveValue('极简书桌')
   const lamp = page.getByRole('button', { name: /圆罩台灯/ })
   await lamp.click()
+  await expect(page.getByRole('heading', { name: '放置「圆罩台灯」' })).toBeVisible()
+  await plan.hover(620, 380)
+  await expect(page.getByText(/请移动到书桌、床头柜、茶几或餐桌台面上/)).toBeVisible()
+  await plan.click(620, 380)
+  await expect(page.getByTitle('撤销 (Ctrl+Z)')).toBeDisabled()
+  await plan.hover(860.5, 287)
+  await expect(page.getByText('台面吸附')).toBeVisible()
+  await plan.click(860.5, 287)
   await expect(page.getByText(/已将「圆罩台灯」放置在「极简书桌」/)).toBeVisible()
   const y = page.getByLabel('Y (cm)')
   await expect(y).toHaveValue('287')
@@ -245,4 +253,123 @@ test('2D 与 3D 视图均可拖动家具边角手柄可视化缩放，支持取�
   await page.getByTitle('锁定位置').click()
   await expect(cornerHandle).not.toBeVisible()
   await expect(page.getByLabel('调整家具高度')).not.toBeVisible()
+})
+
+test('家具放置预览支持贴墙吸附、R 旋转、实时净距、吸附开关与 3D 预览落位', async ({ page }) => {
+  const plan = await openPlan(page)
+  await page.getByRole('button', { name: '项目', exact: true }).click()
+  await page.getByRole('button', { name: /空白标准房/ }).click()
+  await page.getByRole('button', { name: '家具库' }).click()
+  await renderFrame(page)
+
+  // 1. Click wardrobe to enter placement preview, hover near west wall (x=48, y=200), verify snap badge & live clearances
+  await page.getByRole('button', { name: /定制衣柜/ }).click()
+  await expect(page.getByRole('heading', { name: '放置「定制衣柜」' })).toBeVisible()
+  await plan.hover(48, 200)
+  await expect(page.getByText('贴墙吸附')).toBeVisible()
+  await expect(page.getByText(/放置「定制衣柜」 · 270°/)).toBeVisible()
+  await expect(page.getByLabel('实时净距标尺')).toBeVisible()
+
+  // Press R to rotate preview, then Esc to cancel without touching undo history
+  await page.keyboard.press('r')
+  await expect(page.getByText(/放置「定制衣柜」 · 0°/)).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('heading', { name: '放置「定制衣柜」' })).toBeHidden()
+  await expect(page.getByText('未选中对象')).toBeVisible()
+
+  // 2. Re-enter wardrobe placement, click near west wall to place flush, verify coordinates and undo
+  await page.getByRole('button', { name: /定制衣柜/ }).click()
+  await plan.hover(48, 200)
+  await expect(page.getByText('贴墙吸附')).toBeVisible()
+  await plan.click(48, 200)
+  await expect(page.getByLabel('家具名称')).toHaveValue('定制衣柜')
+  await expect(page.getByLabel('X (cm)')).toHaveValue('39.5')
+  await expect(page.getByLabel('旋转 (°)')).toHaveValue('270')
+
+  // Toggle snap off and verify button state
+  const snapToggle = page.getByRole('button', { name: '吸附', exact: true })
+  await expect(snapToggle).toHaveAttribute('aria-pressed', 'true')
+  await snapToggle.click()
+  await expect(snapToggle).toHaveAttribute('aria-pressed', 'false')
+  await snapToggle.click()
+  await expect(snapToggle).toHaveAttribute('aria-pressed', 'true')
+
+  await page.keyboard.press('Control+z')
+  await expect(page.getByText('未选中对象')).toBeVisible()
+
+  // 3. Switch to 3D and verify furniture placement preview works without forcing 2D
+  await page.keyboard.press('3')
+  await expect(page.getByText(/左键拖家具/)).toBeVisible()
+  await renderFrame(page)
+  const rect = await page.locator('canvas').boundingBox()
+  if (!rect) throw new Error('Missing canvas')
+  const cx = rect.x + rect.width / 2
+  const cy = rect.y + rect.height / 2
+  await page.getByRole('button', { name: /落地龟背竹/ }).click()
+  await expect(page.getByRole('heading', { name: '放置「落地龟背竹」' })).toBeVisible()
+  await expect(page.getByText(/左键拖家具/)).toBeVisible()
+  await page.mouse.move(cx, cy)
+  await expect(page.getByText(/放置「落地龟背竹」 · \d+°/)).toBeVisible()
+  await page.mouse.click(cx, cy)
+  await expect(page.getByLabel('家具名称')).toHaveValue('落地龟背竹')
+})
+
+test('标尺测量工具支持 M 快捷键、自动吸附内墙并可清除和退出', async ({ page }) => {
+  const plan = await openPlan(page)
+  await page.getByRole('button', { name: '项目', exact: true }).click()
+  await page.getByRole('button', { name: /空白标准房/ }).click()
+  await renderFrame(page)
+
+  await page.keyboard.press('m')
+  await expect(page.getByRole('heading', { name: '标尺测量工具' })).toBeVisible()
+
+  // Measure blank room inner horizontal span: north-west inner corner (9, 9) -> north-east inner corner (491, 9) = 482 cm
+  await plan.click(12, 12)
+  await plan.hover(488, 12)
+  await expect(page.getByLabel('测量距离读数')).toBeVisible()
+  await plan.click(488, 12)
+  await expect(page.getByText('已定格（再次点击开始新测距）')).toBeVisible()
+  await expect(page.getByLabel('测量距离读数')).toHaveText('482 cm')
+  await expect(page.getByText('482 cm (4.82 m)')).toBeVisible()
+
+  await page.getByRole('button', { name: '清除', exact: true }).first().click()
+  await expect(page.getByLabel('测量距离读数')).toBeHidden()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('heading', { name: '标尺测量工具' })).toBeHidden()
+})
+
+test('左右侧栏支持按钮与快捷键折叠展开并自适应画布宽度', async ({ page }) => {
+  const canvas = page.locator('canvas')
+  const leftAside = page.getByLabel('左侧工具与素材栏')
+  const rightAside = page.getByLabel('右侧属性与 AI 面板')
+
+  const initialBox = await canvas.boundingBox()
+  if (!initialBox) throw new Error('Missing initial canvas')
+  await expect(leftAside).toBeVisible()
+  await expect(rightAside).toBeVisible()
+
+  // Collapse left sidebar via button
+  await page.getByRole('button', { name: '折叠左侧栏' }).click()
+  await expect(leftAside).toBeHidden()
+  await expect(page.getByRole('button', { name: '展开左侧栏' })).toBeVisible()
+  const afterLeftBox = await canvas.boundingBox()
+  expect(afterLeftBox?.width ?? 0).toBeGreaterThan(initialBox.width + 200)
+
+  // Collapse right sidebar via ']' shortcut
+  await page.keyboard.press(']')
+  await expect(rightAside).toBeHidden()
+  await expect(page.getByRole('button', { name: '展开右侧栏' })).toBeVisible()
+  const afterBothBox = await canvas.boundingBox()
+  expect(afterBothBox?.width ?? 0).toBeGreaterThan((afterLeftBox?.width ?? 0) + 250)
+
+  // Clicking top audit pill expands left sidebar automatically
+  await page.getByTitle('查看空间体检报告').click()
+  await expect(leftAside).toBeVisible()
+  await expect(page.getByText('空间确定性体检')).toBeVisible()
+
+  // Expand right sidebar via button and verify canvas returns to original width
+  await page.getByRole('button', { name: '展开右侧栏' }).click()
+  await expect(rightAside).toBeVisible()
+  const restoredBox = await canvas.boundingBox()
+  expect(Math.abs((restoredBox?.width ?? 0) - initialBox.width)).toBeLessThan(4)
 })

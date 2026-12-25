@@ -972,4 +972,173 @@ describe('TraceRoomViewport', () => {
     pointer('pointerdown', 250, 200)
     expect(onSelectRoom).not.toHaveBeenCalled()
   })
+
+  it('previews furniture placement with wall snapping, rotation, surface hosting and clearance labels', () => {
+    const engine = new TraceRoomEngine(createBlankRoomDoc())
+    const desk = engine.placeAtPosition({
+      catalogId: 'desk',
+      x: 250,
+      y: 220,
+      rotationDeg: 0,
+      dimensions: { width: 140, depth: 60, height: 75 },
+    })
+    const doc = engine.getDocument()
+    const onPlaceItemCommit = vi.fn()
+    const onItemPlacementPreviewChange = vi.fn()
+    const onClearanceLabelsChange = vi.fn()
+    const onCancelTool = vi.fn()
+    const { vp, pointer } = mount(
+      {
+        onPlaceItemCommit,
+        onItemPlacementPreviewChange,
+        onClearanceLabelsChange,
+        onCancelTool,
+      },
+      doc,
+    )
+
+    // 1. Wall-floor wardrobe snaps to west wall (x=39.5, rot=270) and emits live clearances.
+    vp.setTool({ kind: 'item', catalogId: 'wardrobe' })
+    pointer('pointermove', 48, 200)
+    expect(onItemPlacementPreviewChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        catalogId: 'wardrobe',
+        snappedWall: true,
+        x: 39.5,
+        rotationDeg: 270,
+        blockingError: false,
+      }),
+    )
+    expect(onClearanceLabelsChange.mock.lastCall?.[0]?.length).toBeGreaterThan(0)
+
+    // Pressing R rotates the preview manually and right-clicking cancels placement.
+    expect(vp.rotatePlacementPreview(90)).toBe(true)
+    expect(onItemPlacementPreviewChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ rotationDeg: 0 }),
+    )
+    pointer('pointerdown', 200, 150, { button: 2 })
+    pointer('pointerup', 200, 150, { button: 2 })
+    expect(onCancelTool).toHaveBeenCalledOnce()
+    expect(onPlaceItemCommit).not.toHaveBeenCalled()
+
+    // Left-clicking commits the snapped placement.
+    vp.setTool({ kind: 'item', catalogId: 'wardrobe' })
+    pointer('pointermove', 48, 200)
+    pointer('pointerdown', 48, 200)
+    expect(onPlaceItemCommit).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        catalogId: 'wardrobe',
+        x: 39.5,
+        rotationDeg: 270,
+      }),
+    )
+
+    // 2. Surface item blocks off-tabletop clicks and commits with surfaceHostId on tabletop.
+    onPlaceItemCommit.mockClear()
+    vp.setTool({ kind: 'item', catalogId: 'lamp_table', preferredSurfaceHostId: desk.id })
+    pointer('pointermove', 80, 80)
+    expect(onItemPlacementPreviewChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ blockingError: true }),
+    )
+    pointer('pointerdown', 80, 80)
+    expect(onPlaceItemCommit).not.toHaveBeenCalled()
+
+    pointer('pointermove', 252, 222)
+    expect(onItemPlacementPreviewChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        blockingError: false,
+        host: expect.objectContaining({ type: 'item', itemId: desk.id }),
+        z: 75,
+      }),
+    )
+    pointer('pointerdown', 252, 222)
+    expect(onPlaceItemCommit).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        catalogId: 'lamp_table',
+        surfaceHostId: desk.id,
+        z: 75,
+      }),
+    )
+  })
+
+  it('auto-snaps dragged furniture to walls with live clearances and supports Shift/disable/Esc', () => {
+    const engine = new TraceRoomEngine(createBlankRoomDoc())
+    const wardrobe = engine.placeAtPosition({
+      catalogId: 'wardrobe',
+      x: 250,
+      y: 200,
+      rotationDeg: 0,
+      dimensions: { width: 120, depth: 60, height: 220 },
+    })
+    const doc = engine.getDocument()
+    const onMoveItemCommit = vi.fn()
+    const onModifyItemCommit = vi.fn()
+    const onClearanceLabelsChange = vi.fn()
+    const { vp, pointer } = mount(
+      { onMoveItemCommit, onModifyItemCommit, onClearanceLabelsChange },
+      doc,
+    )
+
+    // Drag wardrobe near west wall -> auto-snaps flush and rotates inward (270 deg), then cancels on Esc.
+    pointer('pointerdown', 250, 200)
+    pointer('pointermove', 45, 200)
+    expect(onClearanceLabelsChange.mock.lastCall?.[0]?.length).toBeGreaterThan(0)
+    expect(vp.cancelItemInteraction()).toBe(true)
+    pointer('pointerup', 45, 200)
+    expect(onMoveItemCommit).not.toHaveBeenCalled()
+    expect(onModifyItemCommit).not.toHaveBeenCalled()
+    expect(onClearanceLabelsChange).toHaveBeenLastCalledWith([])
+
+    // Drag and release near west wall -> commits snapped coordinates & inward rotation.
+    pointer('pointerdown', 250, 200)
+    pointer('pointermove', 45, 200)
+    pointer('pointerup', 45, 200)
+    expect(onModifyItemCommit).toHaveBeenCalledExactlyOnceWith({
+      itemId: wardrobe.id,
+      x: 39.5,
+      y: 200,
+      rotationDeg: 270,
+    })
+
+    // Disabling snapping preserves exact free-drag coordinates without wall rotation.
+    onMoveItemCommit.mockClear()
+    onModifyItemCommit.mockClear()
+    vp.setDocument(doc)
+    vp.setSnappingEnabled(false)
+    pointer('pointerdown', 250, 200)
+    pointer('pointermove', 48, 203)
+    pointer('pointerup', 48, 203)
+    expect(onModifyItemCommit).not.toHaveBeenCalled()
+    expect(onMoveItemCommit).toHaveBeenCalledExactlyOnceWith(wardrobe.id, 48, 203)
+  })
+
+  it('measures exact inner span with snapping and clears on right-click or clearMeasurement', () => {
+    const onMeasureChange = vi.fn()
+    const { vp, pointer } = mount({ onMeasureChange })
+    vp.setTool('measure')
+
+    // Click near north-west inner wall corner (9, 9) and drag horizontally to east inner face (491, 9)
+    pointer('pointerdown', 12, 12)
+    pointer('pointermove', 487, 13)
+    expect(onMeasureChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        distanceCm: 482,
+        dxCm: 482,
+        dyCm: 0,
+        locked: false,
+      }),
+    )
+    pointer('pointerdown', 487, 13)
+    expect(onMeasureChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        distanceCm: 482,
+        locked: true,
+      }),
+    )
+
+    // Right-click clears the measurement cleanly.
+    pointer('pointerdown', 250, 200, { button: 2 })
+    pointer('pointerup', 250, 200, { button: 2 })
+    expect(onMeasureChange).toHaveBeenLastCalledWith(null)
+  })
 })

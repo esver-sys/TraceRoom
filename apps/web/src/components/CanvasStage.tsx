@@ -1,13 +1,18 @@
 import {
+  type ClearanceLabelProjection,
   type DrawWallPreview,
+  type ItemPlacementPreview,
   type ItemSelectionProjection,
+  type MeasureProjection,
   type OpeningPreview,
   type OpeningSelectionProjection,
   type RoomLabelProjection,
   TraceRoomViewport,
   type WallSelectionProjection,
+  isItemPlacementTool,
+  isOpeningPlacementTool,
 } from '@traceroom/renderer'
-import { Maximize2, ZoomIn, ZoomOut } from 'lucide-react'
+import { Magnet, Maximize2, PanelLeftOpen, PanelRightOpen, ZoomIn, ZoomOut } from 'lucide-react'
 import { useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { useStudioStore } from '../store/use-studio-store.js'
 
@@ -17,6 +22,8 @@ export interface CanvasStageHandle {
   rotateQuarter: (dir: 1 | -1) => void
   capturePng: () => string | null
   fitToScene: () => void
+  rotatePlacementPreview: (deltaDeg?: number) => void
+  clearMeasurement: () => void
 }
 
 interface CanvasStageProps {
@@ -31,6 +38,11 @@ export function CanvasStage({ ref }: CanvasStageProps) {
   const [openingSelection, setOpeningSelection] = useState<OpeningSelectionProjection | null>(null)
   const [itemSelection, setItemSelection] = useState<ItemSelectionProjection | null>(null)
   const [openingPreview, setOpeningPreview] = useState<OpeningPreview | null>(null)
+  const [itemPlacementPreview, setItemPlacementPreview] = useState<ItemPlacementPreview | null>(
+    null,
+  )
+  const [clearanceLabels, setClearanceLabels] = useState<ClearanceLabelProjection[]>([])
+  const [measureProjection, setMeasureProjectionLocal] = useState<MeasureProjection | null>(null)
   const [drawPreview, setDrawPreview] = useState<DrawWallPreview | null>(null)
 
   const {
@@ -39,6 +51,9 @@ export function CanvasStage({ ref }: CanvasStageProps) {
     viewMode,
     wallCutawayMode,
     tool,
+    snappingEnabled,
+    leftSidebarCollapsed,
+    rightSidebarCollapsed,
     selectedItemId,
     selectedOpeningId,
     selectedWallId,
@@ -48,6 +63,9 @@ export function CanvasStage({ ref }: CanvasStageProps) {
     setSelectedItemId,
     setTool,
     setViewMode,
+    toggleSnapping,
+    toggleLeftSidebar,
+    toggleRightSidebar,
     undo,
     redo,
   } = useStudioStore()
@@ -60,6 +78,9 @@ export function CanvasStage({ ref }: CanvasStageProps) {
     rotateQuarter: (dir) => viewportRef.current?.rotateQuarter(dir),
     capturePng: () => viewportRef.current?.capturePng() ?? null,
     fitToScene: () => viewportRef.current?.fitToScene(),
+    rotatePlacementPreview: (deltaDeg = 90) =>
+      viewportRef.current?.rotatePlacementPreview(deltaDeg),
+    clearMeasurement: () => viewportRef.current?.clearMeasurement(),
   }))
 
   // Mount Three.js TraceRoomViewport once
@@ -129,9 +150,36 @@ export function CanvasStage({ ref }: CanvasStageProps) {
           s.engine.modifyItem(input)
         } catch (err) {
           viewportRef.current?.setDocument(s.doc)
-          s.showToast(err instanceof Error ? err.message : '家具尺寸调整失败')
+          s.showToast(err instanceof Error ? err.message : '家具调整失败')
         }
       },
+      onPlaceItemCommit: (input) => {
+        const s = useStudioStore.getState()
+        try {
+          const added = s.engine.placeAtPosition(input)
+          s.setSelectedItemId(added.id)
+          if (added.host.type === 'item') {
+            const hostItemId = added.host.itemId
+            const parent = s.engine.getDocument().items.find((i) => i.id === hostItemId)
+            s.showToast(
+              parent
+                ? `已将「${added.name}」放置在「${parent.name}」台面上`
+                : `已放置「${added.name}」`,
+            )
+          } else {
+            s.showToast(`已放置「${added.name}」`)
+          }
+        } catch (err) {
+          s.showToast(err instanceof Error ? err.message : '放置家具失败')
+        }
+      },
+      onItemPlacementPreviewChange: setItemPlacementPreview,
+      onClearanceLabelsChange: setClearanceLabels,
+      onMeasureChange: (m) => {
+        setMeasureProjectionLocal(m)
+        useStudioStore.getState().setMeasureProjection(m)
+      },
+      onCancelTool: () => useStudioStore.getState().setTool('select'),
       onAddWallCommit: (x1, y1, x2, y2) => {
         const s = useStudioStore.getState()
         try {
@@ -147,6 +195,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
       onDrawPreviewChange: (preview) => setDrawPreview(preview),
     })
     viewportRef.current = vp
+    vp.setSnappingEnabled(useStudioStore.getState().snappingEnabled)
     vp.setDocument(useStudioStore.getState().doc, true)
     return () => {
       vp.dispose()
@@ -170,6 +219,10 @@ export function CanvasStage({ ref }: CanvasStageProps) {
   useEffect(() => {
     viewportRef.current?.setTool(tool)
   }, [tool])
+
+  useEffect(() => {
+    viewportRef.current?.setSnappingEnabled(snappingEnabled)
+  }, [snappingEnabled])
 
   useEffect(() => {
     viewportRef.current?.setSelection(
@@ -219,8 +272,23 @@ export function CanvasStage({ ref }: CanvasStageProps) {
         const cancelledItem = viewportRef.current?.cancelItemInteraction() ?? false
         const cancelledOpening = viewportRef.current?.cancelOpeningInteraction() ?? false
         viewportRef.current?.cancelWallInteraction()
+        viewportRef.current?.clearMeasurement()
+        const hadActiveTool = useStudioStore.getState().tool !== 'select'
         setTool('select')
-        if (!cancelledItem && !cancelledOpening) setSelectedItemId(null)
+        if (!cancelledItem && !cancelledOpening && !hadActiveTool) setSelectedItemId(null)
+        return
+      }
+      if (e.key === '[') {
+        useStudioStore.getState().toggleLeftSidebar()
+        return
+      }
+      if (e.key === ']') {
+        useStudioStore.getState().toggleRightSidebar()
+        return
+      }
+      if (e.key.toLowerCase() === 'm' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const curTool = useStudioStore.getState().tool
+        setTool(curTool === 'measure' ? 'select' : 'measure')
         return
       }
       if (e.key === '2') {
@@ -229,6 +297,10 @@ export function CanvasStage({ ref }: CanvasStageProps) {
       }
       if (e.key === '3') {
         setViewMode('3d')
+        return
+      }
+      if (e.key.toLowerCase() === 'r' && isItemPlacementTool(useStudioStore.getState().tool)) {
+        viewportRef.current?.rotatePlacementPreview(90)
         return
       }
       const { selectedWallId, selectedOpeningId, selectedItemId: curId } = useStudioStore.getState()
@@ -260,9 +332,47 @@ export function CanvasStage({ ref }: CanvasStageProps) {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [engine, redo, setSelectedItemId, setTool, setViewMode, undo])
 
+  const snapBadge = itemPlacementPreview
+    ? itemPlacementPreview.snappedCorner
+      ? '墙角吸附'
+      : itemPlacementPreview.snappedWall
+        ? '贴墙吸附'
+        : itemPlacementPreview.host.type === 'item'
+          ? '台面吸附'
+          : itemPlacementPreview.snappedAlign
+            ? '对齐吸附'
+            : null
+    : null
+
   return (
     <div className="relative flex-1 h-full overflow-hidden">
       <div ref={containerRef} className="w-full h-full" />
+
+      {/* Sidebar expand handles when collapsed */}
+      {leftSidebarCollapsed && (
+        <button
+          type="button"
+          onClick={toggleLeftSidebar}
+          aria-label="展开左侧栏"
+          title="展开左侧栏 ([)"
+          className="absolute top-3 left-3 z-10 flex items-center gap-1 rounded-md border border-[#D8D0C0] bg-[#FBF9F4]/95 px-2 py-1.5 text-xs font-medium text-[#4C4740] shadow-xs hover:bg-[#EFEAE0]"
+        >
+          <PanelLeftOpen className="h-3.5 w-3.5" />
+          <span>工具栏</span>
+        </button>
+      )}
+      {rightSidebarCollapsed && (
+        <button
+          type="button"
+          onClick={toggleRightSidebar}
+          aria-label="展开右侧栏"
+          title="展开右侧栏 (])"
+          className="absolute top-3 right-3 z-10 flex items-center gap-1 rounded-md border border-[#D8D0C0] bg-[#FBF9F4]/95 px-2 py-1.5 text-xs font-medium text-[#4C4740] shadow-xs hover:bg-[#EFEAE0]"
+        >
+          <span>属性面板</span>
+          <PanelRightOpen className="h-3.5 w-3.5" />
+        </button>
+      )}
 
       {/* Projected Architectural Room Labels */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -285,7 +395,34 @@ export function CanvasStage({ ref }: CanvasStageProps) {
         ))}
       </div>
 
-      {(typeof tool === 'object' || openingPreview) && (
+      {/* Real-time Four-Direction Clearance Labels */}
+      {clearanceLabels.length > 0 && (
+        <div
+          aria-label="实时净距标尺"
+          className="pointer-events-none absolute inset-0 overflow-hidden"
+        >
+          {clearanceLabels.map((lbl) => (
+            <div
+              key={lbl.direction}
+              style={{
+                left: `${lbl.screenX}px`,
+                top: `${lbl.screenY}px`,
+                transform: 'translate(-50%, -50%)',
+              }}
+              className={`absolute rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums whitespace-nowrap shadow-xs border ${
+                lbl.tight
+                  ? 'border-[#D9A75A] bg-[#FFF8EB]/95 text-[#9C6112]'
+                  : 'border-[#9DC6B6] bg-white/95 text-[#24654F]'
+              }`}
+            >
+              {lbl.distanceCm} cm
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Opening placement / drag HUD */}
+      {(isOpeningPlacementTool(tool) || openingPreview) && (
         <div
           className={`pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-lg border bg-white/95 px-3 py-2 text-xs font-medium tabular-nums text-center whitespace-nowrap shadow-xs ${openingPreview?.error ? 'border-[#C44938] text-[#A83838]' : 'border-[#3D7A68] text-[#2B6251]'}`}
         >
@@ -299,15 +436,91 @@ export function CanvasStage({ ref }: CanvasStageProps) {
                     }`
                   : ''
               }`
-            : typeof tool === 'object' && tool.wallId
+            : isOpeningPlacementTool(tool) && tool.wallId
               ? '靠近高亮墙体'
               : '靠近墙体吸附'}
           {openingPreview?.error ? (
             <div className="mt-1">{openingPreview.error}</div>
           ) : (
-            <span> · {typeof tool === 'object' ? '点击放置' : '松手确认'} · Esc 取消</span>
+            <span> · {isOpeningPlacementTool(tool) ? '点击放置' : '松手确认'} · Esc 取消</span>
           )}
         </div>
+      )}
+
+      {/* Item placement preview HUD */}
+      {isItemPlacementTool(tool) && (
+        <div
+          className={`pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-lg border bg-white/95 px-3 py-1.5 text-xs font-medium tabular-nums text-center whitespace-nowrap shadow-xs ${
+            itemPlacementPreview?.error
+              ? 'border-[#C44938] text-[#A83838]'
+              : 'border-[#3D7A68] text-[#2B6251]'
+          }`}
+        >
+          {itemPlacementPreview ? (
+            <>
+              <span>
+                放置「{itemPlacementPreview.name}」 · {itemPlacementPreview.rotationDeg}°
+              </span>
+              {snapBadge && (
+                <span className="ml-1.5 rounded bg-[#EDF6F2] px-1.5 py-0.5 text-[10px] text-[#24654F]">
+                  {snapBadge}
+                </span>
+              )}
+              {itemPlacementPreview.error ? (
+                <div className="mt-0.5 text-[11px]">{itemPlacementPreview.error}</div>
+              ) : (
+                <span className="ml-1.5 font-normal text-[#5B7A6F]">
+                  · 点击放置 · R 旋转 · Shift 解除吸附 · Esc 取消
+                </span>
+              )}
+            </>
+          ) : (
+            <span>移动鼠标到画布预览落位 · R 旋转 90° · Shift 解除吸附 · Esc 取消</span>
+          )}
+        </div>
+      )}
+
+      {/* Measure tool HUD & projected distance badge */}
+      {tool === 'measure' && (
+        <>
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 flex items-center gap-2 rounded-full border border-[#3D7A68] bg-white/95 px-3 py-1 text-xs font-medium text-[#2B6251] whitespace-nowrap shadow-xs">
+            {measureProjection ? (
+              <>
+                <span className="font-mono font-semibold">
+                  {measureProjection.distanceCm} cm (
+                  {(measureProjection.distanceCm / 100).toFixed(2)} m)
+                </span>
+                <span className="font-mono text-[11px] text-[#5B7A6F]">
+                  ΔX {measureProjection.dxCm} · ΔY {measureProjection.dyCm} cm
+                </span>
+                <button
+                  type="button"
+                  onClick={() => viewportRef.current?.clearMeasurement()}
+                  className="pointer-events-auto rounded bg-[#EDF6F2] px-1.5 py-0.5 text-[11px] text-[#2B6251] hover:bg-[#DCEEE6]"
+                >
+                  清除
+                </button>
+              </>
+            ) : (
+              <span>
+                标尺测量：依次点击两点量距（自动吸附墙内缘与家具角点 · Shift 自由角度 · Esc 退出）
+              </span>
+            )}
+          </div>
+          {measureProjection && measureProjection.distanceCm >= 1 && (
+            <div
+              aria-label="测量距离读数"
+              style={{
+                left: `${measureProjection.midScreen.x}px`,
+                top: `${measureProjection.midScreen.y - 16}px`,
+                transform: 'translate(-50%, -50%)',
+              }}
+              className="pointer-events-none absolute rounded bg-[#2B6251] px-2 py-0.5 font-mono text-xs font-semibold text-white tabular-nums whitespace-nowrap shadow-sm"
+            >
+              {measureProjection.distanceCm} cm
+            </div>
+          )}
+        </>
       )}
 
       {wallSelection && (
@@ -469,7 +682,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
         </div>
       )}
 
-      {/* Bottom-left Quick Zoom & Help */}
+      {/* Bottom-left Quick Zoom, Snap Toggle & Help */}
       <div className="absolute bottom-3 left-3 flex items-center gap-1.5">
         <div className="flex items-center rounded-md border border-[#D8D0C0] bg-[#FBF9F4]/92 shadow-xs">
           <button
@@ -498,11 +711,26 @@ export function CanvasStage({ ref }: CanvasStageProps) {
           </button>
         </div>
 
+        <button
+          type="button"
+          onClick={toggleSnapping}
+          aria-pressed={snappingEnabled}
+          title="开关家具自动吸附（按住 Shift 可临时关闭）"
+          className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium shadow-xs transition ${
+            snappingEnabled
+              ? 'border-[#3D7A68] bg-[#EDF6F2]/95 text-[#2B6251]'
+              : 'border-[#D8D0C0] bg-[#FBF9F4]/92 text-[#7A7368] hover:bg-[#EFEAE0]'
+          }`}
+        >
+          <Magnet className="h-3 w-3" />
+          <span>吸附</span>
+        </button>
+
         <span className="hidden md:inline-block rounded-md border border-[#DED7C8]/80 bg-[#FBF9F4]/85 px-2.5 py-1 text-[11px] text-[#7A7368]">
           {viewMode === '2d'
-            ? '拖动墙体、门窗或家具 · 角点 0°/45°/90° 吸附（Shift 自由）'
+            ? '拖动墙体、门窗或家具 · 自动吸附与实时净距（Shift 自由）'
             : '左键拖家具 / 点选墙体门窗 / 拖空白 3D 旋转'}{' '}
-          · 右键/Alt 平移 · 滚轮缩放 · R 旋转 · 2/3 切换 2D/3D
+          · M 测量 · R 旋转 · 2/3 切换 2D/3D
         </span>
       </div>
     </div>

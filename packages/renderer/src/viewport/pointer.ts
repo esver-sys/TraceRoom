@@ -1,14 +1,21 @@
 import { getCatalogItem } from '@traceroom/catalog'
 import {
+  type ItemPlacementDraft,
   type Vec2,
   type WallGeometry,
+  createItemPreviewDraft,
+  dist,
   getCollinearChainGeometry,
   getCollinearWallIds,
+  isSurfaceHostItem,
   localToWorld2D,
+  measureItemClearances,
   normalizeAngleDeg,
   quantize,
+  snapItemPlacement,
+  snapMeasurePoint,
 } from '@traceroom/core'
-import type { ModifyItemInput, Opening, SceneItem } from '@traceroom/schema'
+import type { ModifyItemInput, Opening, PlaceAtPositionInput, SceneItem } from '@traceroom/schema'
 import * as THREE from 'three'
 import { CUTAWAY_HEIGHT } from '../wall-layer.js'
 import type { ViewportCamera } from './camera.js'
@@ -17,7 +24,13 @@ import type { ViewportLabels } from './labels.js'
 import { type ComputedOpeningResizeHandle, computeOpeningResizeHandles } from './opening-handles.js'
 import type { PlanEditor } from './plan-editor.js'
 import type { ViewportScene } from './scene.js'
-import type { ItemResizeHandleId, ViewportCallbacks, WallSelectOptions } from './types.js'
+import {
+  type ItemPlacementPreview,
+  type ItemResizeHandleId,
+  type ViewportCallbacks,
+  type WallSelectOptions,
+  isItemPlacementTool,
+} from './types.js'
 
 type Pending3DPick =
   | { kind: 'opening'; id: string }
@@ -93,7 +106,14 @@ export class ViewportPointer {
   private draggingItemId: string | null = null
   private dragOffset = new THREE.Vector2()
   private dragOriginalPos = new THREE.Vector2()
+  private dragOriginalRotation = 0
+  private dragCurrentRotation = 0
   private dragMoved = false
+  private snappingEnabled = true
+  private placementRotationDeg = 0
+  private placementManualRotated = false
+  private lastPlacementRawPos: Vec2 | null = null
+  private lastPlacementShift = false
   private itemHeightDrag: ItemHeightDrag | null = null
   private itemResizeDrag: ItemResizeDrag | null = null
   private lastWallClick3D: { id: string; time: number; x: number; y: number } | null = null
@@ -549,17 +569,196 @@ export class ViewportPointer {
     return true
   }
 
-  public cancelItemInteraction(): boolean {
-    const id = this.itemHeightDrag?.itemId ?? this.itemResizeDrag?.itemId
-    if (!id) return false
-    this.itemHeightDrag = null
-    this.itemResizeDrag = null
-    this.overlay.activeItemHandleId = null
-    this.scene.items.restorePreview(id)
-    this.dom.style.cursor = 'default'
-    this.overlay.rebuild(this.scene.doc, this.camera.mode)
-    this.labels.emitItemSelection()
+  public setSnappingEnabled(enabled: boolean): void {
+    this.snappingEnabled = enabled
+    if (isItemPlacementTool(this.overlay.tool) && this.lastPlacementRawPos) {
+      this.updateItemPlacementPreview(this.lastPlacementRawPos, this.lastPlacementShift)
+    }
+  }
+
+  public resetPlacementRotation(): void {
+    this.placementRotationDeg = 0
+    this.placementManualRotated = false
+    this.lastPlacementRawPos = null
+    this.lastPlacementShift = false
+  }
+
+  public rotatePlacementPreview(deltaDeg = 90): boolean {
+    if (!isItemPlacementTool(this.overlay.tool)) return false
+    const currentRot = this.overlay.itemPlacementPreview?.rotationDeg ?? this.placementRotationDeg
+    this.placementRotationDeg = normalizeAngleDeg(currentRot + deltaDeg)
+    this.placementManualRotated = true
+    if (this.lastPlacementRawPos) {
+      this.updateItemPlacementPreview(this.lastPlacementRawPos, this.lastPlacementShift)
+    }
     return true
+  }
+
+  public clearDynamicOverlays(): void {
+    const hadGuides = this.overlay.snapGuides.length > 0
+    const hadRulers = this.overlay.clearanceRulers.length > 0
+    const hadPreview = this.overlay.itemPlacementPreview !== null
+    this.overlay.snapGuides = []
+    this.overlay.clearanceRulers = []
+    this.overlay.clearanceHeightCm = 0
+    this.overlay.itemPlacementPreview = null
+    if (hadPreview) this.callbacks.onItemPlacementPreviewChange?.(null)
+    if (hadRulers) this.labels.emitClearanceLabels()
+    if (hadGuides || hadRulers || hadPreview) {
+      this.overlay.rebuild(this.scene.doc, this.camera.mode)
+    }
+  }
+
+  private castPointerForItemPlacement(e: PointerEvent, catalogId: string): Vec2 | null {
+    const def = getCatalogItem(catalogId)
+    if (!def) return this.castPointer(e)
+    if (this.camera.mode === '3d') {
+      if (def.placementType === 'surface' && this.scene.doc) {
+        this.setRayFromEvent(e)
+        const hit = this.scene.items.pickHit(this.raycaster)
+        if (hit) {
+          const item = this.scene.doc.items.find((i) => i.id === hit.id)
+          if (item && isSurfaceHostItem(item)) {
+            return { x: hit.point.x, y: hit.point.z }
+          }
+        }
+        return this.castPointerAtY(e, 75) ?? this.castPointer(e)
+      }
+      if (def.placementType === 'wall_mounted') {
+        return this.castPointerAtY(e, def.defaultElevation ?? 120) ?? this.castPointer(e)
+      }
+    }
+    return this.castPointer(e)
+  }
+
+  private updateItemPlacementPreview(raw: Vec2, shiftKey: boolean): ItemPlacementPreview | null {
+    const tool = this.overlay.tool
+    if (!this.scene.doc || !isItemPlacementTool(tool)) return null
+    const def = getCatalogItem(tool.catalogId)
+    if (!def) return null
+    const draft = createItemPreviewDraft(tool.catalogId, raw.x, raw.y, this.placementRotationDeg)
+    if (!draft) return null
+
+    this.lastPlacementRawPos = raw
+    this.lastPlacementShift = shiftKey
+
+    const disableSnap = !this.snappingEnabled || shiftKey
+    const isWallType =
+      def.placementType === 'wall_floor' ||
+      def.placementType === 'wall_mounted' ||
+      def.placementType === 'corner'
+    const snapped = snapItemPlacement(this.scene.doc, draft, {
+      disableSnap,
+      autoRotateToWall: isWallType && !this.placementManualRotated && !disableSnap,
+      wallSnapThresholdCm: isWallType ? 20 : 12,
+      alignSnapThresholdCm: 6,
+      preferredSurfaceHostId: tool.preferredSurfaceHostId,
+      gridStepCm: disableSnap ? 1 : 5,
+    })
+
+    const preview: ItemPlacementPreview = {
+      catalogId: def.id,
+      name: def.name,
+      x: snapped.x,
+      y: snapped.y,
+      z: snapped.z,
+      rotationDeg: snapped.rotationDeg,
+      dimensions: draft.dimensions,
+      roomId: snapped.roomId,
+      host: snapped.host,
+      snappedWall: snapped.snappedWall,
+      snappedCorner: snapped.snappedCorner,
+      snappedAlign: snapped.snappedAlign,
+      error: snapped.error,
+      blockingError: snapped.blockingError,
+    }
+
+    const finalDraft: ItemPlacementDraft = {
+      ...draft,
+      x: snapped.x,
+      y: snapped.y,
+      z: snapped.z,
+      rotationDeg: snapped.rotationDeg,
+    }
+    const surfaceHostId = snapped.host.type === 'item' ? snapped.host.itemId : undefined
+    this.overlay.itemPlacementPreview = preview
+    this.overlay.snapGuides = snapped.guides
+    this.overlay.clearanceRulers =
+      def.placementType === 'surface' && !surfaceHostId
+        ? []
+        : measureItemClearances(this.scene.doc, finalDraft, { surfaceHostId })
+    this.overlay.clearanceHeightCm = snapped.z
+    this.dom.style.cursor = preview.blockingError ? 'not-allowed' : 'crosshair'
+    this.overlay.rebuild(this.scene.doc, this.camera.mode)
+    this.callbacks.onItemPlacementPreviewChange?.(preview)
+    this.labels.emitClearanceLabels()
+    return preview
+  }
+
+  private updateMeasurePreview(pt: Vec2, shiftKey: boolean): void {
+    if (!this.scene.doc || this.overlay.tool !== 'measure') return
+    const anchor =
+      this.overlay.measureStart && !this.overlay.measureLocked ? this.overlay.measureStart : null
+    const snapRadius = Math.max(8, Math.min(20, 12 * this.camera.planCmPerPixel))
+    const snapped = snapMeasurePoint(this.scene.doc, pt, anchor, shiftKey, snapRadius)
+    this.overlay.measureSnapPoint = snapped.snapped ? snapped.point : null
+    this.overlay.measureSnapKind = snapped.snapKind
+    if (anchor) {
+      this.overlay.measureEnd = snapped.point
+    }
+    this.overlay.rebuild(this.scene.doc, this.camera.mode)
+    this.labels.emitMeasureProjection()
+  }
+
+  private handleMeasureClick(pt: Vec2, shiftKey: boolean): void {
+    if (!this.scene.doc || this.overlay.tool !== 'measure') return
+    const anchor =
+      this.overlay.measureStart && !this.overlay.measureLocked ? this.overlay.measureStart : null
+    const snapRadius = Math.max(8, Math.min(20, 12 * this.camera.planCmPerPixel))
+    const snapped = snapMeasurePoint(this.scene.doc, pt, anchor, shiftKey, snapRadius)
+    this.overlay.measureSnapPoint = snapped.snapped ? snapped.point : null
+    this.overlay.measureSnapKind = snapped.snapKind
+
+    if (!this.overlay.measureStart || this.overlay.measureLocked) {
+      this.overlay.measureStart = snapped.point
+      this.overlay.measureEnd = snapped.point
+      this.overlay.measureLocked = false
+    } else if (dist(this.overlay.measureStart, snapped.point) >= 1) {
+      this.overlay.measureEnd = snapped.point
+      this.overlay.measureLocked = true
+    } else {
+      this.overlay.measureStart = null
+      this.overlay.measureEnd = null
+      this.overlay.measureLocked = false
+    }
+    this.overlay.rebuild(this.scene.doc, this.camera.mode)
+    this.labels.emitMeasureProjection()
+  }
+
+  public cancelItemInteraction(): boolean {
+    const id = this.itemHeightDrag?.itemId ?? this.itemResizeDrag?.itemId ?? this.draggingItemId
+    if (id) {
+      this.itemHeightDrag = null
+      this.itemResizeDrag = null
+      this.draggingItemId = null
+      this.dragMoved = false
+      this.overlay.activeItemHandleId = null
+      this.overlay.snapGuides = []
+      this.overlay.clearanceRulers = []
+      this.overlay.clearanceHeightCm = 0
+      this.scene.items.restorePreview(id)
+      this.dom.style.cursor = 'default'
+      this.overlay.rebuild(this.scene.doc, this.camera.mode)
+      this.labels.emitItemSelection()
+      this.labels.emitClearanceLabels()
+      return true
+    }
+    if (this.overlay.itemPlacementPreview) {
+      this.clearDynamicOverlays()
+      this.resetPlacementRotation()
+      return true
+    }
+    return false
   }
 
   private selectWall(id: string, options?: WallSelectOptions): void {
@@ -642,7 +841,32 @@ export class ViewportPointer {
     }
 
     if (e.button !== 0) return
+    if (isItemPlacementTool(this.overlay.tool)) {
+      const placePt = this.castPointerForItemPlacement(e, this.overlay.tool.catalogId)
+      if (!placePt) return
+      const preview = this.updateItemPlacementPreview(placePt, e.shiftKey)
+      if (preview && !preview.blockingError) {
+        const input: PlaceAtPositionInput = {
+          catalogId: preview.catalogId,
+          ...(preview.roomId ? { roomId: preview.roomId } : {}),
+          ...(preview.host.type === 'item' ? { surfaceHostId: preview.host.itemId } : {}),
+          x: preview.x,
+          y: preview.y,
+          z: preview.z,
+          rotationDeg: preview.rotationDeg,
+          dimensions: preview.dimensions,
+        }
+        this.clearDynamicOverlays()
+        this.resetPlacementRotation()
+        this.callbacks.onPlaceItemCommit?.(input)
+      }
+      return
+    }
     const pt = this.castPointer(e)
+    if (this.overlay.tool === 'measure') {
+      if (pt) this.handleMeasureClick(pt, e.shiftKey)
+      return
+    }
     if (this.overlay.tool === 'draw_wall') {
       if (pt) this.plan.drawPoint(pt, e.shiftKey)
       return
@@ -791,6 +1015,8 @@ export class ViewportPointer {
         this.draggingItemId = itemId
         this.dragOffset.set(entry.item.transform.x - pt.x, entry.item.transform.y - pt.y)
         this.dragOriginalPos.set(entry.item.transform.x, entry.item.transform.y)
+        this.dragOriginalRotation = entry.item.transform.rotationDeg
+        this.dragCurrentRotation = entry.item.transform.rotationDeg
         this.dragMoved = false
         dom.style.cursor = 'move'
       }
@@ -903,8 +1129,27 @@ export class ViewportPointer {
       }
       drag.current = { x: nextX, y: nextY, z: nextZ, width: nextW, depth: nextD, height: nextH }
       this.scene.items.previewResize(drag.itemId, drag.current)
+      if (this.scene.doc) {
+        const surfaceHostId = orig.host.type === 'item' ? orig.host.itemId : undefined
+        this.overlay.clearanceRulers = measureItemClearances(
+          this.scene.doc,
+          {
+            id: orig.id,
+            catalogId: orig.catalogId,
+            placementType: orig.placementType,
+            dimensions: { width: nextW, depth: nextD, height: nextH },
+            x: nextX,
+            y: nextY,
+            z: nextZ,
+            rotationDeg: orig.transform.rotationDeg,
+          },
+          { surfaceHostId },
+        )
+        this.overlay.clearanceHeightCm = nextZ
+      }
       this.overlay.rebuild(this.scene.doc, this.camera.mode)
       this.labels.emitItemSelection()
+      this.labels.emitClearanceLabels()
       return
     }
 
@@ -997,6 +1242,18 @@ export class ViewportPointer {
       return
     }
 
+    if (isItemPlacementTool(this.overlay.tool)) {
+      const placePt = this.castPointerForItemPlacement(e, this.overlay.tool.catalogId)
+      if (placePt) this.updateItemPlacementPreview(placePt, e.shiftKey)
+      return
+    }
+
+    if (this.overlay.tool === 'measure') {
+      const pt = this.castPointer(e)
+      if (pt) this.updateMeasurePreview(pt, e.shiftKey)
+      return
+    }
+
     if (this.camera.mode === '2d' && this.overlay.tool !== 'draw_wall' && !this.draggingItemId) {
       const resizeHover = this.pickSelectedItemResizeHandle(e)
       if (resizeHover) {
@@ -1020,14 +1277,59 @@ export class ViewportPointer {
 
     if (this.draggingItemId && this.scene.doc) {
       const pt = this.castPointer(e)
-      if (!pt) return
-      const nx = quantize(pt.x + this.dragOffset.x, 5)
-      const ny = quantize(pt.y + this.dragOffset.y, 5)
-      if (!this.scene.items.previewMove(this.draggingItemId, nx, ny)) return
+      const entry = this.scene.items.entries.get(this.draggingItemId)
+      if (!pt || !entry) return
+      const orig = entry.original
+      const rawX = pt.x + this.dragOffset.x
+      const rawY = pt.y + this.dragOffset.y
+      const disableSnap = !this.snappingEnabled || e.shiftKey
+      const isWallType =
+        orig.placementType === 'wall_floor' ||
+        orig.placementType === 'wall_mounted' ||
+        orig.placementType === 'corner'
+      const draft: ItemPlacementDraft = {
+        id: orig.id,
+        catalogId: orig.catalogId,
+        placementType: orig.placementType,
+        dimensions: orig.dimensions,
+        x: rawX,
+        y: rawY,
+        z: orig.transform.z,
+        rotationDeg: this.dragOriginalRotation,
+      }
+      const snapped = snapItemPlacement(this.scene.doc, draft, {
+        disableSnap,
+        autoRotateToWall: isWallType && !disableSnap,
+        wallSnapThresholdCm: isWallType ? 14 : 10,
+        alignSnapThresholdCm: 6,
+        gridStepCm: disableSnap ? 1 : 5,
+      })
+      if (
+        !this.scene.items.previewMove(
+          this.draggingItemId,
+          snapped.x,
+          snapped.y,
+          snapped.rotationDeg,
+        )
+      ) {
+        return
+      }
+      this.dragCurrentRotation = snapped.rotationDeg
       this.dragMoved =
-        Math.abs(nx - this.dragOriginalPos.x) > 1 || Math.abs(ny - this.dragOriginalPos.y) > 1
+        Math.abs(snapped.x - this.dragOriginalPos.x) > 1 ||
+        Math.abs(snapped.y - this.dragOriginalPos.y) > 1 ||
+        Math.abs(snapped.rotationDeg - this.dragOriginalRotation) > 0.1
+      this.overlay.snapGuides = snapped.guides
+      this.overlay.clearanceRulers = measureItemClearances(this.scene.doc, {
+        ...draft,
+        x: snapped.x,
+        y: snapped.y,
+        rotationDeg: snapped.rotationDeg,
+      })
+      this.overlay.clearanceHeightCm = orig.transform.z
       this.overlay.rebuild(this.scene.doc, this.camera.mode)
       this.labels.emitItemSelection()
+      this.labels.emitClearanceLabels()
       return
     }
 
@@ -1076,6 +1378,8 @@ export class ViewportPointer {
       const drag = this.itemResizeDrag
       this.itemResizeDrag = null
       this.overlay.activeItemHandleId = null
+      this.overlay.clearanceRulers = []
+      this.overlay.clearanceHeightCm = 0
       dom.style.cursor = 'default'
       const orig = drag.original
       const widthChanged = drag.current.width !== orig.dimensions.width
@@ -1084,6 +1388,7 @@ export class ViewportPointer {
       const xChanged = Math.abs(drag.current.x - orig.transform.x) > 1e-3
       const yChanged = Math.abs(drag.current.y - orig.transform.y) > 1e-3
       const zChanged = Math.abs(drag.current.z - orig.transform.z) > 1e-3
+      this.labels.emitClearanceLabels()
       if (
         drag.moved &&
         (widthChanged || depthChanged || heightChanged || xChanged || yChanged || zChanged)
@@ -1216,18 +1521,41 @@ export class ViewportPointer {
       this.panMoved = false
       this.panButton = -1
       dom.style.cursor = this.overlay.tool === 'select' ? 'default' : 'crosshair'
-      if (wasRightClick && this.plan.isDrawingChain) {
-        this.plan.finishDrawChain()
+      if (wasRightClick) {
+        if (this.plan.isDrawingChain) this.plan.finishDrawChain()
+        else if (this.overlay.tool === 'measure') this.plan.clearMeasurement()
+        else if (isItemPlacementTool(this.overlay.tool)) {
+          this.clearDynamicOverlays()
+          this.resetPlacementRotation()
+          this.callbacks.onCancelTool?.()
+        }
       }
     }
 
     if (this.draggingItemId) {
       const id = this.draggingItemId
       const entry = this.scene.items.entries.get(id)
+      const rotated = Math.abs(this.dragCurrentRotation - this.dragOriginalRotation) > 0.1
+      const finalRot = this.dragCurrentRotation
       this.draggingItemId = null
+      this.overlay.snapGuides = []
+      this.overlay.clearanceRulers = []
+      this.overlay.clearanceHeightCm = 0
       dom.style.cursor = 'default'
+      this.labels.emitClearanceLabels()
       if (entry && this.dragMoved) {
-        this.callbacks.onMoveItemCommit?.(id, entry.item.transform.x, entry.item.transform.y)
+        if (rotated && this.callbacks.onModifyItemCommit) {
+          this.callbacks.onModifyItemCommit({
+            itemId: id,
+            x: entry.item.transform.x,
+            y: entry.item.transform.y,
+            rotationDeg: finalRot,
+          })
+        } else {
+          this.callbacks.onMoveItemCommit?.(id, entry.item.transform.x, entry.item.transform.y)
+        }
+      } else {
+        this.overlay.rebuild(this.scene.doc, this.camera.mode)
       }
       this.dragMoved = false
     }
@@ -1246,6 +1574,14 @@ export class ViewportPointer {
   private onPointerLeave = (): void => {
     if (this.overlay.openingPreview && this.plan.activePointerId === undefined)
       this.plan.cancelOpeningInteraction()
+    if (this.overlay.itemPlacementPreview) {
+      this.clearDynamicOverlays()
+    }
+    if (this.overlay.tool === 'measure' && this.overlay.measureSnapPoint) {
+      this.overlay.measureSnapPoint = null
+      this.overlay.measureSnapKind = 'none'
+      this.overlay.rebuild(this.scene.doc, this.camera.mode)
+    }
   }
 
   private onPointerCancel = (): void => {

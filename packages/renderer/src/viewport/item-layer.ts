@@ -1,6 +1,6 @@
 import { type ThemePalette, getCatalogItem } from '@traceroom/catalog'
-import { degToRad, quantize } from '@traceroom/core'
-import type { SceneDocument, SceneItem } from '@traceroom/schema'
+import { degToRad, localToWorld2D, normalizeAngleDeg, quantize } from '@traceroom/core'
+import type { ColorSlots, Dimensions, SceneDocument, SceneItem } from '@traceroom/schema'
 import * as THREE from 'three'
 import { createThreeToneMaterial, createWideEdges, disposeObject3D } from '../materials.js'
 
@@ -10,10 +10,103 @@ interface ItemRenderEntry {
   group: THREE.Group
 }
 
-function moveEntry(entry: ItemRenderEntry, x: number, y: number) {
+function resolveSlotColor(
+  colors: ColorSlots,
+  slot: 'primary' | 'secondary' | 'accent' | 'frame',
+  theme: SceneDocument['meta']['theme'],
+  palette: ThemePalette,
+): string {
+  if (theme === 'blueprint') {
+    return slot === 'frame' ? '#275385' : '#214873'
+  }
+  if (theme === 'pure_ink') {
+    return slot === 'frame' ? '#E4E4E4' : slot === 'accent' ? '#EAEAEA' : '#F8F8F8'
+  }
+  return colors[slot] ?? colors.primary ?? palette.wallFill
+}
+
+export function buildParametricItemGroup(
+  catalogId: string,
+  dimensions: Dimensions,
+  colors: ColorSlots,
+  theme: SceneDocument['meta']['theme'],
+  palette: ThemePalette,
+  resolution: THREE.Vector2,
+  options?: {
+    itemId?: string | undefined
+    opacity?: number | undefined
+    overrideEdgeColor?: string | undefined
+    dashed?: boolean | undefined
+  },
+): THREE.Group {
+  const group = new THREE.Group()
+  const def = getCatalogItem(catalogId)
+  const parts = def
+    ? def.buildParts(dimensions)
+    : [
+        {
+          kind: 'box' as const,
+          x: 0,
+          y: 0,
+          z: 0,
+          width: dimensions.width,
+          depth: dimensions.depth,
+          height: dimensions.height,
+          colorSlot: 'primary' as const,
+          edgeLevel: 'primary' as const,
+        },
+      ]
+
+  const opacity = options?.opacity ?? 1
+  const dashed = Boolean(options?.dashed)
+
+  for (const part of parts) {
+    const geometry =
+      part.kind === 'cylinder'
+        ? new THREE.CylinderGeometry(
+            Math.max(1, part.width / 2),
+            Math.max(1, part.width / 2),
+            Math.max(0.2, part.height),
+            14,
+          )
+        : new THREE.BoxGeometry(
+            Math.max(0.5, part.width),
+            Math.max(0.2, part.height),
+            Math.max(0.5, part.depth),
+          )
+    if (part.kind === 'cylinder' && Math.abs(part.width - part.depth) > 0.5) {
+      geometry.scale(1, 1, part.depth / Math.max(1, part.width))
+    }
+
+    const slotHex = resolveSlotColor(colors, part.colorSlot, theme, palette)
+    const mat = createThreeToneMaterial(slotHex, opacity)
+    const mesh = new THREE.Mesh(geometry, mat)
+    mesh.position.set(part.x, part.z + part.height / 2, part.y)
+    if (options?.itemId) mesh.userData.itemId = options.itemId
+    group.add(mesh)
+
+    const edgeColor =
+      options?.overrideEdgeColor ??
+      (part.edgeLevel === 'primary' ? palette.primaryLine : palette.detailLine)
+    const edgeWidth = part.edgeLevel === 'primary' ? 1.45 : 0.95
+    const edges = createWideEdges(geometry, edgeColor, edgeWidth, resolution, dashed)
+    edges.position.copy(mesh.position)
+    group.add(edges)
+  }
+
+  return group
+}
+
+function moveEntry(entry: ItemRenderEntry, x: number, y: number, rotationDeg?: number) {
   entry.group.position.x = x
   entry.group.position.z = y
-  entry.item = { ...entry.item, transform: { ...entry.item.transform, x, y } }
+  const nextRot =
+    rotationDeg !== undefined ? normalizeAngleDeg(rotationDeg) : entry.item.transform.rotationDeg
+  entry.group.rotation.y = -degToRad(nextRot)
+  entry.item = {
+    ...entry.item,
+    transform: { ...entry.item.transform, x, y, rotationDeg: nextRot },
+  }
 }
 
 export class ItemLayer {
@@ -27,82 +120,28 @@ export class ItemLayer {
     this.group.clear()
     this.entries.clear()
     for (const item of doc.items) {
-      const group = new THREE.Group()
+      const group = buildParametricItemGroup(
+        item.catalogId,
+        item.dimensions,
+        item.colors,
+        doc.meta.theme,
+        palette,
+        this.resolution,
+        { itemId: item.id },
+      )
       const baseY = item.placementType === 'floor_mat' ? 0.12 : item.transform.z
       group.position.set(item.transform.x, baseY, item.transform.y)
       group.rotation.y = -degToRad(item.transform.rotationDeg)
       group.userData.itemId = item.id
-
-      const def = getCatalogItem(item.catalogId)
-      const parts = def
-        ? def.buildParts(item.dimensions)
-        : [
-            {
-              kind: 'box' as const,
-              x: 0,
-              y: 0,
-              z: 0,
-              width: item.dimensions.width,
-              depth: item.dimensions.depth,
-              height: item.dimensions.height,
-              colorSlot: 'primary' as const,
-              edgeLevel: 'primary' as const,
-            },
-          ]
-
-      for (const part of parts) {
-        const geometry =
-          part.kind === 'cylinder'
-            ? new THREE.CylinderGeometry(
-                Math.max(1, part.width / 2),
-                Math.max(1, part.width / 2),
-                Math.max(0.2, part.height),
-                14,
-              )
-            : new THREE.BoxGeometry(
-                Math.max(0.5, part.width),
-                Math.max(0.2, part.height),
-                Math.max(0.5, part.depth),
-              )
-        if (part.kind === 'cylinder' && Math.abs(part.width - part.depth) > 0.5) {
-          geometry.scale(1, 1, part.depth / Math.max(1, part.width))
-        }
-
-        const slotHex = this.resolveItemColor(item, part.colorSlot, doc.meta.theme, palette)
-        const mat = createThreeToneMaterial(slotHex, 1)
-        const mesh = new THREE.Mesh(geometry, mat)
-        mesh.position.set(part.x, part.z + part.height / 2, part.y)
-        mesh.userData.itemId = item.id
-        group.add(mesh)
-
-        const edgeColor = part.edgeLevel === 'primary' ? palette.primaryLine : palette.detailLine
-        const edgeWidth = part.edgeLevel === 'primary' ? 1.45 : 0.95
-        const edges = createWideEdges(geometry, edgeColor, edgeWidth, this.resolution)
-        edges.position.copy(mesh.position)
-        group.add(edges)
-      }
 
       this.group.add(group)
       this.entries.set(item.id, { item, original: item, group })
     }
   }
 
-  private resolveItemColor(
-    item: SceneItem,
-    slot: 'primary' | 'secondary' | 'accent' | 'frame',
-    theme: SceneDocument['meta']['theme'],
-    palette: ThemePalette,
-  ): string {
-    if (theme === 'blueprint') {
-      return slot === 'frame' ? '#275385' : '#214873'
-    }
-    if (theme === 'pure_ink') {
-      return slot === 'frame' ? '#E4E4E4' : slot === 'accent' ? '#EAEAEA' : '#F8F8F8'
-    }
-    return item.colors[slot] ?? item.colors.primary ?? palette.wallFill
-  }
-
-  pickHit(raycaster: THREE.Raycaster): { id: string; distance: number } | null {
+  pickHit(
+    raycaster: THREE.Raycaster,
+  ): { id: string; distance: number; point: THREE.Vector3 } | null {
     const hits = raycaster.intersectObjects(this.group.children, true)
     const hit = hits.find((h) => {
       if (!h.object.userData.itemId) return false
@@ -113,7 +152,9 @@ export class ItemLayer {
       }
       return true
     })
-    return hit ? { id: String(hit.object.userData.itemId), distance: hit.distance } : null
+    return hit
+      ? { id: String(hit.object.userData.itemId), distance: hit.distance, point: hit.point }
+      : null
   }
 
   pick(raycaster: THREE.Raycaster): string | null {
@@ -121,18 +162,25 @@ export class ItemLayer {
   }
 
   // Only move render entries. The host application commits the final position on release.
-  previewMove(id: string, x: number, y: number): boolean {
+  previewMove(id: string, x: number, y: number, rotationDeg?: number): boolean {
     const entry = this.entries.get(id)
     if (!entry) return false
-    const dx = x - entry.item.transform.x
-    const dy = y - entry.item.transform.y
-    moveEntry(entry, x, y)
-    if (dx !== 0 || dy !== 0) {
-      for (const child of this.entries.values()) {
-        const { host, transform } = child.item
-        if (host.type === 'item' && host.itemId === id) {
-          moveEntry(child, transform.x + dx, transform.y + dy)
-        }
+    const orig = entry.original
+    const nextRot =
+      rotationDeg !== undefined ? normalizeAngleDeg(rotationDeg) : orig.transform.rotationDeg
+    const rotDelta = nextRot - orig.transform.rotationDeg
+    moveEntry(entry, x, y, nextRot)
+
+    for (const child of this.entries.values()) {
+      const origChild = child.original
+      if (origChild.host.type === 'item' && origChild.host.itemId === id) {
+        const pos = localToWorld2D({ x, y }, nextRot, origChild.host.localX, origChild.host.localY)
+        moveEntry(
+          child,
+          quantize(pos.x, 0.1),
+          quantize(pos.y, 0.1),
+          origChild.transform.rotationDeg + rotDelta,
+        )
       }
     }
     return true
@@ -224,12 +272,14 @@ export class ItemLayer {
     const orig = entry.original
     const baseY = orig.placementType === 'floor_mat' ? 0.12 : orig.transform.z
     entry.group.position.set(orig.transform.x, baseY, orig.transform.y)
+    entry.group.rotation.y = -degToRad(orig.transform.rotationDeg)
     entry.group.scale.set(1, 1, 1)
     entry.item = orig
     for (const child of this.entries.values()) {
       if (child.original.host.type === 'item' && child.original.host.itemId === id) {
         const co = child.original
         child.group.position.set(co.transform.x, co.transform.z, co.transform.y)
+        child.group.rotation.y = -degToRad(co.transform.rotationDeg)
         child.group.scale.set(1, 1, 1)
         child.item = co
       }

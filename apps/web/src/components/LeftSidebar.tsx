@@ -1,11 +1,5 @@
 import { CATALOG_ITEMS, type CatalogCategory, type CatalogItemDef } from '@traceroom/catalog'
-import {
-  convexPolygonsOverlap,
-  getOrientedBoxCorners,
-  getRoomPolygon,
-  localToWorld2D,
-  polygonCentroid,
-} from '@traceroom/core'
+import { isSurfaceHostItem } from '@traceroom/core'
 import { AddOpeningInputSchema, type FloorPattern, type RoomRole } from '@traceroom/schema'
 import {
   AlertCircle,
@@ -16,8 +10,10 @@ import {
   FolderOpen,
   Home,
   MousePointer2,
+  PanelLeftClose,
   PenLine,
   Plus,
+  Ruler,
   Search,
   Trash2,
   Upload,
@@ -60,11 +56,13 @@ export function LeftSidebar() {
     bom,
     tool,
     leftTab,
+    leftSidebarCollapsed,
     selectedRoomId,
     selectedItemId,
     savedProjects,
     setTool,
     setLeftTab,
+    toggleLeftSidebar,
     setSelectedItemId,
     setSelectedRoomId,
     loadTemplate,
@@ -97,99 +95,40 @@ export function LeftSidebar() {
     })
   }, [category, query])
 
-  const handleQuickAddItem = (def: CatalogItemDef) => {
-    const targetRoom =
-      doc.floorplan.rooms.find((r) => r.id === selectedRoomId) ?? doc.floorplan.rooms[0]
+  const handleSelectCatalogItem = (def: CatalogItemDef) => {
+    if (typeof tool === 'object' && tool.catalogId === def.id) {
+      setTool('select')
+      return
+    }
 
     if (def.placementType === 'in_wall' || def.placementType === 'in_wall_floor') {
       if (!doc.floorplan.walls.length) {
         showToast('请先绘制墙体再添加门窗')
         return
       }
-      setTool({ catalogId: AddOpeningInputSchema.shape.catalogId.parse(def.id) })
+      setTool({ kind: 'opening', catalogId: AddOpeningInputSchema.shape.catalogId.parse(def.id) })
       return
     }
 
     if (def.placementType === 'surface') {
-      const tables = doc.items.filter((i) =>
-        ['desk', 'nightstand', 'coffee_table', 'dining_table'].includes(i.catalogId),
-      )
-      const inRoom = tables.filter((i) => !selectedRoomId || i.roomId === selectedRoomId)
-      const hostTable =
-        tables.find((i) => i.id === selectedItemId) ?? (inRoom.length === 1 ? inRoom[0] : undefined)
-      if (!hostTable) {
+      const tables = doc.items.filter(isSurfaceHostItem)
+      if (tables.length === 0) {
         showToast('请先放置并选中书桌、床头柜、茶几或餐桌')
         return
       }
-      // Try the same three alignments supported by the engine, without covering an existing lamp or monitor.
-      const { width, depth } = def.defaultDimensions
-      const occupied = doc.items.filter(
-        (i) => i.host.type === 'item' && i.host.itemId === hostTable.id,
-      )
-      const align = (['center', 'start', 'end'] as const).find((side) => {
-        const dx = (hostTable.dimensions.width - width) / 2
-        const center = localToWorld2D(
-          hostTable.transform,
-          hostTable.transform.rotationDeg,
-          side === 'center' ? 0 : side === 'start' ? -dx : dx,
-          0,
-        )
-        const bounds = getOrientedBoxCorners(center, width, depth, hostTable.transform.rotationDeg)
-        return occupied.every(
-          (i) =>
-            !convexPolygonsOverlap(
-              bounds,
-              getOrientedBoxCorners(
-                i.transform,
-                i.dimensions.width,
-                i.dimensions.depth,
-                i.transform.rotationDeg,
-              ),
-            ),
-        )
+      const selectedHost = tables.find((i) => i.id === selectedItemId)
+      const inRoom = tables.filter((i) => !selectedRoomId || i.roomId === selectedRoomId)
+      const preferredSurfaceHostId =
+        selectedHost?.id ?? (inRoom.length === 1 ? inRoom[0]?.id : undefined)
+      setTool({
+        kind: 'item',
+        catalogId: def.id,
+        ...(preferredSurfaceHostId ? { preferredSurfaceHostId } : {}),
       })
-      if (!align) {
-        showToast('台面中间和两侧都没有足够空间，请调整物品或选择其他台面')
-        return
-      }
-      try {
-        const added = engine.placeRelativeTo({
-          catalogId: def.id,
-          targetItemId: hostTable.id,
-          relation: 'on_top_of',
-          align,
-          gapCm: 0,
-        })
-        setSelectedItemId(added.id)
-        showToast(`已将「${def.name}」放置在「${hostTable.name}」台面上`)
-      } catch (error) {
-        showToast(error instanceof Error ? error.message : String(error))
-      }
       return
     }
 
-    if (targetRoom) {
-      const poly = getRoomPolygon(doc, targetRoom)
-      const center = polygonCentroid(poly)
-      const jitter = (doc.items.length % 5) * 18 - 36
-      const added = engine.placeAtPosition({
-        catalogId: def.id,
-        roomId: targetRoom.id,
-        x: center.x + jitter,
-        y: center.y + jitter,
-        rotationDeg: 0,
-      })
-      setSelectedItemId(added.id)
-      showToast(`已添加「${def.name}」，可直接在画布拖拽摆放`)
-    } else {
-      const added = engine.placeAtPosition({
-        catalogId: def.id,
-        x: 200,
-        y: 200,
-        rotationDeg: 0,
-      })
-      setSelectedItemId(added.id)
-    }
+    setTool({ kind: 'item', catalogId: def.id })
   }
 
   const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -209,20 +148,24 @@ export function LeftSidebar() {
   }
 
   return (
-    <aside className="w-72 shrink-0 border-r border-[#DED7C8] bg-[#FBF9F4] flex flex-col overflow-hidden select-none">
+    <aside
+      aria-label="左侧工具与素材栏"
+      className={`${leftSidebarCollapsed ? 'hidden' : 'flex'} w-72 shrink-0 border-r border-[#DED7C8] bg-[#FBF9F4] flex-col overflow-hidden select-none`}
+    >
       {/* Interaction Tool Bar */}
-      <div className="p-2.5 border-b border-[#E6DFD1] flex gap-1.5">
+      <div className="p-2 border-b border-[#E6DFD1] flex items-center gap-1">
         <button
           type="button"
           onClick={() => setTool('select')}
-          className={`flex-1 flex items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition ${
+          title="选择 / 拖拽 (Esc)"
+          className={`flex-1 flex items-center justify-center gap-1 rounded-md border px-2 py-1.5 text-xs font-medium whitespace-nowrap transition ${
             tool === 'select'
               ? 'border-[#3D7A68] bg-[#EDF6F2] text-[#2B6251]'
               : 'border-[#D8D0C0] bg-white text-[#524C44] hover:bg-[#F4EFE6]'
           }`}
         >
-          <MousePointer2 className="h-3.5 w-3.5" />
-          选择 / 拖拽
+          <MousePointer2 className="h-3.5 w-3.5 shrink-0" />
+          选择
         </button>
         <button
           type="button"
@@ -232,14 +175,37 @@ export function LeftSidebar() {
               '已切至 2D 画墙模式：连续点击绘制折线并自动闭合，双击终点、右键或按 Enter 结束，Esc 退出',
             )
           }}
-          className={`flex-1 flex items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition ${
+          className={`flex-1 flex items-center justify-center gap-1 rounded-md border px-2 py-1.5 text-xs font-medium whitespace-nowrap transition ${
             tool === 'draw_wall'
               ? 'border-[#3D7A68] bg-[#EDF6F2] text-[#2B6251]'
               : 'border-[#D8D0C0] bg-white text-[#524C44] hover:bg-[#F4EFE6]'
           }`}
         >
-          <PenLine className="h-3.5 w-3.5" />
+          <PenLine className="h-3.5 w-3.5 shrink-0" />
           绘制墙体
+        </button>
+        <button
+          type="button"
+          onClick={() => setTool(tool === 'measure' ? 'select' : 'measure')}
+          title="标尺测量工具 (M)"
+          aria-pressed={tool === 'measure'}
+          className={`flex items-center justify-center gap-1 rounded-md border px-2 py-1.5 text-xs font-medium whitespace-nowrap transition ${
+            tool === 'measure'
+              ? 'border-[#3D7A68] bg-[#EDF6F2] text-[#2B6251]'
+              : 'border-[#D8D0C0] bg-white text-[#524C44] hover:bg-[#F4EFE6]'
+          }`}
+        >
+          <Ruler className="h-3.5 w-3.5 shrink-0" />
+          测量
+        </button>
+        <button
+          type="button"
+          onClick={toggleLeftSidebar}
+          title="折叠左侧栏 ([)"
+          aria-label="折叠左侧栏"
+          className="shrink-0 rounded-md border border-[#D8D0C0] bg-white p-1.5 text-[#6D665C] hover:bg-[#F4EFE6] hover:text-[#2A2723]"
+        >
+          <PanelLeftClose className="h-3.5 w-3.5" />
         </button>
       </div>
 
@@ -308,12 +274,8 @@ export function LeftSidebar() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => handleQuickAddItem(item)}
-                  aria-pressed={
-                    item.category === 'openings'
-                      ? typeof tool === 'object' && tool.catalogId === item.id
-                      : undefined
-                  }
+                  onClick={() => handleSelectCatalogItem(item)}
+                  aria-pressed={typeof tool === 'object' && tool.catalogId === item.id}
                   className="group rounded-lg border border-[#E2DACB] bg-white p-2.5 text-left hover:border-[#3D7A68] hover:shadow-xs transition aria-pressed:bg-[#EDF6F2] aria-pressed:border-[#3D7A68]"
                 >
                   <div className="flex items-start justify-between gap-1">
