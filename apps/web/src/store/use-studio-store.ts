@@ -9,11 +9,13 @@ import {
   pointInPolygon,
   surfaceOffset,
 } from '@traceroom/core'
-import type {
-  InteractionTool,
-  ViewMode,
-  WallCutawayMode,
-  WallSelectOptions,
+import {
+  type InteractionTool,
+  type MeasureProjection,
+  type ViewMode,
+  type WallCutawayMode,
+  type WallSelectOptions,
+  isItemPlacementTool,
 } from '@traceroom/renderer'
 import type {
   BomSummary,
@@ -43,6 +45,10 @@ interface StudioState {
   viewMode: ViewMode
   wallCutawayMode: WallCutawayMode
   tool: InteractionTool
+  snappingEnabled: boolean
+  leftSidebarCollapsed: boolean
+  rightSidebarCollapsed: boolean
+  measureProjection: MeasureProjection | null
   selectedWallId: string | null
   selectedWallIds: string[]
   selectedOpeningId: string | null
@@ -64,6 +70,13 @@ interface StudioState {
   setViewMode: (mode: ViewMode) => void
   setWallCutawayMode: (mode: WallCutawayMode) => void
   setTool: (tool: InteractionTool) => void
+  setSnappingEnabled: (enabled: boolean) => void
+  toggleSnapping: () => void
+  setLeftSidebarCollapsed: (collapsed: boolean) => void
+  toggleLeftSidebar: () => void
+  setRightSidebarCollapsed: (collapsed: boolean) => void
+  toggleRightSidebar: () => void
+  setMeasureProjection: (measure: MeasureProjection | null) => void
   removeSelectedWall: () => void
   duplicateSelectedItem: () => SceneItem | null
   editItem: (input: ModifyItemInput) => void
@@ -166,6 +179,10 @@ export const useStudioStore = create<StudioState>((set, get) => {
     viewMode: '3d',
     wallCutawayMode: 'auto',
     tool: 'select',
+    snappingEnabled: true,
+    leftSidebarCollapsed: false,
+    rightSidebarCollapsed: false,
+    measureProjection: null,
     selectedWallId: null,
     selectedWallIds: [],
     selectedOpeningId: null,
@@ -195,23 +212,53 @@ export const useStudioStore = create<StudioState>((set, get) => {
       })
     },
 
-    setViewMode: (viewMode) => set(viewMode === '3d' ? { viewMode, tool: 'select' } : { viewMode }),
-    setWallCutawayMode: (wallCutawayMode) => set({ wallCutawayMode }),
-    setTool: (tool) =>
-      set(
-        tool === 'select'
-          ? { tool }
-          : {
-              tool,
-              viewMode: '2d',
-              selectedWallId: null,
-              selectedWallIds: [],
-              selectedOpeningId: null,
-              selectedItemId: null,
-              selectedRoomId: null,
-              rightTab: 'inspector',
-            },
+    setViewMode: (viewMode) =>
+      set((s) =>
+        viewMode === '3d'
+          ? {
+              viewMode,
+              tool: isItemPlacementTool(s.tool) ? s.tool : 'select',
+              measureProjection: null,
+            }
+          : { viewMode },
       ),
+    setWallCutawayMode: (wallCutawayMode) => set({ wallCutawayMode }),
+    setSnappingEnabled: (snappingEnabled) => set({ snappingEnabled }),
+    toggleSnapping: () => set((s) => ({ snappingEnabled: !s.snappingEnabled })),
+    setLeftSidebarCollapsed: (leftSidebarCollapsed) => set({ leftSidebarCollapsed }),
+    toggleLeftSidebar: () => set((s) => ({ leftSidebarCollapsed: !s.leftSidebarCollapsed })),
+    setRightSidebarCollapsed: (rightSidebarCollapsed) => set({ rightSidebarCollapsed }),
+    toggleRightSidebar: () => set((s) => ({ rightSidebarCollapsed: !s.rightSidebarCollapsed })),
+    setMeasureProjection: (measureProjection) => set({ measureProjection }),
+    setTool: (tool) =>
+      set((s) => {
+        if (tool === 'select') {
+          return { tool, measureProjection: null }
+        }
+        if (isItemPlacementTool(tool)) {
+          return {
+            tool,
+            selectedWallId: null,
+            selectedWallIds: [],
+            selectedOpeningId: null,
+            selectedItemId: null,
+            selectedRoomId: null,
+            measureProjection: null,
+            rightTab: 'inspector',
+          }
+        }
+        return {
+          tool,
+          viewMode: '2d',
+          selectedWallId: null,
+          selectedWallIds: [],
+          selectedOpeningId: null,
+          selectedItemId: null,
+          selectedRoomId: null,
+          measureProjection: tool === 'measure' ? s.measureProjection : null,
+          rightTab: 'inspector',
+        }
+      }),
     removeSelectedWall: () => {
       const { selectedWallId, selectedWallIds, doc, showToast } = get()
       const ids =
@@ -425,8 +472,8 @@ export const useStudioStore = create<StudioState>((set, get) => {
     setSelectedRoomId: (selectedRoomId) =>
       set({ selectedRoomId, selectedWallId: null, selectedWallIds: [], selectedOpeningId: null }),
     setHighlightedAddedIds: (highlightedAddedIds) => set({ highlightedAddedIds }),
-    setLeftTab: (leftTab) => set({ leftTab }),
-    setRightTab: (rightTab) => set({ rightTab }),
+    setLeftTab: (leftTab) => set({ leftTab, leftSidebarCollapsed: false }),
+    setRightTab: (rightTab) => set({ rightTab, rightSidebarCollapsed: false }),
 
     showToast: (msg) => {
       if (toastTimer !== null) globalThis.clearTimeout(toastTimer)

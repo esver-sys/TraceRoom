@@ -18,7 +18,10 @@ export function App() {
       <main className="flex-1 flex min-h-0 overflow-hidden">
         <LeftSidebar />
         <CanvasStage ref={stageRef} />
-        <RightPanel />
+        <RightPanel
+          onRotatePlacement={() => stageRef.current?.rotatePlacementPreview(90)}
+          onClearMeasurement={() => stageRef.current?.clearMeasurement()}
+        />
       </main>
 
       {toast && (
