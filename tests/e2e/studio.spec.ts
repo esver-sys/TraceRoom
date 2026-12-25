@@ -121,6 +121,7 @@ test('家具属性编辑与复制按次入栈，MCP 示例不含本机盘符路�
   await expect(page.getByText('未选中对象')).toBeVisible()
 
   await page.getByRole('button', { name: 'MCP 桥接' }).click()
+  await page.getByText('本地桥接（开发者）').click()
   await expect(page.locator('pre')).toContainText('/path/to/TraceRoom/packages/mcp/dist/cli.js')
   await expect(page.locator('pre')).not.toContainText('D:/')
 })
