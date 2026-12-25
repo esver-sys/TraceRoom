@@ -1,6 +1,16 @@
 import { readFile } from 'node:fs/promises'
 import { expect, openPlan, renderFrame, test } from '../helpers/studio.js'
 
+test('浏览器标签页和工作台共用可加载的房间图标', async ({ page }) => {
+  const logo = page.locator('header img')
+  await expect(logo).toBeVisible()
+  await expect(logo).toHaveJSProperty('naturalWidth', 32)
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute(
+    'href',
+    String(await logo.getAttribute('src')),
+  )
+})
+
 test('工作台的构建版本与根项目一致', async ({ page }) => {
   const manifest = JSON.parse(
     await readFile(new URL('../../package.json', import.meta.url), 'utf8'),
