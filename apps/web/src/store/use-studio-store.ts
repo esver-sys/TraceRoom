@@ -19,6 +19,7 @@ import type {
 } from '@traceroom/renderer'
 import type {
   BomSummary,
+  ModifyItemInput,
   SceneDocument,
   SceneItem,
   ThemeId,
@@ -67,6 +68,7 @@ interface StudioState {
   setTool: (tool: InteractionTool) => void
   removeSelectedWall: () => void
   duplicateSelectedItem: () => SceneItem | null
+  editItem: (input: ModifyItemInput) => void
   setSelectedWallId: (id: string) => void
   selectWall: (id: string, options?: WallSelectOptions) => void
   setSelectedWallIds: (ids: string[]) => void
@@ -243,6 +245,13 @@ export const useStudioStore = create<StudioState>((set, get) => {
         }
       } catch (err) {
         showToast(err instanceof Error ? err.message : '删除墙体失败')
+      }
+    },
+    editItem: (input) => {
+      try {
+        engine.modifyItem(input)
+      } catch (error) {
+        get().showToast(error instanceof Error ? error.message : String(error))
       }
     },
     duplicateSelectedItem: () => {

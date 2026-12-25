@@ -2,6 +2,55 @@ import { describe, expect, it } from 'vitest'
 import { TraceRoomEngine, createBlankRoomDoc } from '../../src/index.js'
 
 describe('Furniture commands', () => {
+  it('keeps manually adjusted local offsets and relative angles through host changes', () => {
+    const engine = new TraceRoomEngine(createBlankRoomDoc())
+    const desk = engine.placeAtPosition({ catalogId: 'desk', x: 200, y: 150, rotationDeg: 90 })
+    const lamp = engine.placeRelativeTo({
+      catalogId: 'lamp_table',
+      targetItemId: desk.id,
+      relation: 'on_top_of',
+    })
+    const moved = engine.modifyItem({ itemId: lamp.id, y: 180, rotationDeg: 120 })
+    expect(moved.host).toMatchObject({ localX: 30, localY: 0 })
+    engine.modifyItem({ itemId: desk.id, name: '新名字', colors: { primary: '#ffffff' } })
+    expect(engine.getDocument().items[1]).toEqual(moved)
+    engine.modifyItem({ itemId: desk.id, x: 300, rotationDeg: 180 })
+    expect(engine.getDocument().items[1]?.transform).toEqual({
+      x: 270,
+      y: 150,
+      rotationDeg: 210,
+      z: 75,
+    })
+    engine.undo()
+    expect(engine.getDocument().items[1]).toEqual(moved)
+  })
+
+  it('rejects unsupported placement and edits that would leave a tabletop without committing', () => {
+    const engine = new TraceRoomEngine()
+    const desk = engine.placeAtPosition({ catalogId: 'desk', x: 200, y: 150 })
+    const lamp = engine.placeRelativeTo({
+      catalogId: 'lamp_table',
+      targetItemId: desk.id,
+      relation: 'on_top_of',
+      align: 'end',
+    })
+    const revision = engine.getRevision()
+    expect(() => engine.placeAtPosition({ catalogId: 'lamp_table', x: 0, y: 0 })).toThrow('台面')
+    expect(() =>
+      engine.placeRelativeTo({
+        catalogId: 'monitor_setup',
+        targetItemId: lamp.id,
+        relation: 'on_top_of',
+      }),
+    ).toThrow('超出台面')
+    expect(() => engine.modifyItem({ itemId: lamp.id, x: 280 })).toThrow('超出台面')
+    expect(() => engine.modifyItem({ itemId: lamp.id, z: 0 })).toThrow('高度')
+    expect(() => engine.modifyItem({ itemId: desk.id, dimensions: { width: 100 } })).toThrow(
+      '超出台面',
+    )
+    expect(engine.getRevision()).toBe(revision)
+  })
+
   it('keeps dimensions editable for a loaded item missing from the current catalog', () => {
     const engine = new TraceRoomEngine()
     const desk = engine.placeAtPosition({ catalogId: 'desk', x: 100, y: 100 })

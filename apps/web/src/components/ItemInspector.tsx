@@ -20,7 +20,7 @@ const ITEM_SWATCHES = [
 type AxisKey = 'width' | 'depth' | 'height'
 
 export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
-  const { engine, setSelectedItemId, duplicateSelectedItem } = useStudioStore()
+  const { engine, editItem, setSelectedItemId, duplicateSelectedItem } = useStudioStore()
   const catalogDef = getCatalogItem(selectedItem.catalogId)
   const [draftDims, setDraftDims] = useState<Partial<Record<AxisKey, number>>>({})
   const draggingAxisRef = useRef<AxisKey | null>(null)
@@ -44,7 +44,7 @@ export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
       return next
     })
     if (nextValue !== selectedItem.dimensions[axis]) {
-      engine.modifyItem({
+      editItem({
         itemId: selectedItem.id,
         dimensions: { [axis]: nextValue },
       })
@@ -228,7 +228,7 @@ export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
             type="button"
             disabled={selectedItem.locked}
             onClick={() =>
-              engine.modifyItem({
+              editItem({
                 itemId: selectedItem.id,
                 rotationDeg: (selectedItem.transform.rotationDeg + 90) % 360,
               })
@@ -246,22 +246,22 @@ export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
             value={quantize(selectedItem.transform.x, 0.1)}
             step={0.5}
             disabled={selectedItem.locked}
-            onCommit={(x) => engine.modifyItem({ itemId: selectedItem.id, x })}
+            onCommit={(x) => editItem({ itemId: selectedItem.id, x })}
           />
           <DimensionField
             label="Y (cm)"
             value={quantize(selectedItem.transform.y, 0.1)}
             step={0.5}
             disabled={selectedItem.locked}
-            onCommit={(y) => engine.modifyItem({ itemId: selectedItem.id, y })}
+            onCommit={(y) => editItem({ itemId: selectedItem.id, y })}
           />
           <DimensionField
             label="离地 Z"
             value={quantize(selectedItem.transform.z, 0.1)}
             min={0}
             step={0.5}
-            disabled={selectedItem.locked}
-            onCommit={(z) => engine.modifyItem({ itemId: selectedItem.id, z })}
+            disabled={selectedItem.locked || selectedItem.host.type === 'item'}
+            onCommit={(z) => editItem({ itemId: selectedItem.id, z })}
           />
           <DimensionField
             label="旋转 (°)"
@@ -271,7 +271,7 @@ export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
             step={1}
             unit="°"
             disabled={selectedItem.locked}
-            onCommit={(rotationDeg) => engine.modifyItem({ itemId: selectedItem.id, rotationDeg })}
+            onCommit={(rotationDeg) => editItem({ itemId: selectedItem.id, rotationDeg })}
           />
         </div>
       </div>

@@ -48,6 +48,9 @@ function appendItem(
   placement: Pick<SceneItem, 'placementType' | 'roomId' | 'host' | 'transform' | 'dimensions'>,
   action: string,
 ): CommandResult<SceneItem> {
+  if (def.placementType === 'surface' && placement.host.type !== 'item') {
+    throw new Error('台面物品需要指定宿主，请使用 on_top_of 或 surfaceHostId')
+  }
   const next = structuredClone(doc)
   const item: SceneItem = {
     id: nextShortId(
@@ -159,6 +162,9 @@ export function placeRelativeTo(
       z = 0
       break
     case 'on_top_of':
+      if (dims.width > target.dimensions.width || dims.depth > target.dimensions.depth) {
+        throw new Error('物品超出台面范围')
+      }
       localX = alignOffsetX
       localY = 0
       z = quantize(target.transform.z + target.dimensions.height, 0.1)
@@ -175,7 +181,7 @@ export function placeRelativeTo(
     input,
     {
       placementType: input.relation === 'on_top_of' ? 'surface' : def.placementType,
-      roomId: room?.id ?? target.roomId,
+      roomId: host.type === 'item' ? target.roomId : (room?.id ?? target.roomId),
       host,
       transform: {
         x: quantize(pos.x, 0.1),
@@ -199,17 +205,18 @@ export function placeAtPosition(
   const pos = { x: quantize(input.x, 0.1), y: quantize(input.y, 0.1) }
   let host: SceneItem['host'] = { type: 'none' }
   let z = input.z ?? def.defaultElevation ?? 0
+  let roomId = input.roomId
+    ? doc.floorplan.rooms.find((r) => r.id === input.roomId)?.id
+    : findRoomContainingPoint(doc, pos)?.id
   if (input.surfaceHostId) {
     const target = doc.items.find((i) => i.id === input.surfaceHostId)
     if (!target) throw new Error('未找到台面宿主')
     const offset = surfaceOffset(target, pos, dims, input.rotationDeg)
     if (!offset) throw new Error('物品超出台面范围')
     host = { type: 'item', itemId: target.id, ...offset }
+    roomId = target.roomId
     z = quantize(target.transform.z + target.dimensions.height)
   }
-  const room = input.roomId
-    ? doc.floorplan.rooms.find((r) => r.id === input.roomId)
-    : findRoomContainingPoint(doc, pos)
 
   return appendItem(
     doc,
@@ -217,7 +224,7 @@ export function placeAtPosition(
     input,
     {
       placementType: host.type === 'item' ? 'surface' : def.placementType,
-      roomId: room?.id,
+      roomId,
       host,
       transform: {
         x: pos.x,
@@ -364,7 +371,36 @@ export function modifyItem(
     return { value: structuredClone(original) }
   }
 
-  syncSurfaceChildren(next, item)
+  const resized =
+    item.dimensions.width !== original.dimensions.width ||
+    item.dimensions.depth !== original.dimensions.depth
+  const elevated = item.transform.z !== original.transform.z
+  if (item.host.type === 'item' && (movedXY || rotated || resized || elevated)) {
+    const { itemId } = item.host
+    const parent = next.items.find((i) => i.id === itemId)
+    if (!parent) throw new Error('未找到台面宿主')
+    if (elevated) throw new Error('台面物品的离地高度由宿主决定')
+    const offset = surfaceOffset(
+      parent,
+      item.transform,
+      item.dimensions,
+      item.transform.rotationDeg,
+    )
+    if (!offset) throw new Error('物品超出台面范围')
+    item.host = { type: 'item', itemId, ...offset }
+    item.roomId = parent.roomId
+  }
+  if (movedXY || rotated || elevated || item.dimensions.height !== original.dimensions.height) {
+    syncSurfaceChildren(next, item, nextRot - original.transform.rotationDeg)
+  }
+  if (resized) {
+    for (const child of next.items) {
+      if (child.host.type !== 'item' || child.host.itemId !== item.id) continue
+      if (!surfaceOffset(item, child.transform, child.dimensions, child.transform.rotationDeg)) {
+        throw new Error(`缩小后「${child.name}」会超出台面范围`)
+      }
+    }
+  }
 
   return { next, label: `调整「${item.name}」`, value: item }
 }
