@@ -519,6 +519,29 @@ describe('TraceRoomViewport', () => {
     })
   })
 
+  it('allows a second press at the same point to drag an inspector-selected chain', () => {
+    const doc = createStarterStudioDoc()
+    const wall = doc.openings.find((op) => op.catalogId === 'door_single')?.wallId
+    if (!wall) throw new Error('missing entry wall')
+    const ids = getCollinearWallIds(doc, wall)
+    const onWallGroupEditCommit = vi.fn()
+    const onSelectWall = vi.fn()
+    const { vp, pointer } = mount({ onWallGroupEditCommit, onSelectWall }, doc)
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1000)
+    try {
+      pointer('pointerdown', 310, 0)
+      pointer('pointerup', 310, 0)
+      vp.setSelection(null, null, null, wall, ids)
+      pointer('pointerdown', 310, 0)
+      pointer('pointermove', 310, -30)
+      pointer('pointerup', 310, -30)
+      expect(onWallGroupEditCommit).toHaveBeenCalledExactlyOnceWith({ wallIds: ids, shiftCm: -30 })
+      expect(onSelectWall).toHaveBeenCalledExactlyOnceWith(wall)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('supports single, double-click collinear chain and Shift+click multi-wall selection and group drags', () => {
     const doc = createStarterStudioDoc()
     const livingNorthId = doc.floorplan.walls.find((w) => {
