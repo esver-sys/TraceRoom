@@ -607,31 +607,89 @@ export function computeWallJoints(doc: SceneDocument): WallJointSolution {
     incident.sort((a, b) => a.angle - b.angle)
     const k = incident.length
 
-    // 1. Compute miter intersection point M[i] in the angular sector between wall i and wall (i+1)%k
-    const miters: Vec2[] = []
+    // 1. Compute exact sector junction points between wall i (nPlus side) and wall (i+1)%k (nMinus side).
+    //    - Concave/interior sectors (< 180°): always use true inner intersection so both walls trim cleanly.
+    //    - Collinear sectors (~180°): join directly (or step cleanly when wall thicknesses differ).
+    //    - Convex/exterior reflex sectors (> 180°): use exact miter up to miterLimit, then symmetric bevel
+    //      perpendicular to the outer bisector so acute corners never fold or self-intersect.
+    interface SectorJunction {
+      points: Vec2[]
+      isInterior: boolean
+      projCurr: number
+      projNext: number
+    }
+    const sectors: SectorJunction[] = []
     for (let i = 0; i < k; i++) {
       const curr = incident[i]
       const next = incident[(i + 1) % k]
       if (!curr || !next) continue
 
-      const pA = {
+      const pA: Vec2 = {
         x: corner.x + curr.nPlus.x * curr.halfT,
         y: corner.y + curr.nPlus.y * curr.halfT,
       }
-      const pB = {
+      const pB: Vec2 = {
         x: corner.x + next.nMinus.x * next.halfT,
         y: corner.y + next.nMinus.y * next.halfT,
       }
 
-      const hit = intersectLines2D(pA, curr.dir, pB, next.dir)
+      let sectorAngle = next.angle - curr.angle
+      if (sectorAngle <= EPSILON) sectorAngle += Math.PI * 2
       const maxH = Math.max(curr.halfT, next.halfT)
-      if (hit && dist(corner, hit) <= maxH * 3.2) {
-        miters.push(hit)
+
+      if (Math.abs(sectorAngle - Math.PI) < 1e-3) {
+        const pts = dist(pA, pB) > 0.2 ? [pA, pB] : [pA]
+        sectors.push({ points: pts, isInterior: false, projCurr: 0, projNext: 0 })
+        continue
+      }
+
+      const hit = intersectLines2D(pA, curr.dir, pB, next.dir)
+      if (sectorAngle < Math.PI) {
+        if (hit) {
+          const projCurr = (hit.x - corner.x) * curr.dir.x + (hit.y - corner.y) * curr.dir.y
+          const projNext = (hit.x - corner.x) * next.dir.x + (hit.y - corner.y) * next.dir.y
+          sectors.push({ points: [hit], isInterior: true, projCurr, projNext })
+        } else {
+          const pts = dist(pA, pB) > 0.2 ? [pA, pB] : [pA]
+          sectors.push({ points: pts, isInterior: true, projCurr: 0, projNext: 0 })
+        }
+        continue
+      }
+
+      // Reflex / exterior sector (> 180°): outer corner of an acute or obtuse turn.
+      const miterLimit = maxH * 6
+      if (hit) {
+        const hitDist = dist(corner, hit)
+        if (hitDist <= miterLimit) {
+          const projCurr = (hit.x - corner.x) * curr.dir.x + (hit.y - corner.y) * curr.dir.y
+          const projNext = (hit.x - corner.x) * next.dir.x + (hit.y - corner.y) * next.dir.y
+          sectors.push({ points: [hit], isInterior: false, projCurr, projNext })
+        } else {
+          // Symmetric bevel: cut perpendicular to the corner->hit outer bisector at miterLimit.
+          const bx = (hit.x - corner.x) / hitDist
+          const by = (hit.y - corner.y) / hitDist
+          const cutOrigin: Vec2 = {
+            x: corner.x + bx * miterLimit,
+            y: corner.y + by * miterLimit,
+          }
+          const cutDir: Vec2 = { x: -by, y: bx }
+          const bevA = intersectLines2D(pA, curr.dir, cutOrigin, cutDir)
+          const bevB = intersectLines2D(pB, next.dir, cutOrigin, cutDir)
+          const pts: Vec2[] = []
+          if (bevA) pts.push(bevA)
+          if (bevB && (!bevA || dist(bevA, bevB) > 0.2)) pts.push(bevB)
+          if (pts.length === 0) pts.push(pA, pB)
+          const projCurr = Math.max(
+            ...pts.map((p) => (p.x - corner.x) * curr.dir.x + (p.y - corner.y) * curr.dir.y),
+          )
+          const projNext = Math.max(
+            ...pts.map((p) => (p.x - corner.x) * next.dir.x + (p.y - corner.y) * next.dir.y),
+          )
+          sectors.push({ points: pts, isInterior: false, projCurr, projNext })
+        }
       } else {
-        miters.push({
-          x: corner.x + curr.nPlus.x * maxH,
-          y: corner.y + curr.nPlus.y * maxH,
-        })
+        const pts = dist(pA, pB) > 0.2 ? [pA, pB] : [pA]
+        sectors.push({ points: pts, isInterior: false, projCurr: 0, projNext: 0 })
       }
     }
 
@@ -639,17 +697,15 @@ export function computeWallJoints(doc: SceneDocument): WallJointSolution {
     const trims: number[] = []
     for (let i = 0; i < k; i++) {
       const curr = incident[i]
-      const mPlus = miters[i]
-      const mMinus = miters[(i - 1 + k) % k]
-      if (!curr || !mPlus || !mMinus) {
+      const secPlus = sectors[i]
+      const secMinus = sectors[(i - 1 + k) % k]
+      if (!curr || !secPlus || !secMinus) {
         trims.push(0)
         continue
       }
-      const projPlus = (mPlus.x - corner.x) * curr.dir.x + (mPlus.y - corner.y) * curr.dir.y
-      const projMinus = (mMinus.x - corner.x) * curr.dir.x + (mMinus.y - corner.y) * curr.dir.y
       const other = cornerMap.get(curr.isStart ? curr.wall.endId : curr.wall.startId)
       const wallLen = other ? dist(corner, other) : 0
-      const rawTrim = Math.max(0, projPlus, projMinus)
+      const rawTrim = Math.max(0, secPlus.projCurr, secMinus.projNext)
       const clampedTrim = Math.min(rawTrim, Math.max(0, wallLen / 2 - 2))
       trims.push(clampedTrim)
 
@@ -681,8 +737,8 @@ export function computeWallJoints(doc: SceneDocument): WallJointSolution {
       const next = incident[(i + 1) % k]
       const trimCurr = trims[i] ?? 0
       const trimNext = trims[(i + 1) % k] ?? 0
-      const miter = miters[i]
-      if (!curr || !next || !miter) continue
+      const sector = sectors[i]
+      if (!curr || !next || !sector) continue
 
       const tMinus: Vec2 = {
         x: corner.x + curr.dir.x * trimCurr + curr.nMinus.x * curr.halfT,
@@ -703,12 +759,23 @@ export function computeWallJoints(doc: SceneDocument): WallJointSolution {
         rawEdges.push({ a: tMinus, b: tPlus, attachedWallId: curr.wall.id })
       }
 
-      if (dist(tPlus, miter) > 0.2) {
-        pushVert(miter)
-        rawEdges.push({ a: tPlus, b: miter })
+      // Skip interior miter point if extreme acuteness caused either wall trim to clamp before it
+      const useSectorPoints =
+        !sector.isInterior ||
+        (sector.projCurr <= trimCurr + 0.5 && sector.projNext <= trimNext + 0.5)
+
+      let prevPt = tPlus
+      if (useSectorPoints) {
+        for (const pt of sector.points) {
+          if (dist(prevPt, pt) > 0.2) {
+            pushVert(pt)
+            rawEdges.push({ a: prevPt, b: pt })
+            prevPt = pt
+          }
+        }
       }
-      if (dist(miter, nextMinus) > 0.2) {
-        rawEdges.push({ a: miter, b: nextMinus })
+      if (dist(prevPt, nextMinus) > 0.2) {
+        rawEdges.push({ a: prevPt, b: nextMinus })
       }
     }
 
