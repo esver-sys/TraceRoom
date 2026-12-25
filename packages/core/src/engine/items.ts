@@ -218,6 +218,31 @@ export function placeAtPosition(
     z = quantize(target.transform.z + target.dimensions.height)
   }
 
+  const transform = {
+    x: pos.x,
+    y: pos.y,
+    z,
+    rotationDeg: normalizeAngleDeg(input.rotationDeg),
+  }
+  if (
+    host.type === 'none' &&
+    (def.placementType === 'wall_floor' || def.placementType === 'wall_mounted')
+  ) {
+    const matched = findMatchingWallHost(doc, {
+      id: '',
+      catalogId: def.id,
+      name: def.name,
+      placementType: def.placementType,
+      roomId,
+      host,
+      transform,
+      dimensions: dims,
+      colors: def.defaultColors,
+      locked: false,
+    })
+    if (matched) host = matched
+  }
+
   return appendItem(
     doc,
     def,
@@ -226,12 +251,7 @@ export function placeAtPosition(
       placementType: host.type === 'item' ? 'surface' : def.placementType,
       roomId,
       host,
-      transform: {
-        x: pos.x,
-        y: pos.y,
-        z,
-        rotationDeg: normalizeAngleDeg(input.rotationDeg),
-      },
+      transform,
       dimensions: dims,
     },
     '放置',
@@ -291,7 +311,7 @@ function reconcileHostAfterTransform(
   movedXY: boolean,
   rotated: boolean,
 ): void {
-  if (item.placementType === 'wall_mounted') {
+  if (item.placementType === 'wall_mounted' || item.placementType === 'wall_floor') {
     if (!movedXY && !rotated) return
     if (
       item.host.type === 'wall' &&
