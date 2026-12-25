@@ -59,6 +59,7 @@ flowchart TD
   - 计算每面内墙的朝向、净长，并结合门窗洞口与靠墙家具自动派生**可用空白墙段（Free Wall Segments）**。
 - **门窗编辑（`openings.ts`）**：视口预览与 `TraceRoomEngine.addOpening`、`modifyOpening` 复用 `resolveOpening`。根据墙角退让、墙厚、洞口尺寸、墙高和同墙占用区间判定是否可放置。拖动仅更新渲染层预览，松手时提交一次，保留原门窗 ID 和所属墙。精确输入超界时拒绝修改。
 - **墙体编辑（`walls.ts`）**。视口预览和 `TraceRoomEngine.modifyWall` / `modifyWalls` 共用 `previewWallEdit` 与 `previewWallGroupEdit`。通过 `getCollinearWallIds` 与 `getCollinearChainGeometry` 识别连续共线墙链，支持单段与整条共线墙的平移、外侧总长调整以及跨多段墙体的高度、厚度、承重与按统一朝向对齐的正背面墙色批量修改。拖动角点时保留洞口到固定端的距离，整墙平移时保持沿墙偏移。靠墙家具按墙体局部坐标移动，台面物品跟随宿主。拓扑重算后复核所有洞口，失败时不提交。T 型分割按原墙上的区间重新绑定门窗，原始起点所在段保留墙 ID，其他段生成不冲突的 ID。
+- **吸附、实时净距与测距（`snapping.ts`）**。提供无头纯几何算法：`snapItemPlacement()` 计算靠墙贴合、墙角双面吸附、邻近家具边缘/中心对齐与台面吸附夹紧；`checkPlacementIssues()` 提供单件预览时的即时重叠、挡门与越界校验；`measureItemClearances()` 沿家具四向局部轴计算到墙体内缘、相邻实体或宿主桌沿的真实净距；`snapMeasurePoint()` 基于墙角、墙内缘、门窗边界、家具角点与正交射线提供标尺测距吸附。
 - **场景命令（`engine.ts`）**。Web、MCP 和模板通过 `TraceRoomEngine` 修改场景。引擎持有当前文档、版本号和订阅者，负责提交命令和协调同步批次。
 - **确定性空间校验器（`validator.ts`）**：
   - `ERR_OVERLAP`：3D 包围盒冲突检查（自动豁免 `floor_mat` 地面层，及 `zMin/zMax` 垂直不交叠的 `wall_mounted` / `surface`）。
@@ -121,11 +122,11 @@ flowchart TD
 | `viewport/scene.ts` | 组合图层，按相机方向联动墙身、角柱、壁挂物品和日光可见性，更新宽线分辨率 |
 | `viewport/floor-layer.ts`、`viewport/item-layer.ts` | 构建网格、地板、日光和家具，维护房间拾取映射与家具渲染副本 |
 | `wall-layer.ts`、`opening-symbols.ts`、`materials.ts` | 构建墙体与洞口、绘制门窗符号、创建材质和宽线、释放几何体与材质 |
-| `viewport/overlay.ts` | 绘制选中轮廓、增量高亮和编辑预览。同墙移动门窗且错误状态不变时复用符号，只更新位置 |
+| `viewport/overlay.ts` | 绘制选中轮廓、增量高亮、编辑预览、家具放置幽灵预览、对齐辅助线、实时净距标尺与测量标尺。同墙移动门窗且错误状态不变时复用符号，只更新位置 |
 
 **交互与提交**
 
-在 2D 选择模式下，依次检查已选家具缩放手柄、已选门窗宽度手柄、已选墙端点、门窗、家具、墙身和房间；在 3D 选择模式下，优先检查已选墙体、门窗与家具的投影高度手柄（`↕`）、已选门窗的左右宽/窗底手柄、已选家具的边/角/挂件缩放手柄以及墙体端点 `A/B` 和已选门窗，未拖动的点击按深度依次拾取家具、门窗、墙体和房间，拖动未选墙体或地面仍触发 3D 环绕视角。墙体支持单击选中单段、双击选中整条共线墙链及 `Shift+点击` 增减多选，工作台属性栏也提供单段与共线整选切换。门窗缩放复用 `opening-handles.ts` 与 `resolveOpening()` 实时校验，在 2D/3D 拖动左右手柄固定对侧边调宽，在 3D 全高墙拖动顶/底手柄调高与固定窗顶调窗台，冲突或超界时以红框提示不提交。家具缩放统一复用 `item-handles.ts` 投影控制点与 `ItemLayer.previewResize()` 实时预览（落地与靠墙家具固定对边/对角，台面物品居中并限制在宿主台面内，挂件支持左右拉宽与 3D 底边固定顶边调高），松手通过 `onModifyItemCommit` 一次提交并重建精确参数化几何体。3D 垂直调高基于过手柄的竖直平面（窗户本体支持在墙体竖直平面内同时平移与调窗台高度），拖动期间仅更新预览，松手提交一次，Esc 恢复原状。画墙支持连续折线绘制与回到起点/接入已有墙体时自动闭合，画墙与角点拖动均提供 0°/45°/90° 角度吸附（按住 Shift 解除吸附）。以拖动墙身为例，`pointer.ts` 将屏幕坐标投到对应编辑高度平面，`plan-editor.ts` 调用内核的 `previewWallEdit()` 或 `previewWallGroupEdit()`。预览期间保留原场景，只在叠加层绘制受影响的墙段与门窗，并同步尺寸和面积。松开时按最终位置校验，通过后触发 `onWallEditCommit` 或 `onWallGroupEditCommit`。工作台调用 `TraceRoomEngine.modifyWall()` / `modifyWalls()`，再用 `setDocument()` 同步结果。取消或校验失败时清除预览，不写入历史。
+在 2D 选择模式下，依次检查已选家具缩放手柄、已选门窗宽度手柄、已选墙端点、门窗、家具、墙身和房间；在 3D 选择模式下，优先检查已选墙体、门窗与家具的投影高度手柄（`↕`）、已选门窗的左右宽/窗底手柄、已选家具的边/角/挂件缩放手柄以及墙体端点 `A/B` 和已选门窗，未拖动的点击按深度依次拾取家具、门窗、墙体和房间，拖动未选墙体或地面仍触发 3D 环绕视角。点击家具库进入家具放置预览模式（2D/3D 均可使用），实时渲染半透明参数化白描幽灵模型与正面朝向箭头，支持 `R` 旋转 90°、右键或 `Esc` 取消；放置预览、拖动家具与拖动缩放手柄期间复用内核 `snapItemPlacement()` 与 `measureItemClearances()` 提供靠墙/墙角/邻近家具自动吸附、辅助线与四向实时净距标尺（可通过左下角「吸附」按钮或按住 `Shift` 关闭，松手一次提交、`Esc` 还原）。测量模式（`M`）在 2D 平面基于 `snapMeasurePoint()` 吸附内墙角、墙面与家具边角，绘制带正交分量的标尺并输出实时读数。墙体支持单击选中单段、双击选中整条共线墙链及 `Shift+点击` 增减多选，工作台属性栏也提供单段与共线整选切换。门窗缩放复用 `opening-handles.ts` 与 `resolveOpening()` 实时校验，在 2D/3D 拖动左右手柄固定对侧边调宽，在 3D 全高墙拖动顶/底手柄调高与固定窗顶调窗台，冲突或超界时以红框提示不提交。家具缩放统一复用 `item-handles.ts` 投影控制点与 `ItemLayer.previewResize()` 实时预览（落地与靠墙家具固定对边/对角，台面物品居中并限制在宿主台面内，挂件支持左右拉宽与 3D 底边固定顶边调高），松手通过 `onModifyItemCommit` 一次提交并重建精确参数化几何体。3D 垂直调高基于过手柄的竖直平面（窗户本体支持在墙体竖直平面内同时平移与调窗台高度），拖动期间仅更新预览，松手提交一次，Esc 恢复原状。画墙支持连续折线绘制与回到起点/接入已有墙体时自动闭合，画墙与角点拖动均提供 0°/45°/90° 角度吸附（按住 Shift 解除吸附）。以拖动墙身为例，`pointer.ts` 将屏幕坐标投到对应编辑高度平面，`plan-editor.ts` 调用内核的 `previewWallEdit()` 或 `previewWallGroupEdit()`。预览期间保留原场景，只在叠加层绘制受影响的墙段与门窗，并同步尺寸和面积。松开时按最终位置校验，通过后触发 `onWallEditCommit` 或 `onWallGroupEditCommit`。工作台调用 `TraceRoomEngine.modifyWall()` / `modifyWalls()`，再用 `setDocument()` 同步结果。取消或校验失败时清除预览，不写入历史。
 
 **渲染与资源管理**
 
@@ -179,7 +180,7 @@ flowchart TD
 | 洞口约束与开门干涉 | core 的 `openings.ts`、`validator.ts` | `tests/integration/{openings,validator}.test.ts` |
 | 提交、嵌套批次、历史与通知 | core 的 `engine.ts`、`engine/history.ts` | `tests/integration/history.test.ts`、`tests/property/undo-redo.test.ts` |
 | 导入、样式与日光设置 | core 的 `engine/document.ts` | `tests/integration/document.test.ts` |
-| 家具摆放、锁定和台面联动 | core 的 `engine/items.ts`、`walls.ts` | `tests/integration/{items,engine}.test.ts` |
+| 家具摆放、锁定、吸附净距与台面联动 | core 的 `engine/items.ts`、`walls.ts`、`snapping.ts` | `tests/unit/snapping.test.ts`、`tests/integration/{items,engine}.test.ts` |
 | 2D 拾取和拖动投影 | renderer 的 `plan-interaction.ts` | `tests/unit/plan-interaction.test.ts` |
 | 取景、缩放、俯仰和插值 | renderer 的 `viewport/camera.ts` | `tests/unit/camera.test.ts` |
 | 视口交互、回调、尺寸与销毁 | renderer 的 `viewport.ts`、`viewport/{pointer,plan-editor,labels}.ts` | `tests/integration/viewport.test.ts` |
