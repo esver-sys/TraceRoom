@@ -36,7 +36,7 @@ export function surfaceOffset(
   const { x, y, rotationDeg: angle } = host.transform
   const local = localToWorld2D({ x: 0, y: 0 }, -angle, center.x - x, center.y - y)
   const corners = getOrientedBoxCorners(
-    local,
+    { x: quantize(local.x), y: quantize(local.y) },
     dimensions.width,
     dimensions.depth,
     rotationDeg - angle,
@@ -52,7 +52,7 @@ export function surfaceOffset(
   return { localX: quantize(local.x), localY: quantize(local.y) }
 }
 
-export function syncSurfaceChildren(doc: SceneDocument, item: SceneItem): void {
+export function syncSurfaceChildren(doc: SceneDocument, item: SceneItem, rotationDelta = 0): void {
   for (const child of doc.items) {
     if (child.host.type !== 'item' || child.host.itemId !== item.id) continue
     const p = localToWorld2D(
@@ -64,7 +64,8 @@ export function syncSurfaceChildren(doc: SceneDocument, item: SceneItem): void {
     child.transform.x = quantize(p.x)
     child.transform.y = quantize(p.y)
     child.transform.z = quantize(item.transform.z + item.dimensions.height)
-    child.transform.rotationDeg = item.transform.rotationDeg
+    // Preserve the child's own orientation relative to the tabletop.
+    child.transform.rotationDeg = normalizeAngleDeg(child.transform.rotationDeg + rotationDelta)
     child.roomId = item.roomId
   }
 }
@@ -125,8 +126,9 @@ function moveAttachments(doc: SceneDocument, before: WallGeometry, after: WallGe
       ((after.wall.thickness - before.wall.thickness) / 2) * (host.side === 'front' ? 1 : -1)
     transform.x = quantize(after.start.x + along * after.tangent.x + normal * after.frontNormal.x)
     transform.y = quantize(after.start.y + along * after.tangent.y + normal * after.frontNormal.y)
-    transform.rotationDeg = normalizeAngleDeg(transform.rotationDeg + rotation)
-    syncSurfaceChildren(doc, item)
+    const previousAngle = transform.rotationDeg
+    transform.rotationDeg = normalizeAngleDeg(previousAngle + rotation)
+    syncSurfaceChildren(doc, item, transform.rotationDeg - previousAngle)
   }
 }
 

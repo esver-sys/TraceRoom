@@ -1,5 +1,11 @@
 import { CATALOG_ITEMS, type CatalogCategory, type CatalogItemDef } from '@traceroom/catalog'
-import { getRoomPolygon, polygonCentroid } from '@traceroom/core'
+import {
+  convexPolygonsOverlap,
+  getOrientedBoxCorners,
+  getRoomPolygon,
+  localToWorld2D,
+  polygonCentroid,
+} from '@traceroom/core'
 import { AddOpeningInputSchema, type FloorPattern, type RoomRole } from '@traceroom/schema'
 import {
   AlertCircle,
@@ -55,6 +61,7 @@ export function LeftSidebar() {
     tool,
     leftTab,
     selectedRoomId,
+    selectedItemId,
     savedProjects,
     setTool,
     setLeftTab,
@@ -104,24 +111,61 @@ export function LeftSidebar() {
     }
 
     if (def.placementType === 'surface') {
-      const hostTable = doc.items.find(
-        (i) =>
-          i.catalogId === 'desk' ||
-          i.catalogId === 'nightstand' ||
-          i.catalogId === 'coffee_table' ||
-          i.catalogId === 'dining_table',
+      const tables = doc.items.filter((i) =>
+        ['desk', 'nightstand', 'coffee_table', 'dining_table'].includes(i.catalogId),
       )
-      if (hostTable) {
+      const inRoom = tables.filter((i) => !selectedRoomId || i.roomId === selectedRoomId)
+      const hostTable =
+        tables.find((i) => i.id === selectedItemId) ?? (inRoom.length === 1 ? inRoom[0] : undefined)
+      if (!hostTable) {
+        showToast('请先放置并选中书桌、床头柜、茶几或餐桌')
+        return
+      }
+      // Try the same three alignments supported by the engine, without covering an existing lamp or monitor.
+      const { width, depth } = def.defaultDimensions
+      const occupied = doc.items.filter(
+        (i) => i.host.type === 'item' && i.host.itemId === hostTable.id,
+      )
+      const align = (['center', 'start', 'end'] as const).find((side) => {
+        const dx = (hostTable.dimensions.width - width) / 2
+        const center = localToWorld2D(
+          hostTable.transform,
+          hostTable.transform.rotationDeg,
+          side === 'center' ? 0 : side === 'start' ? -dx : dx,
+          0,
+        )
+        const bounds = getOrientedBoxCorners(center, width, depth, hostTable.transform.rotationDeg)
+        return occupied.every(
+          (i) =>
+            !convexPolygonsOverlap(
+              bounds,
+              getOrientedBoxCorners(
+                i.transform,
+                i.dimensions.width,
+                i.dimensions.depth,
+                i.transform.rotationDeg,
+              ),
+            ),
+        )
+      })
+      if (!align) {
+        showToast('台面中间和两侧都没有足够空间，请调整物品或选择其他台面')
+        return
+      }
+      try {
         const added = engine.placeRelativeTo({
           catalogId: def.id,
           targetItemId: hostTable.id,
           relation: 'on_top_of',
+          align,
           gapCm: 0,
         })
         setSelectedItemId(added.id)
         showToast(`已将「${def.name}」放置在「${hostTable.name}」台面上`)
-        return
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : String(error))
       }
+      return
     }
 
     if (targetRoom) {

@@ -43,6 +43,7 @@ type WallDragState =
       origin: Vec2
       pointerId: number
       planeY: number
+      selectChainOnClick?: boolean
       input?: ModifyWallInput
     }
   | {
@@ -52,6 +53,7 @@ type WallDragState =
       origin: Vec2
       pointerId: number
       narrowToWallId: string
+      selectChainOnClick: boolean
       input?: ModifyWallGroupInput
     }
   | {
@@ -513,12 +515,9 @@ export class PlanEditor {
 
     const now = Date.now()
     const prev = this.lastWallClick
-    if (prev && prev.id === wallId && now - prev.time <= 320 && dist(prev, pt) <= 12) {
-      this.lastWallClick = null
-      this.callbacks.onSelectWall?.(wallId, { chain: true })
-      return true
-    }
-    this.lastWallClick = { id: wallId, time: now, x: pt.x, y: pt.y }
+    // A second press can still become a drag, especially after selecting a chain in the inspector.
+    const selectChainOnClick = prev?.id === wallId && now - prev.time <= 320 && dist(prev, pt) <= 12
+    this.lastWallClick = selectChainOnClick ? null : { id: wallId, time: now, x: pt.x, y: pt.y }
 
     if (this.overlay.selectedWallIds.length > 1 && this.overlay.selectedWallIds.includes(wallId)) {
       const chain = this.scene.doc
@@ -532,14 +531,23 @@ export class PlanEditor {
           origin: pt,
           pointerId,
           narrowToWallId: wallId,
+          selectChainOnClick,
         }
         this.dom.style.cursor = 'grabbing'
         return true
       }
     }
 
-    this.wallDrag = { mode: 'plan', geom, corner: undefined, origin: pt, pointerId, planeY: 0 }
-    this.callbacks.onSelectWall?.(wallId)
+    this.wallDrag = {
+      mode: 'plan',
+      geom,
+      corner: undefined,
+      origin: pt,
+      pointerId,
+      planeY: 0,
+      selectChainOnClick,
+    }
+    if (!selectChainOnClick) this.callbacks.onSelectWall?.(wallId)
     this.dom.style.cursor = 'grabbing'
     return true
   }
@@ -868,7 +876,7 @@ export class PlanEditor {
 
   finishDrag(pt: Vec2 | null, freeAngle = false): void {
     if (this.wallDrag?.mode === 'group_shift') {
-      const narrowToWallId = this.wallDrag.narrowToWallId
+      const { narrowToWallId, selectChainOnClick } = this.wallDrag
       if (this.wallDrag.input) this.moveWallPreview(pt, freeAngle)
       const input = this.wallDrag.input
       const valid = Boolean(this.overlay.wallPreview && !this.overlay.wallError)
@@ -876,7 +884,8 @@ export class PlanEditor {
       this.cancelWallInteraction()
       if (!input) {
         this.lastWallClick = prevClick
-        this.callbacks.onSelectWall?.(narrowToWallId)
+        if (selectChainOnClick) this.callbacks.onSelectWall?.(narrowToWallId, { chain: true })
+        else this.callbacks.onSelectWall?.(narrowToWallId)
       } else if (valid) {
         this.callbacks.onWallGroupEditCommit?.(input)
       }
@@ -884,12 +893,16 @@ export class PlanEditor {
     }
 
     if (this.wallDrag?.mode === 'plan') {
+      const { geom, selectChainOnClick } = this.wallDrag
       if (this.wallDrag.input) this.moveWallPreview(pt, freeAngle)
       const input = this.wallDrag.input
       const valid = this.overlay.wallPreview && !this.overlay.wallError
       const prevClick = this.lastWallClick
       this.cancelWallInteraction()
-      if (!input) this.lastWallClick = prevClick
+      if (!input) {
+        this.lastWallClick = prevClick
+        if (selectChainOnClick) this.callbacks.onSelectWall?.(geom.wall.id, { chain: true })
+      }
       if (valid && input) this.callbacks.onWallEditCommit?.(input)
       return
     }

@@ -246,7 +246,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
       if (e.key.toLowerCase() === 'r') {
         const curItem = useStudioStore.getState().doc.items.find((i) => i.id === curId)
         if (curItem && !curItem.locked) {
-          engine.modifyItem({
+          useStudioStore.getState().editItem({
             itemId: curId,
             rotationDeg: (curItem.transform.rotationDeg + 90) % 360,
           })

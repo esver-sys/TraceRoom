@@ -25,7 +25,7 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-画图、摆放家具和内置的本地布局指令都可以直接使用。需要对话式设计时，可配置兼容 OpenAI 的接口。外部 AI 客户端可通过 [MCP 与本地桥接](docs/architecture.md#34-外部-mcp-与本地桥接)连接画布。
+画图、摆放家具和内置的本地布局指令都可以直接使用。需要对话式设计时，可配置兼容 OpenAI 的接口。两种[内置 AI 规划](docs/editing.md#内置-ai-规划)都先展示草稿和体检结果，采纳后才修改画布。外部 AI 客户端可通过 [MCP 与本地桥接](docs/architecture.md#34-外部-mcp-与本地桥接)连接画布。
 
 ## 进一步了解
 

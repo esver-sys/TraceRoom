@@ -29,6 +29,7 @@ import { exportSceneToSvg } from './svg.js'
 import { validateLayout } from './validator.js'
 
 export { createEmptyDocument } from './engine/document.js'
+export { computeItemDiff } from './engine/history.js'
 export type { HistoryEntry, BatchDiff } from './engine/history.js'
 export type EngineListener = (doc: SceneDocument, revision: number, lastLabel?: string) => void
 
