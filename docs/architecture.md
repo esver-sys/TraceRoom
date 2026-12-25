@@ -59,8 +59,9 @@ flowchart TD
   - 采用最小内角右转（Minimal Cycle）平面图找环算法，自动识别所有闭合房间多边形并剔除最外围负面积外边界。
   - 计算每面内墙的朝向、净长，并结合门窗洞口与靠墙家具自动派生**可用空白墙段（Free Wall Segments）**。
 - **门窗编辑（`openings.ts`）**：视口预览与 `TraceRoomEngine.addOpening`、`modifyOpening` 复用 `resolveOpening`。根据墙角退让、墙厚、洞口尺寸、墙高和同墙占用区间判定是否可放置。拖动仅更新渲染层预览，松手时提交一次，保留原门窗 ID 和所属墙。精确输入超界时拒绝修改。
-- **墙体编辑（`walls.ts`）**。视口预览和 `TraceRoomEngine.modifyWall` / `modifyWalls` 共用 `previewWallEdit` 与 `previewWallGroupEdit`。通过 `getCollinearWallIds` 与 `getCollinearChainGeometry` 识别连续共线墙链，支持单段与整条共线墙的平移、外侧总长调整以及跨多段墙体的高度、厚度、承重与按统一朝向对齐的正背面墙色批量修改。拖动角点时保留洞口到固定端的距离，整墙平移时保持沿墙偏移。靠墙家具按墙体局部坐标移动，台面物品跟随宿主。拓扑重算后复核所有洞口，失败时不提交。T 型分割按原墙上的区间重新绑定门窗，原始起点所在段保留墙 ID，其他段生成不冲突的 ID。
+- **墙体编辑（`walls.ts`）**。视口预览和 `TraceRoomEngine.modifyWall` / `modifyWalls` 共用 `previewWallEditResult` 与 `previewWallGroupEditResult`。通过 `getCollinearWallIds` 与 `getCollinearChainGeometry` 识别连续共线墙链，支持单段与整条共线墙的平移、外侧总长调整以及跨多段墙体的高度、厚度、承重与按统一朝向对齐的正背面墙色批量修改。拖动角点时保留洞口到固定端的距离，整墙平移时保持沿墙偏移。靠墙家具按墙体局部坐标移动，台面物品跟随宿主。`reconcileFloorplan()` 与 `reconcileWallChange()` 支持 T 型、X 型交叉与共线重合自动分段去重，并拦截切出不足 10 cm 的短墙段、极近角点的未切交叉以及穿过门窗的分割；预览与提交同步映射分段后的有序墙段 ID，确保画布标注、手柄和选中状态一致。`detachWallEnd()` 支持原位断开指定墙端，`snapWallEnd()` 与 `joinMovedEnds()` 支持自由端靠近墙身吸附成 T 或重连既有角点。
 - **吸附、实时净距与测距（`snapping.ts`）**。提供无头纯几何算法：`snapItemPlacement()` 计算靠墙贴合、墙角双面吸附、邻近家具边缘/中心对齐与台面吸附夹紧；`checkPlacementIssues()` 提供单件预览时的即时重叠、挡门与越界校验；`measureItemClearances()` 沿家具四向局部轴计算到墙体内缘、相邻实体或宿主桌沿的真实净距；`snapMeasurePoint()` 基于墙角、墙内缘、门窗边界、家具角点与正交射线提供标尺测距吸附。
+- **选择测量（`measurements.ts`）**。`measureRoomClearances()` 按预览中心查找房间，计算旋转家具轮廓到有限墙面线段的最短距离。`measureWalls()` 根据每间房的内法线判断墙体方位，计算相对平行墙内面之间的净距和共用角点的两条出射边夹角。两者都使用平面投影，忽略门窗洞口和其他家具。
 - **场景命令（`engine.ts`）**。Web、MCP 和模板通过 `TraceRoomEngine` 修改场景。引擎持有当前文档、版本号和订阅者，负责提交命令和协调同步批次。
 - **确定性空间校验器（`validator.ts`）**：
   - `ERR_OVERLAP`：3D 包围盒冲突检查（自动豁免 `floor_mat` 地面层，及 `zMin/zMax` 垂直不交叠的 `wall_mounted` / `surface`）。
@@ -180,6 +181,8 @@ flowchart TD
   - 以带 `revision` 版本号的 JSON 协议帧实现 MCP 与浏览器画布的实时双向状态同步。
 
 ### 3.5 Web 工作台与内置 AI（`@traceroom/web`）
+
+选中家具或墙体时，`OverlayLayer` 用当前预览几何生成标尺，`ViewportLabels` 通过 `onMeasurementsChange` 同步属性读数和屏幕标注。相机移动只重新投影。标注携带编辑对象 ID 和数值，点击后由 `resolveItemGapEdit()`、`resolveWallGapEdit()` 或 `resolveWallAngleEdit()` 根据当前文档计算编辑参数，经过内核校验后提交。多选时，按下已选对象后延迟到松手时判断单击。整组拖动通过 `previewSelectionMove()` 同步预览家具、门窗和所选墙，松手调用 `TraceRoomEngine.moveSelection()` 一次提交。独立墙和纯墙体多选沿用 `previewWallGroupEdit()`，按角点 ID 去重后应用平移向量。单墙两端都不与其他墙共用时可以自由平移，否则单墙拖动只取法向位移。画布的墙长标注传递对应墙段 ID 列表，单段和共线总长均调用 `modifyWalls({ wallIds, lengthCm })`，固定起点调整末端。多选相连墙时，`wallCornerHandles()` 按角点 ID 去重，拖动共用端点复用单个 `modifyWall` 命令。3D 拖动已选墙身时，按拾取高度确定平移平面。画墙时 `setDrawLength()` 设置定长或传入 `null` 解除，定长预览和提交使用同一终点，`addWall` 的 `precise` 选项保留 0.1 cm 坐标精度并禁用普通的近角吸附。
 - **构建与状态**：`Vite 6 + React 19 + Tailwind CSS v4 + Zustand + Dexie.js`。
 - **内置 AI 双模式**：
   - **标准 API 模式**。兼容 OpenAI 的模型在独立引擎上调用工具，最多六轮。请求期间用模态对话框阻止手动编辑和全局快捷键。只有在后续轮次用同一工具成功重试同一对象的失败属性，才能消除对应的编辑错误。取消、请求失败、返回中断、仍有工具错误、未取得最终回复或主场景版本变化时，不生成可采纳的草稿。
@@ -232,6 +235,7 @@ flowchart TD
 | 命令 | 仓库根目录 | 验证内容 |
 | --- | --- | --- |
 | `pnpm test:e2e` | `tests/e2e/plan.spec.ts` | 选墙、取消拖动、撤销重做、门窗编辑、无效操作、T 型分段后的归属 |
+| `pnpm test:e2e` | `tests/e2e/measurements.spec.ts` | 家具跨房净距、点击墙长、净距与夹角编辑、独立墙自由平移、整组拖动、相连墙段尺寸与夹角、定长画墙、交叉自动分段与端点断开重连 |
 | `pnpm test:e2e` | `tests/e2e/studio.spec.ts` | Web 构建版本、家具锁定、IndexedDB 持久化、JSON 导出和重新导入 |
 | `pnpm test:visual` | `tests/visual/viewport.spec.ts` | 示范户型平面、3D 剖切和全高墙、墙角预览、窗户放置与移动、分墙前后画面 |
 
