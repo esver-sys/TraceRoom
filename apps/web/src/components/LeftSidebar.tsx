@@ -31,6 +31,13 @@ const CATEGORY_LABELS: Record<'all' | CatalogCategory, string> = {
   openings: '门窗',
 }
 
+const PLACEMENT_BADGES: Partial<Record<CatalogItemDef['placementType'], string>> = {
+  surface: '台面',
+  wall_mounted: '壁挂',
+  corner: '转角',
+  floor_mat: '地垫',
+}
+
 const FLOOR_SWATCHES = ['#EFE7DA', '#F4EFE6', '#E5E0D5', '#E7ECE6', '#E8E3DC', '#DFE4E8']
 const WALL_SWATCHES = ['#F7F4ED', '#FFFFFF', '#ECE9E1', '#E3EAE4', '#EAE4DF', '#E2E7EC']
 
@@ -111,7 +118,7 @@ export function LeftSidebar({ onCapturePng }: LeftSidebarProps) {
     if (def.placementType === 'surface') {
       const tables = doc.items.filter(isSurfaceHostItem)
       if (tables.length === 0) {
-        showToast('请先放置并选中书桌、床头柜、茶几或餐桌')
+        showToast('请先放置并选中书桌、床头柜、茶几、餐桌或矮柜等台面')
         return
       }
       const selectedHost = tables.find((i) => i.id === selectedItemId)
@@ -229,7 +236,7 @@ export function LeftSidebar({ onCapturePng }: LeftSidebarProps) {
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="搜索白描家具或门窗..."
+                placeholder={`搜索 ${CATALOG_ITEMS.length} 种白描家具或门窗...`}
                 className="w-full rounded-md border border-[#DDD5C5] bg-white pl-8 pr-2.5 py-1.5 text-xs focus:border-[#3D7A68] focus:outline-none"
               />
             </div>
@@ -266,18 +273,36 @@ export function LeftSidebar({ onCapturePng }: LeftSidebarProps) {
                     </span>
                     <Plus className="h-3.5 w-3.5 shrink-0 text-[#9B9387] group-hover:text-[#3D7A68]" />
                   </div>
-                  <div className="mt-1 flex items-center gap-1.5">
-                    <span
-                      className="inline-block h-2.5 w-2.5 rounded-xs border border-[#5B544B]/40"
-                      style={{ backgroundColor: item.defaultColors.primary }}
-                    />
-                    <span className="text-[10px] text-[#837B70]">
-                      {item.defaultDimensions.width}×
-                      {item.category === 'openings'
-                        ? item.defaultDimensions.height
-                        : item.defaultDimensions.depth}
-                      cm
-                    </span>
+                  <div className="mt-1 flex items-center justify-between gap-1">
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span className="inline-flex shrink-0 overflow-hidden rounded-xs border border-[#5B544B]/40">
+                        <span
+                          className="inline-block h-2.5 w-2.5"
+                          style={{ backgroundColor: item.defaultColors.primary }}
+                        />
+                        {(item.defaultColors.secondary ?? item.defaultColors.frame) && (
+                          <span
+                            className="inline-block h-2.5 w-1.5"
+                            style={{
+                              backgroundColor:
+                                item.defaultColors.secondary ?? item.defaultColors.frame,
+                            }}
+                          />
+                        )}
+                      </span>
+                      <span className="text-[10px] tracking-tight text-[#837B70] whitespace-nowrap">
+                        {item.defaultDimensions.width}×
+                        {item.category === 'openings'
+                          ? item.defaultDimensions.height
+                          : item.defaultDimensions.depth}
+                        {PLACEMENT_BADGES[item.placementType] ? '' : 'cm'}
+                      </span>
+                    </div>
+                    {PLACEMENT_BADGES[item.placementType] && (
+                      <span className="shrink-0 rounded bg-[#F3EEE4] px-1 py-0.5 text-[9px] leading-none text-[#787066]">
+                        {PLACEMENT_BADGES[item.placementType]}
+                      </span>
+                    )}
                   </div>
                 </button>
               ))}

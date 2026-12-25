@@ -494,3 +494,29 @@ test('未保存修改自动暂存到 IndexedDB，刷新后可通过恢复横幅�
   await expect(title).toHaveValue('未保存自动暂存户型')
   await expect(page.getByLabel('纸张白描主题')).toHaveValue('pure_ink')
 })
+
+test('扩展家具库支持按分类与关键词搜索，并可将意式咖啡机吸附到餐边柜台面', async ({ page }) => {
+  const plan = await openPlan(page)
+  await page.getByRole('button', { name: '项目', exact: true }).click()
+  await page.getByRole('button', { name: /空白标准房/ }).click()
+  await page.getByRole('button', { name: '家具库' }).click()
+  await renderFrame(page)
+
+  // Search and place the new sideboard against the north wall
+  const search = page.getByPlaceholder(/搜索 .* 种白描家具或门窗/)
+  await search.fill('餐边柜')
+  await page.getByRole('button', { name: /餐边柜/ }).click()
+  await plan.hover(250, 34)
+  await expect(page.getByText('贴墙吸附')).toBeVisible()
+  await plan.click(250, 34)
+  await expect(page.getByLabel('家具名称')).toHaveValue('餐边柜')
+
+  // Search and snap the new coffee machine onto the sideboard surface
+  await search.fill('咖啡机')
+  await page.getByRole('button', { name: /意式咖啡机/ }).click()
+  await plan.hover(250, 30)
+  await expect(page.getByText('台面吸附')).toBeVisible()
+  await plan.click(250, 30)
+  await expect(page.getByText(/已将「意式咖啡机」放置在「餐边柜」/)).toBeVisible()
+  await expect(page.getByLabel('离地 Z')).toHaveValue('85')
+})

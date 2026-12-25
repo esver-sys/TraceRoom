@@ -10,7 +10,7 @@ describe('TraceRoomEngine', () => {
   it('filters the catalog by category and available space without editing the scene', () => {
     const engine = new TraceRoomEngine()
     const items = engine.listCatalog({ category: 'dining', maxWidth: 40, maxDepth: 42 })
-    expect(items.map((item) => item.id)).toEqual(['dining_chair'])
+    expect(items.map((item) => item.id)).toEqual(['dining_chair', 'bar_stool'])
     expect(engine.getRevision()).toBe(1)
     expect(engine.canUndo()).toBe(false)
   })

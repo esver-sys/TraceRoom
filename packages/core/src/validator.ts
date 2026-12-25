@@ -24,13 +24,31 @@ function zRangesOverlap(a: SceneItem, b: SceneItem, tol = 1): boolean {
 function isCompanion(item: SceneItem, other: SceneItem) {
   switch (item.catalogId) {
     case 'desk':
+    case 'desk_l':
+    case 'dressing_table':
+      return (
+        other.catalogId === 'office_chair' ||
+        other.catalogId === 'dining_chair' ||
+        other.catalogId === 'ottoman'
+      )
     case 'dining_table':
-      return other.catalogId === 'office_chair' || other.catalogId === 'dining_chair'
+    case 'dining_table_round':
+      return other.catalogId === 'dining_chair' || other.catalogId === 'office_chair'
+    case 'bar_counter':
+    case 'kitchen_island':
+      return other.catalogId === 'bar_stool' || other.catalogId === 'dining_chair'
     case 'bed_double':
-      return other.catalogId === 'nightstand'
+    case 'bed_single':
+      return other.catalogId === 'nightstand' || other.catalogId === 'side_table'
     case 'sofa_3seat':
     case 'sofa_l':
-      return other.catalogId === 'coffee_table'
+    case 'armchair':
+      return (
+        other.catalogId === 'coffee_table' ||
+        other.catalogId === 'coffee_table_round' ||
+        other.catalogId === 'side_table' ||
+        other.catalogId === 'ottoman'
+      )
     default:
       return false
   }

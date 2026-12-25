@@ -12,6 +12,15 @@ function checkParts(item: CatalogItemDef, dimensions: Dimensions) {
     expect([part.width, part.depth, part.height].every((n) => Number.isFinite(n) && n > 0)).toBe(
       true,
     )
+    if (part.topWidth !== undefined) {
+      expect(Number.isFinite(part.topWidth) && part.topWidth > 0).toBe(true)
+    }
+    if (part.radialSegments !== undefined) {
+      expect(Number.isInteger(part.radialSegments) && part.radialSegments >= 6).toBe(true)
+    }
+    for (const deg of [part.rotXDeg, part.rotYDeg, part.rotZDeg]) {
+      if (deg !== undefined) expect(Number.isFinite(deg)).toBe(true)
+    }
     expect(item.defaultColors[part.colorSlot]).toBeDefined()
   }
 }

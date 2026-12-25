@@ -48,11 +48,12 @@ describe('Catalog public API', () => {
     }
   })
 
-  it('places the four dining table legs in back-to-front order beneath the top', () => {
+  it('places the four dining table legs in back-to-front order beneath the top with apron rails', () => {
     const table = getCatalogItem('dining_table')
     if (!table) throw new Error('Missing dining_table')
     const parts = table.buildParts({ width: 160, depth: 90, height: 75 })
-    const legs = parts.slice(1)
+    const legs = parts.slice(1, 5)
+    const aprons = parts.slice(5)
     expect(legs.map(({ x, y }) => [x, y])).toEqual([
       [-72, -37],
       [72, -37],
@@ -69,6 +70,10 @@ describe('Catalog public API', () => {
         colorSlot: 'frame',
       })
       expect(leg.height).toBe(parts[0]?.z)
+    }
+    expect(aprons).toHaveLength(4)
+    for (const rail of aprons) {
+      expect(rail.z + rail.height).toBe(parts[0]?.z)
     }
   })
 })
