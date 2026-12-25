@@ -120,7 +120,7 @@ export class ViewportLabels {
 
   emitWallSelection(): void {
     const doc = this.scene.overlay.wallPreview ?? this.scene.doc
-    const wallIds = this.scene.overlay.selectedWallIds
+    const wallIds = this.scene.overlay.editableWallIds
     if (!doc || wallIds.length === 0) {
       this.callbacks.onWallSelectionChange?.(null)
       return

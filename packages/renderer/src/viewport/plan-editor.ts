@@ -350,7 +350,7 @@ export class PlanEditor {
   }
 
   // Opening tools, selected handles and openings have priority over furniture.
-  beginEdit(pt: Vec2, pointerId: number): boolean {
+  beginEdit(pt: Vec2, pointerId: number, toggle = false): boolean {
     if (isOpeningPlacementTool(this.overlay.tool)) {
       const result = this.previewOpening(pt)
       if (result?.opening.wallId && !result.error) {
@@ -363,8 +363,8 @@ export class PlanEditor {
       return true
     }
     const chain =
-      this.scene.doc && this.overlay.selectedWallIds.length > 0
-        ? getCollinearChainGeometry(this.scene.doc, this.overlay.selectedWallIds)
+      this.scene.doc && this.overlay.editableWallIds.length > 0
+        ? getCollinearChainGeometry(this.scene.doc, this.overlay.editableWallIds)
         : undefined
     if (chain) {
       const hitStart = dist(chain.start, pt) <= 11 * this.camera.planCmPerPixel
@@ -389,6 +389,10 @@ export class PlanEditor {
     )
     if (hit) {
       this.lastWallClick = null
+      if (toggle) {
+        this.callbacks.onSelectOpening?.(hit.opening.id, true)
+        return true
+      }
       this.openingDrag = { mode: 'slide', ...hit, pointerId, planeY: 0 }
       this.callbacks.onSelectOpening?.(hit.opening.id)
       this.dom.style.cursor = 'grabbing'
@@ -546,9 +550,9 @@ export class PlanEditor {
     const selectChainOnClick = prev?.id === wallId && now - prev.time <= 320 && dist(prev, pt) <= 12
     this.lastWallClick = selectChainOnClick ? null : { id: wallId, time: now, x: pt.x, y: pt.y }
 
-    if (this.overlay.selectedWallIds.length > 1 && this.overlay.selectedWallIds.includes(wallId)) {
+    if (this.overlay.editableWallIds.length > 1 && this.overlay.editableWallIds.includes(wallId)) {
       const chain = this.scene.doc
-        ? getCollinearChainGeometry(this.scene.doc, this.overlay.selectedWallIds)
+        ? getCollinearChainGeometry(this.scene.doc, this.overlay.editableWallIds)
         : undefined
       if (chain) {
         this.wallDrag = {

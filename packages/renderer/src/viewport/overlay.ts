@@ -40,11 +40,36 @@ export class OverlayLayer {
   set selectedWallId(id: string | null) {
     this.selectedWallIds = id ? [id] : []
   }
-  selectedOpeningId: string | null = null
+  selectedOpeningIds: string[] = []
+  selectedItemIds: string[] = []
+
+  get editableWallIds(): string[] {
+    return this.selectedOpeningIds.length || this.selectedItemIds.length ? [] : this.selectedWallIds
+  }
+
+  get selectedOpeningId(): string | null {
+    return this.selectedWallIds.length ||
+      this.selectedItemIds.length ||
+      this.selectedOpeningIds.length !== 1
+      ? null
+      : (this.selectedOpeningIds[0] ?? null)
+  }
+  set selectedOpeningId(id: string | null) {
+    this.selectedOpeningIds = id ? [id] : []
+  }
   activeOpeningHandleId: OpeningResizeHandleId | 'height' | null = null
   openingPreview: OpeningPreview | null = null
   private openingOverlay: THREE.Group | null = null
-  selectedItemId: string | null = null
+  get selectedItemId(): string | null {
+    return this.selectedWallIds.length ||
+      this.selectedOpeningIds.length ||
+      this.selectedItemIds.length !== 1
+      ? null
+      : (this.selectedItemIds[0] ?? null)
+  }
+  set selectedItemId(id: string | null) {
+    this.selectedItemIds = id ? [id] : []
+  }
   activeItemHandleId: ItemResizeHandleId | 'vertical' | null = null
   selectedRoomId: string | null = null
   highlightedAddedIds = new Set<string>()
@@ -107,10 +132,8 @@ export class OverlayLayer {
     } else if (cursor) group.position.set(cursor.x, y, cursor.y)
   }
 
-  private drawOpeningOverlay(doc: SceneDocument, palette: ThemePalette, mode: ViewMode): void {
+  private drawOpeningOverlay(op: Opening, palette: ThemePalette, mode: ViewMode): void {
     const preview = this.openingPreview
-    const op = preview?.opening ?? doc.openings.find((o) => o.id === this.selectedOpeningId)
-    if (!op) return
     const group = new THREE.Group()
     this.openingOverlay = group
     this.positionOpeningOverlay(group, op, mode, preview?.cursor)
@@ -444,14 +467,18 @@ export class OverlayLayer {
     if (!doc) return
     const palette = getThemePalette(doc.meta.theme)
     this.drawWallOverlay(this.wallPreview ?? doc, palette, mode)
-    this.drawOpeningOverlay(doc, palette, mode)
+    if (this.openingPreview) this.drawOpeningOverlay(this.openingPreview.opening, palette, mode)
+    else if (this.selectedOpeningIds.length) {
+      const ids = new Set(this.selectedOpeningIds)
+      for (const op of doc.openings) if (ids.has(op.id)) this.drawOpeningOverlay(op, palette, mode)
+    }
     this.drawItemPlacementOverlay(doc, palette, mode)
     this.drawSnapGuides(palette, mode)
     this.drawClearanceRulers(palette, mode)
     this.drawMeasureOverlay(palette)
 
-    if (this.selectedItemId) {
-      const entry = this.items.entries.get(this.selectedItemId)
+    for (const id of this.selectedItemIds) {
+      const entry = this.items.entries.get(id)
       if (entry) {
         const { item } = entry
         const pad = 4

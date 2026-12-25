@@ -127,6 +127,8 @@ flowchart TD
 
 **交互与提交**
 
+工作台用 `setObjectSelection()` 同步墙体、门窗和家具 ID 列表。Shift 点击增减单个对象。2D 从地面或空白处拖动时，`pointer.ts` 发送屏幕矩形供界面预览，松手由 `box-selection.ts` 按墙厚、门窗洞口和旋转后的家具轮廓判断是否完全框入。按住 Shift 起拖时合并去重。混选时仅绘制轮廓，隐藏单对象手柄。工作台通过一次同步 `runBatch()` 删除所选对象，跳过已随墙或宿主删除的对象。
+
 在 2D 选择模式下，依次检查已选家具缩放手柄、已选门窗宽度手柄、已选墙端点、门窗、家具、墙身和房间；在 3D 选择模式下，优先检查已选墙体、门窗与家具的投影高度手柄（`↕`）、已选门窗的左右宽/窗底手柄、已选家具的边/角/挂件缩放手柄以及墙体端点 `A/B` 和已选门窗，未拖动的点击按深度依次拾取家具、门窗、墙体和房间，拖动未选墙体或地面仍触发 3D 环绕视角。点击家具库进入家具放置预览模式（2D/3D 均可使用），实时渲染半透明参数化白描幽灵模型与正面朝向箭头，支持 `R` 旋转 90°、右键或 `Esc` 取消；放置预览、拖动家具与拖动缩放手柄期间复用内核 `snapItemPlacement()` 与 `measureItemClearances()` 提供靠墙/墙角/邻近家具自动吸附、辅助线与四向实时净距标尺（可通过左下角「吸附」按钮或按住 `Shift` 关闭，松手一次提交、`Esc` 还原）。测量模式（`M`）在 2D 平面基于 `snapMeasurePoint()` 吸附内墙角、墙面与家具边角，绘制带正交分量的标尺并输出实时读数。墙体支持单击选中单段、双击选中整条共线墙链及 `Shift+点击` 增减多选，工作台属性栏也提供单段与共线整选切换。门窗缩放复用 `opening-handles.ts` 与 `resolveOpening()` 实时校验，在 2D/3D 拖动左右手柄固定对侧边调宽，在 3D 全高墙拖动顶/底手柄调高与固定窗顶调窗台，冲突或超界时以红框提示不提交。家具缩放统一复用 `item-handles.ts` 投影控制点与 `ItemLayer.previewResize()` 实时预览（落地与靠墙家具固定对边/对角，台面物品居中并限制在宿主台面内，挂件支持左右拉宽与 3D 底边固定顶边调高），松手通过 `onModifyItemCommit` 一次提交并重建精确参数化几何体。3D 垂直调高基于过手柄的竖直平面（窗户本体支持在墙体竖直平面内同时平移与调窗台高度），拖动期间仅更新预览，松手提交一次，Esc 恢复原状。画墙支持连续折线绘制与回到起点/接入已有墙体时自动闭合，画墙与角点拖动均提供 0°/45°/90° 角度吸附（按住 Shift 解除吸附）。以拖动墙身为例，`pointer.ts` 将屏幕坐标投到对应编辑高度平面，`plan-editor.ts` 调用内核的 `previewWallEdit()` 或 `previewWallGroupEdit()`。预览期间保留原场景，只在叠加层绘制受影响的墙段与门窗，并同步尺寸和面积。松开时按最终位置校验，通过后触发 `onWallEditCommit` 或 `onWallGroupEditCommit`。工作台调用 `TraceRoomEngine.modifyWall()` / `modifyWalls()`，再用 `setDocument()` 同步结果。取消或校验失败时清除预览，不写入历史。
 
 **渲染与资源管理**
@@ -188,7 +190,7 @@ flowchart TD
 | 视口交互、回调、尺寸与销毁 | renderer 的 `viewport.ts`、`viewport/{pointer,plan-editor,labels}.ts` | `tests/integration/viewport.test.ts` |
 | 剖切联动与预览资源复用 | renderer 的 `viewport/{scene,overlay}.ts` | `tests/integration/viewport-scene.test.ts` |
 | 墙体材质与资源释放 | renderer 的 `wall-layer.ts` | `tests/integration/wall-layer.test.ts` |
-| 工具状态、复制、分支、自动保存与互斥选择 | Web 的 `use-studio-store.ts`、`lib/storage.ts`、`ProjectsPanel.tsx`、`VariantCompareModal.tsx` | `tests/integration/store/use-studio-store.test.ts`、根目录 `tests/e2e/studio.spec.ts` |
+| 工具状态、复制、分支、自动保存与跨类型选择 | Web 的 `use-studio-store.ts`、`lib/storage.ts`、`ProjectsPanel.tsx`、`VariantCompareModal.tsx` | `tests/integration/store/use-studio-store.test.ts`、根目录 `tests/e2e/studio.spec.ts` |
 | 内置 AI 工具执行与原子事务 | Web 的 `lib/ai-client.ts` | `tests/integration/lib/ai-client.test.ts` |
 | 外部协议与本地桥接 | mcp 的 `server.ts`、`bridge.ts` | `tests/integration/server.test.ts`、`tests/security/bridge.test.ts` |
 

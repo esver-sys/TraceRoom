@@ -21,6 +21,10 @@ export function RightPanel({ onRotatePlacement, onClearMeasurement }: RightPanel
     setRightTab,
     toggleRightSidebar,
     selectedOpeningId,
+    selectedOpeningIds,
+    selectedItemIds,
+    removeSelection,
+    setSelectedItemId,
     selectedWallId,
     selectedWallIds,
     selectedItemId,
@@ -28,6 +32,19 @@ export function RightPanel({ onRotatePlacement, onClearMeasurement }: RightPanel
     setTool,
     measureProjection,
   } = useStudioStore()
+  const count = selectedWallIds.length + selectedItemIds.length + selectedOpeningIds.length
+  const multi = count > 1 && !selectedWallId
+  const linkedCount = multi
+    ? doc.openings.filter(
+        (op) => selectedWallIds.includes(op.wallId) && !selectedOpeningIds.includes(op.id),
+      ).length +
+      doc.items.filter(
+        (item) =>
+          item.host.type === 'item' &&
+          selectedItemIds.includes(item.host.itemId) &&
+          !selectedItemIds.includes(item.id),
+      ).length
+    : 0
   const selectedOpening = doc.openings.find((op) => op.id === selectedOpeningId)
   const selectedItem = doc.items.find((i) => i.id === selectedItemId) ?? null
   const placingItemDef = isItemPlacementTool(tool) ? getCatalogItem(tool.catalogId) : undefined
@@ -78,7 +95,39 @@ export function RightPanel({ onRotatePlacement, onClearMeasurement }: RightPanel
       <div className="flex-1 overflow-y-auto p-3 space-y-3">
         {/* Tab 1: Inspector */}
         {rightTab === 'inspector' &&
-          (selectedWallId ? (
+          (multi ? (
+            <section className="space-y-3 rounded-lg border border-[#B6D5C8] bg-[#EDF6F2] p-3 text-xs text-[#2B6251]">
+              <h3 className="font-semibold">已选中 {count} 个对象</h3>
+              <p>
+                墙体 {selectedWallIds.length} 段 · 门窗 {selectedOpeningIds.length} 个 · 家具{' '}
+                {selectedItemIds.length} 件
+              </p>
+              <p className="text-[11px] leading-relaxed">
+                Shift + 点击增减对象，2D 下按住 Shift 框选可追加。按 Esc 清空选择。
+              </p>
+              {linkedCount > 0 && (
+                <p className="text-[#9A4937]">
+                  删除时还会移除 {linkedCount} 个关联门窗或台面物品。
+                </p>
+              )}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  className="flex-1 rounded border border-[#D4CCB9] bg-white py-1.5"
+                  onClick={() => setSelectedItemId(null)}
+                >
+                  取消选择
+                </button>
+                <button
+                  type="button"
+                  className="flex-1 rounded border border-[#E3B7AC] bg-white py-1.5 text-[#A23C29]"
+                  onClick={removeSelection}
+                >
+                  删除所选
+                </button>
+              </div>
+            </section>
+          ) : selectedWallId ? (
             <WallInspector
               key={`${selectedWallId}:${selectedWallIds.join(',')}`}
               wallId={selectedWallId}
@@ -207,7 +256,8 @@ export function RightPanel({ onRotatePlacement, onClearMeasurement }: RightPanel
               <p className="text-[11px] text-[#8B8377] leading-relaxed">
                 在 2D 平面或 3D
                 白描画布中点击墙体、门窗或家具即可编辑参数：单击选单段墙、双击选整条共线墙、
-                Shift+点击多选墙体；拖动家具自动吸附墙面与邻近家具并显示实时净距（按住 Shift
+                Shift+点击可混选墙体、门窗和家具，2D
+                下从空白处拖动可框选；拖动家具自动吸附墙面与邻近家具并显示实时净距（按住 Shift
                 自由微调），按{' '}
                 <kbd className="rounded border border-[#D4CCB9] bg-[#F4EFE6] px-1">M</kbd>{' '}
                 开启测量标尺，按{' '}

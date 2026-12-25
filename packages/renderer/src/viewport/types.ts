@@ -172,18 +172,33 @@ export interface WallSelectOptions {
   chain?: boolean | undefined
 }
 
+export interface ObjectSelection {
+  selectedWallIds: string[]
+  selectedOpeningIds: string[]
+  selectedItemIds: string[]
+}
+
+export interface SelectionBox {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
 export interface ViewportCallbacks {
+  onSelectionBoxChange?: (box: SelectionBox | null) => void
+  onSelectBox?: (ids: ObjectSelection, additive: boolean) => void
   onSelectWall?: (wallId: string, options?: WallSelectOptions) => void
   onWallSelectionChange?: (selection: WallSelectionProjection | null) => void
   onWallEditCommit?: (input: ModifyWallInput) => void
   onWallGroupEditCommit?: (input: ModifyWallGroupInput) => void
-  onSelectOpening?: (id: string) => void
+  onSelectOpening?: (id: string, toggle?: boolean) => void
   onOpeningSelectionChange?: (selection: OpeningSelectionProjection | null) => void
   onOpeningPreviewChange?: (preview: OpeningPreview | null) => void
   onAddOpeningCommit?: (input: AddOpeningInput) => void
   onMoveOpeningCommit?: (openingId: string, offsetCm: number) => void
   onOpeningEditCommit?: (input: ModifyOpeningInput) => void
-  onSelectItem?: (itemId: string | null) => void
+  onSelectItem?: (itemId: string | null, toggle?: boolean) => void
   onItemSelectionChange?: (selection: ItemSelectionProjection | null) => void
   onSelectRoom?: (roomId: string | null) => void
   onMoveItemCommit?: (itemId: string, x: number, y: number) => void
