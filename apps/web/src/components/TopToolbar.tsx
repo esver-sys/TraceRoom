@@ -7,6 +7,8 @@ import {
   CheckCircle2,
   Download,
   FileCode2,
+  GitBranch,
+  History,
   Image as ImageIcon,
   Layers,
   Redo2,
@@ -17,6 +19,7 @@ import {
   Sun,
   Undo2,
 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { useStudioStore } from '../store/use-studio-store.js'
 
 interface TopToolbarProps {
@@ -29,8 +32,11 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
     engine,
     doc,
     issues,
+    variants,
+    historyTimeline,
     canUndo,
     canRedo,
+    hasUnsavedChanges,
     viewMode,
     wallCutawayMode,
     setViewMode,
@@ -39,9 +45,32 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
     setLeftTab,
     undo,
     redo,
+    jumpHistory,
     saveCurrentProject,
     showToast,
   } = useStudioStore()
+
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const historyWrapRef = useRef<HTMLDivElement | null>(null)
+  const activeVariant = variants.find((v) => v.isActive)
+
+  useEffect(() => {
+    if (!historyOpen) return
+    const onDown = (e: MouseEvent) => {
+      if (historyWrapRef.current && !historyWrapRef.current.contains(e.target as Node)) {
+        setHistoryOpen(false)
+      }
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setHistoryOpen(false)
+    }
+    window.addEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [historyOpen])
 
   const errorCount = issues.filter((i) => i.severity === 'error').length
   const warnCount = issues.filter((i) => i.severity === 'warning').length
@@ -125,6 +154,17 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
           className="w-40 truncate rounded px-1.5 py-0.5 text-xs font-medium text-[#3A352E] bg-transparent hover:bg-[#EFEAE0] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#3D7A68]"
           aria-label="项目名称"
         />
+        {variants.length > 1 && activeVariant && (
+          <button
+            type="button"
+            onClick={() => setLeftTab('projects')}
+            title="管理方案分支"
+            className="hidden sm:inline-flex items-center gap-1 rounded-full border border-[#B6D5C8] bg-[#EDF6F2] px-2 py-0.5 text-[11px] font-medium text-[#2B6251] hover:bg-[#DCEEE6] shrink-0"
+          >
+            <GitBranch className="h-3 w-3" />
+            <span className="max-w-24 truncate">{activeVariant.name}</span>
+          </button>
+        )}
       </div>
 
       {/* Center: Camera, Cutaway, Theme, Sun */}
@@ -232,9 +272,12 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
         </div>
       </div>
 
-      {/* Right: Undo/Redo, Audit Pill, Save & Export */}
+      {/* Right: Undo/Redo + History, Audit Pill, Save & Export */}
       <div className="flex items-center gap-1.5">
-        <div className="flex items-center rounded-md border border-[#D8D0C0] bg-white">
+        <div
+          ref={historyWrapRef}
+          className="relative flex items-center rounded-md border border-[#D8D0C0] bg-white"
+        >
           <button
             type="button"
             disabled={!canUndo}
@@ -249,10 +292,77 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
             disabled={!canRedo}
             onClick={redo}
             title="重做 (Ctrl+Shift+Z)"
-            className="p-1.5 text-[#4C4740] hover:bg-[#F3EEE4] disabled:opacity-35 rounded-r-md border-l border-[#E6DFD1]"
+            className="p-1.5 text-[#4C4740] hover:bg-[#F3EEE4] disabled:opacity-35 border-l border-[#E6DFD1]"
           >
             <Redo2 className="h-3.5 w-3.5" />
           </button>
+          <button
+            type="button"
+            onClick={() => setHistoryOpen((v) => !v)}
+            title="操作历史时间线"
+            aria-label="操作历史"
+            aria-expanded={historyOpen}
+            className={`p-1.5 hover:bg-[#F3EEE4] rounded-r-md border-l border-[#E6DFD1] ${
+              historyOpen ? 'bg-[#EDF6F2] text-[#2B6251]' : 'text-[#4C4740]'
+            }`}
+          >
+            <History className="h-3.5 w-3.5" />
+          </button>
+
+          {historyOpen && (
+            <section
+              aria-label="操作历史列表"
+              className="absolute right-0 top-full mt-1.5 z-40 w-64 max-h-72 overflow-y-auto rounded-lg border border-[#D8D0C0] bg-[#FBF9F4] p-2 shadow-lg space-y-1"
+            >
+              <div className="px-1.5 py-1 text-[11px] font-semibold text-[#2E2B26] border-b border-[#E6DFD1]">
+                操作历史 ({historyTimeline.length})
+              </div>
+              {historyTimeline.length === 0 ? (
+                <div className="px-2 py-3 text-center text-[11px] text-[#8B8377]">暂无历史记录</div>
+              ) : (
+                <>
+                  {historyTimeline
+                    .filter((e) => e.kind === 'redo')
+                    .reverse()
+                    .map((entry) => (
+                      <button
+                        key={`redo-${entry.delta}`}
+                        type="button"
+                        onClick={() => {
+                          jumpHistory(entry.delta)
+                          setHistoryOpen(false)
+                        }}
+                        className="w-full text-left rounded px-2 py-1 text-[11px] text-[#8B8377] hover:bg-[#EFEAE0] flex items-center justify-between gap-2"
+                      >
+                        <span className="truncate">重做：{entry.label}</span>
+                        <span className="shrink-0 font-mono text-[10px]">+{entry.delta}</span>
+                      </button>
+                    ))}
+                  <div className="rounded bg-[#EDF6F2] px-2 py-1 text-[11px] font-medium text-[#2B6251]">
+                    当前状态
+                  </div>
+                  {historyTimeline
+                    .filter((e) => e.kind === 'undo')
+                    .map((entry) => (
+                      <button
+                        key={`undo-${entry.delta}`}
+                        type="button"
+                        onClick={() => {
+                          jumpHistory(entry.delta)
+                          setHistoryOpen(false)
+                        }}
+                        className="w-full text-left rounded px-2 py-1 text-[11px] text-[#3A352E] hover:bg-[#EFEAE0] flex items-center justify-between gap-2"
+                      >
+                        <span className="truncate">{entry.label}</span>
+                        <span className="shrink-0 font-mono text-[10px] text-[#7D756A]">
+                          {entry.delta}
+                        </span>
+                      </button>
+                    ))}
+                </>
+              )}
+            </section>
+          )}
         </div>
 
         {/* Validation pill */}
@@ -285,10 +395,17 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
         <button
           type="button"
           onClick={handleSave}
-          className="flex items-center gap-1 rounded-md border border-[#3D7A68] bg-[#3D7A68] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#326757]"
+          title={hasUnsavedChanges ? '保存方案 (Ctrl+S) · 有未保存修改' : '保存方案 (Ctrl+S)'}
+          className="relative flex items-center gap-1 rounded-md border border-[#3D7A68] bg-[#3D7A68] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#326757]"
         >
           <Save className="h-3.5 w-3.5" />
           保存
+          {hasUnsavedChanges && (
+            <span
+              aria-hidden="true"
+              className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-[#E6A832] ring-2 ring-[#FBF9F4]"
+            />
+          )}
         </button>
 
         <div className="flex items-center rounded-md border border-[#D8D0C0] bg-white">

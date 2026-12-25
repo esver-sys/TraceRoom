@@ -1,5 +1,7 @@
 import {
+  type HistoryTimelineEntry,
   TraceRoomEngine,
+  type VariantSummary,
   createBlankRoomDoc,
   createStarterStudioDoc,
   getCollinearWallIds,
@@ -26,7 +28,7 @@ import type {
   ValidationIssue,
 } from '@traceroom/schema'
 import { create } from 'zustand'
-import type { SavedProjectRecord } from '../lib/storage.js'
+import type { AutosaveDraftRecord, SavedProjectRecord } from '../lib/storage.js'
 
 export type LeftTab = 'catalog' | 'rooms' | 'audit' | 'projects'
 export type RightTab = 'inspector' | 'ai' | 'mcp'
@@ -38,9 +40,16 @@ interface StudioState {
   revision: number
   issues: ValidationIssue[]
   bom: BomSummary
+  variants: VariantSummary[]
+  historyTimeline: HistoryTimelineEntry[]
   canUndo: boolean
   canRedo: boolean
   undoLabel: string | undefined
+
+  hasUnsavedChanges: boolean
+  lastSavedAt: number | null
+  autosavedAt: number | null
+  recoverableDraft: AutosaveDraftRecord | null
 
   viewMode: ViewMode
   wallCutawayMode: WallCutawayMode
@@ -94,21 +103,50 @@ interface StudioState {
   setTheme: (theme: ThemeId) => void
   undo: () => void
   redo: () => void
+  jumpHistory: (delta: number) => void
+
+  // Variants
+  createVariant: (name: string, clearItems?: boolean) => boolean
+  switchVariant: (variantId: string) => void
+  renameVariant: (variantId: string, name: string) => void
+  deleteVariant: (variantId: string) => void
+  mergeVariantRoom: (sourceVariantId: string, roomId: string, includeRoomStyle?: boolean) => boolean
+
+  // Projects & Auto-save
   loadTemplate: (kind: 'studio' | 'blank') => void
+  importProjectDocument: (raw: unknown, fileName: string) => void
   saveCurrentProject: (thumbnail?: string) => Promise<void>
+  saveProjectAsCopy: (newTitle?: string, thumbnail?: string) => Promise<void>
   refreshProjects: () => Promise<void>
   openSavedProject: (record: SavedProjectRecord) => void
+  renameSavedProject: (id: string, newTitle: string) => Promise<void>
+  duplicateSavedProject: (id: string) => Promise<void>
   removeSavedProject: (id: string) => Promise<void>
+  checkRecoverableDraft: () => Promise<void>
+  restoreRecoverableDraft: () => Promise<void>
+  dismissRecoverableDraft: () => Promise<void>
 
   setBridgeUrl: (url: string) => void
   connectBridge: (url?: string) => void
   disconnectBridge: () => void
 }
 
+const AUTOSAVE_FLAG_KEY = 'traceroom:has_autosave_v1'
+const AUTOSAVE_DEBOUNCE_MS = 900
+
 const engine = new TraceRoomEngine(createStarterStudioDoc())
 let bridgeSocket: WebSocket | null = null
 let suppressBridgePush = false
+let suppressAutosave = false
 let toastTimer: ReturnType<typeof setTimeout> | null = null
+let autosaveTimer: ReturnType<typeof setTimeout> | null = null
+
+function cancelPendingAutosave() {
+  if (autosaveTimer !== null) {
+    globalThis.clearTimeout(autosaveTimer)
+    autosaveTimer = null
+  }
+}
 
 export const useStudioStore = create<StudioState>((set, get) => {
   const pushToBridgeIfConnected = (doc: SceneDocument, revision: number, label?: string) => {
@@ -116,6 +154,35 @@ export const useStudioStore = create<StudioState>((set, get) => {
     if (bridgeSocket && bridgeSocket.readyState === WebSocket.OPEN) {
       bridgeSocket.send(JSON.stringify({ type: 'push', revision, doc, label }))
     }
+  }
+
+  const scheduleAutosave = () => {
+    if (typeof indexedDB === 'undefined') return
+    cancelPendingAutosave()
+    autosaveTimer = globalThis.setTimeout(() => {
+      autosaveTimer = null
+      const latestDoc = engine.getDocument()
+      void import('../lib/storage.js')
+        .then(({ saveAutosaveDraft }) => saveAutosaveDraft(latestDoc))
+        .then((saved) => {
+          if (get().hasUnsavedChanges) {
+            set({ autosavedAt: saved.updatedAt })
+          }
+        })
+        .catch(() => {
+          // ignore background autosave failures
+        })
+    }, AUTOSAVE_DEBOUNCE_MS)
+  }
+
+  const clearAutosaveQuietly = () => {
+    cancelPendingAutosave()
+    if (typeof indexedDB === 'undefined') return
+    void import('../lib/storage.js')
+      .then(({ clearAutosaveDraft }) => clearAutosaveDraft())
+      .catch(() => {
+        // ignore
+      })
   }
 
   engine.subscribe((doc, revision, label) => {
@@ -143,6 +210,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
       highlightedAddedIds.length > 0
         ? highlightedAddedIds.filter((id) => itemIds.has(id))
         : highlightedAddedIds
+    const markDirty = !suppressAutosave
     set({
       selectedWallId: nextWallId,
       selectedWallIds: nextWallIds,
@@ -159,10 +227,16 @@ export const useStudioStore = create<StudioState>((set, get) => {
       revision,
       issues: engine.validate(),
       bom: engine.getBom(),
+      variants: engine.listVariants(),
+      historyTimeline: engine.getHistoryTimeline(),
       canUndo: engine.canUndo(),
       canRedo: engine.canRedo(),
       undoLabel: history.undoLabel,
+      ...(markDirty ? { hasUnsavedChanges: true } : {}),
     })
+    if (markDirty) {
+      scheduleAutosave()
+    }
     pushToBridgeIfConnected(doc, revision, label)
   })
 
@@ -172,9 +246,16 @@ export const useStudioStore = create<StudioState>((set, get) => {
     revision: engine.getRevision(),
     issues: engine.validate(),
     bom: engine.getBom(),
+    variants: engine.listVariants(),
+    historyTimeline: engine.getHistoryTimeline(),
     canUndo: false,
     canRedo: false,
     undoLabel: undefined,
+
+    hasUnsavedChanges: false,
+    lastSavedAt: null,
+    autosavedAt: null,
+    recoverableDraft: null,
 
     viewMode: '3d',
     wallCutawayMode: 'auto',
@@ -206,6 +287,8 @@ export const useStudioStore = create<StudioState>((set, get) => {
         revision: engine.getRevision(),
         issues: engine.validate(),
         bom: engine.getBom(),
+        variants: engine.listVariants(),
+        historyTimeline: engine.getHistoryTimeline(),
         canUndo: engine.canUndo(),
         canRedo: engine.canRedo(),
         undoLabel: history.undoLabel,
@@ -321,7 +404,6 @@ export const useStudioStore = create<StudioState>((set, get) => {
       if (host.type === 'item') {
         const target = doc.items.find((i) => i.id === host.itemId)
         const { width, depth } = source.dimensions
-        // Step along the object's own axes so the copy clears the original.
         const fit =
           target &&
           (
@@ -500,9 +582,87 @@ export const useStudioStore = create<StudioState>((set, get) => {
       }
     },
 
+    jumpHistory: (delta) => {
+      const steps = engine.jumpHistory(delta)
+      if (steps > 0) {
+        set({ highlightedAddedIds: [] })
+        get().showToast(delta < 0 ? `已回退 ${steps} 步历史` : `已前进 ${steps} 步历史`)
+      }
+    },
+
+    createVariant: (name, clearItems = false) => {
+      try {
+        const created = engine.createVariant({ name, clearItems })
+        set({
+          selectedItemId: null,
+          selectedOpeningId: null,
+          selectedWallId: null,
+          selectedWallIds: [],
+        })
+        get().showToast(`已新建并切换至分支「${created.name}」`)
+        return true
+      } catch (err) {
+        get().showToast(err instanceof Error ? err.message : '新建方案分支失败')
+        return false
+      }
+    },
+
+    switchVariant: (variantId) => {
+      try {
+        const target = engine.switchVariant({ variantId })
+        set({
+          selectedItemId: null,
+          selectedOpeningId: null,
+          selectedWallId: null,
+          selectedWallIds: [],
+          highlightedAddedIds: [],
+        })
+        get().showToast(`已切换至方案分支「${target.name}」`)
+      } catch (err) {
+        get().showToast(err instanceof Error ? err.message : '切换分支失败')
+      }
+    },
+
+    renameVariant: (variantId, name) => {
+      try {
+        const updated = engine.renameVariant(variantId, name)
+        get().showToast(`已将分支重命名为「${updated.name}」`)
+      } catch (err) {
+        get().showToast(err instanceof Error ? err.message : '重命名分支失败')
+      }
+    },
+
+    deleteVariant: (variantId) => {
+      try {
+        if (engine.deleteVariant(variantId)) {
+          get().showToast('已删除方案分支，可按 Ctrl+Z 撤销')
+        }
+      } catch (err) {
+        get().showToast(err instanceof Error ? err.message : '删除分支失败')
+      }
+    },
+
+    mergeVariantRoom: (sourceVariantId, roomId, includeRoomStyle = true) => {
+      try {
+        const res = engine.mergeVariantRoom({ sourceVariantId, roomId, includeRoomStyle })
+        set({ selectedItemId: null, highlightedAddedIds: [] })
+        get().showToast(`已合并「${res.roomName}」布局（${res.mergedItemCount} 件家具），可撤销`)
+        return true
+      } catch (err) {
+        get().showToast(err instanceof Error ? err.message : '局部合并失败')
+        return false
+      }
+    },
+
     loadTemplate: (kind) => {
       const nextDoc = kind === 'studio' ? createStarterStudioDoc() : createBlankRoomDoc()
-      engine.loadDocument(nextDoc, kind === 'studio' ? '加载 45㎡ 示范户型' : '新建空白房间')
+      suppressAutosave = true
+      try {
+        engine.loadDocument(nextDoc, kind === 'studio' ? '加载 45㎡ 示范户型' : '新建空白房间')
+      } finally {
+        suppressAutosave = false
+      }
+      clearAutosaveQuietly()
       set({
         selectedItemId: null,
         selectedRoomId: null,
@@ -510,17 +670,78 @@ export const useStudioStore = create<StudioState>((set, get) => {
         selectedWallIds: [],
         selectedOpeningId: null,
         highlightedAddedIds: [],
+        hasUnsavedChanges: false,
+        autosavedAt: null,
+        recoverableDraft: null,
       })
       get().showToast(kind === 'studio' ? '已载入 45㎡ 示范户型' : '已新建空白白描房间')
     },
 
+    importProjectDocument: (raw, fileName) => {
+      suppressAutosave = true
+      try {
+        engine.loadDocument(raw, `导入 ${fileName}`)
+      } finally {
+        suppressAutosave = false
+      }
+      clearAutosaveQuietly()
+      set({
+        selectedItemId: null,
+        selectedRoomId: null,
+        selectedWallId: null,
+        selectedWallIds: [],
+        selectedOpeningId: null,
+        highlightedAddedIds: [],
+        hasUnsavedChanges: false,
+        autosavedAt: null,
+        recoverableDraft: null,
+      })
+      get().showToast(`已成功导入「${fileName}」`)
+    },
+
     saveCurrentProject: async (thumbnail) => {
+      cancelPendingAutosave()
       const doc = engine.getDocument()
-      const { saveProjectToDb, listSavedProjects } = await import('../lib/storage.js')
-      await saveProjectToDb(doc, thumbnail)
+      const { saveProjectToDb, listSavedProjects, clearAutosaveDraft } = await import(
+        '../lib/storage.js'
+      )
+      const saved = await saveProjectToDb(doc, thumbnail)
+      await clearAutosaveDraft()
       const list = await listSavedProjects()
-      set({ savedProjects: list })
+      set({
+        savedProjects: list,
+        hasUnsavedChanges: false,
+        lastSavedAt: saved.updatedAt,
+        autosavedAt: null,
+        recoverableDraft: null,
+      })
       get().showToast(`已保存「${doc.meta.title}」到本地 IndexedDB`)
+    },
+
+    saveProjectAsCopy: async (newTitle, thumbnail) => {
+      cancelPendingAutosave()
+      const doc = engine.getDocument()
+      const targetTitle = newTitle?.trim() || `${doc.meta.title} 副本`
+      const { saveProjectAsNewToDb, listSavedProjects, clearAutosaveDraft } = await import(
+        '../lib/storage.js'
+      )
+      const saved = await saveProjectAsNewToDb(doc, targetTitle, thumbnail)
+      await clearAutosaveDraft()
+      suppressAutosave = true
+      try {
+        engine.loadDocument(saved.document, `另存为「${saved.title}」`)
+      } finally {
+        suppressAutosave = false
+      }
+      const list = await listSavedProjects()
+      set({
+        savedProjects: list,
+        hasUnsavedChanges: false,
+        lastSavedAt: saved.updatedAt,
+        autosavedAt: null,
+        recoverableDraft: null,
+      })
+      get().showToast(`已另存为新方案「${saved.title}」`)
     },
 
     refreshProjects: async () => {
@@ -530,7 +751,13 @@ export const useStudioStore = create<StudioState>((set, get) => {
     },
 
     openSavedProject: (record) => {
-      engine.loadDocument(record.document, `打开「${record.title}」`)
+      suppressAutosave = true
+      try {
+        engine.loadDocument(record.document, `打开「${record.title}」`)
+      } finally {
+        suppressAutosave = false
+      }
+      clearAutosaveQuietly()
       set({
         selectedItemId: null,
         selectedRoomId: null,
@@ -538,8 +765,40 @@ export const useStudioStore = create<StudioState>((set, get) => {
         selectedWallIds: [],
         selectedOpeningId: null,
         highlightedAddedIds: [],
+        hasUnsavedChanges: false,
+        lastSavedAt: record.updatedAt,
+        autosavedAt: null,
+        recoverableDraft: null,
       })
       get().showToast(`已打开「${record.title}」`)
+    },
+
+    renameSavedProject: async (id, newTitle) => {
+      const trimmed = newTitle.trim()
+      if (!trimmed) return
+      const { renameSavedProjectInDb, listSavedProjects } = await import('../lib/storage.js')
+      const updated = await renameSavedProjectInDb(id, trimmed)
+      if (!updated) return
+      if (get().doc.meta.id === id && get().doc.meta.title !== trimmed) {
+        suppressAutosave = true
+        try {
+          engine.setTitle(trimmed)
+        } finally {
+          suppressAutosave = false
+        }
+      }
+      const list = await listSavedProjects()
+      set({ savedProjects: list })
+      get().showToast(`已重命名为「${trimmed}」`)
+    },
+
+    duplicateSavedProject: async (id) => {
+      const { duplicateSavedProjectInDb, listSavedProjects } = await import('../lib/storage.js')
+      const copy = await duplicateSavedProjectInDb(id)
+      if (!copy) return
+      const list = await listSavedProjects()
+      set({ savedProjects: list })
+      get().showToast(`已复制方案「${copy.title}」`)
     },
 
     removeSavedProject: async (id) => {
@@ -548,6 +807,58 @@ export const useStudioStore = create<StudioState>((set, get) => {
       const list = await listSavedProjects()
       set({ savedProjects: list })
       get().showToast('已删除本地方案')
+    },
+
+    checkRecoverableDraft: async () => {
+      try {
+        if (
+          typeof indexedDB === 'undefined' ||
+          typeof localStorage === 'undefined' ||
+          localStorage.getItem(AUTOSAVE_FLAG_KEY) !== '1'
+        ) {
+          return
+        }
+      } catch {
+        return
+      }
+      const { loadAutosaveDraft, clearAutosaveDraft } = await import('../lib/storage.js')
+      const draft = await loadAutosaveDraft()
+      if (!draft) {
+        await clearAutosaveDraft()
+        return
+      }
+      set({ recoverableDraft: draft })
+    },
+
+    restoreRecoverableDraft: async () => {
+      const draft = get().recoverableDraft
+      if (!draft) return
+      const { clearAutosaveDraft } = await import('../lib/storage.js')
+      suppressAutosave = true
+      try {
+        engine.loadDocument(draft.document, `恢复草稿「${draft.title}」`)
+      } finally {
+        suppressAutosave = false
+      }
+      await clearAutosaveDraft()
+      set({
+        selectedItemId: null,
+        selectedRoomId: null,
+        selectedWallId: null,
+        selectedWallIds: [],
+        selectedOpeningId: null,
+        highlightedAddedIds: [],
+        recoverableDraft: null,
+        hasUnsavedChanges: true,
+        autosavedAt: null,
+      })
+      get().showToast(`已恢复未保存草稿「${draft.title}」`)
+    },
+
+    dismissRecoverableDraft: async () => {
+      const { clearAutosaveDraft } = await import('../lib/storage.js')
+      await clearAutosaveDraft()
+      set({ recoverableDraft: null })
     },
 
     setBridgeUrl: (bridgeUrl) => set({ bridgeUrl }),
