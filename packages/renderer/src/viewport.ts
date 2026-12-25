@@ -12,12 +12,21 @@ import type {
   WallCutawayMode,
 } from './viewport/types.js'
 
+export {
+  isItemPlacementTool,
+  isOpeningPlacementTool,
+} from './viewport/types.js'
 export type {
+  ClearanceLabelProjection,
   DrawWallPreview,
   InteractionTool,
+  ItemPlacementPreview,
+  ItemPlacementTool,
   ItemResizeHandleId,
   ItemResizeHandleProjection,
   ItemSelectionProjection,
+  MeasureProjection,
+  OpeningPlacementTool,
   OpeningPreview,
   OpeningResizeHandleId,
   OpeningResizeHandleProjection,
@@ -110,7 +119,21 @@ export class TraceRoomViewport {
   }
 
   public setTool(tool: InteractionTool): void {
+    this.pointer.resetPlacementRotation()
+    this.pointer.clearDynamicOverlays()
     this.plan.setTool(tool)
+  }
+
+  public setSnappingEnabled(enabled: boolean): void {
+    this.pointer.setSnappingEnabled(enabled)
+  }
+
+  public rotatePlacementPreview(deltaDeg = 90): boolean {
+    return this.pointer.rotatePlacementPreview(deltaDeg)
+  }
+
+  public clearMeasurement(): void {
+    this.plan.clearMeasurement()
   }
 
   public setSelection(

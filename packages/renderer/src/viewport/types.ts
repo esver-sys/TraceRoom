@@ -6,14 +6,39 @@ import type {
   ModifyWallGroupInput,
   ModifyWallInput,
   Opening,
+  PlaceAtPositionInput,
+  SceneItem,
 } from '@traceroom/schema'
 
 export type ViewMode = '2d' | '3d'
 export type WallCutawayMode = 'auto' | 'half' | 'full'
+
+export interface OpeningPlacementTool {
+  kind?: 'opening' | undefined
+  catalogId: AddOpeningInput['catalogId']
+  wallId?: string | undefined
+}
+
+export interface ItemPlacementTool {
+  kind: 'item'
+  catalogId: string
+  preferredSurfaceHostId?: string | undefined
+}
+
 export type InteractionTool =
   | 'select'
   | 'draw_wall'
-  | { catalogId: AddOpeningInput['catalogId']; wallId?: string }
+  | 'measure'
+  | OpeningPlacementTool
+  | ItemPlacementTool
+
+export function isOpeningPlacementTool(tool: InteractionTool): tool is OpeningPlacementTool {
+  return typeof tool === 'object' && tool.kind !== 'item'
+}
+
+export function isItemPlacementTool(tool: InteractionTool): tool is ItemPlacementTool {
+  return typeof tool === 'object' && tool.kind === 'item'
+}
 
 export interface WallSelectionProjection {
   start?: Vec2 | undefined
@@ -86,6 +111,46 @@ export interface OpeningPreview {
   error: string | null
 }
 
+export interface ItemPlacementPreview {
+  catalogId: string
+  name: string
+  x: number
+  y: number
+  z: number
+  rotationDeg: number
+  dimensions: { width: number; depth: number; height: number }
+  roomId?: string | undefined
+  host: SceneItem['host']
+  snappedWall: boolean
+  snappedCorner: boolean
+  snappedAlign: boolean
+  error: string | null
+  blockingError: boolean
+}
+
+export interface ClearanceLabelProjection {
+  direction: 'front' | 'back' | 'left' | 'right'
+  distanceCm: number
+  targetKind: 'wall' | 'item' | 'surface_edge'
+  tight: boolean
+  screenX: number
+  screenY: number
+}
+
+export interface MeasureProjection {
+  start: Vec2
+  end: Vec2
+  startScreen: Vec2
+  endScreen: Vec2
+  midScreen: Vec2
+  distanceCm: number
+  dxCm: number
+  dyCm: number
+  angleDeg: number
+  locked: boolean
+  snapKind: 'point' | 'edge' | 'angle' | 'none'
+}
+
 export interface RoomLabelProjection {
   roomId: string
   name: string
@@ -123,6 +188,11 @@ export interface ViewportCallbacks {
   onSelectRoom?: (roomId: string | null) => void
   onMoveItemCommit?: (itemId: string, x: number, y: number) => void
   onModifyItemCommit?: (input: ModifyItemInput) => void
+  onPlaceItemCommit?: (input: PlaceAtPositionInput) => void
+  onItemPlacementPreviewChange?: (preview: ItemPlacementPreview | null) => void
+  onClearanceLabelsChange?: (labels: ClearanceLabelProjection[]) => void
+  onMeasureChange?: (measure: MeasureProjection | null) => void
+  onCancelTool?: () => void
   onAddWallCommit?: (x1: number, y1: number, x2: number, y2: number) => boolean | undefined
   onRoomLabelsChange?: (labels: RoomLabelProjection[]) => void
   onDrawPreviewChange?: (preview: DrawWallPreview | null) => void

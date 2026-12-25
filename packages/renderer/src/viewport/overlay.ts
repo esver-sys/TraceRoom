@@ -1,6 +1,8 @@
-import { type ThemePalette, getThemePalette } from '@traceroom/catalog'
+import { type ThemePalette, getCatalogItem, getThemePalette } from '@traceroom/catalog'
 import {
+  type ClearanceRuler,
   EPSILON,
+  type SnapGuideLine,
   type Vec2,
   degToRad,
   dist,
@@ -11,13 +13,15 @@ import type { Opening, SceneDocument } from '@traceroom/schema'
 import * as THREE from 'three'
 import { createWideEdges, createWideLineFromSegments, disposeObject3D } from '../materials.js'
 import { CUTAWAY_HEIGHT, type WallLayer } from '../wall-layer.js'
-import type { ItemLayer } from './item-layer.js'
-import type {
-  InteractionTool,
-  ItemResizeHandleId,
-  OpeningPreview,
-  OpeningResizeHandleId,
-  ViewMode,
+import { type ItemLayer, buildParametricItemGroup } from './item-layer.js'
+import {
+  type InteractionTool,
+  type ItemPlacementPreview,
+  type ItemResizeHandleId,
+  type OpeningPreview,
+  type OpeningResizeHandleId,
+  type ViewMode,
+  isOpeningPlacementTool,
 } from './types.js'
 
 export class OverlayLayer {
@@ -48,6 +52,16 @@ export class OverlayLayer {
   drawWallCurrent: Vec2 | null = null
   drawChainOrigin: Vec2 | null = null
   drawClosing = false
+
+  itemPlacementPreview: ItemPlacementPreview | null = null
+  snapGuides: SnapGuideLine[] = []
+  clearanceRulers: ClearanceRuler[] = []
+  clearanceHeightCm = 0
+  measureStart: Vec2 | null = null
+  measureEnd: Vec2 | null = null
+  measureLocked = false
+  measureSnapPoint: Vec2 | null = null
+  measureSnapKind: 'point' | 'edge' | 'angle' | 'none' = 'none'
 
   constructor(
     private readonly resolution: THREE.Vector2,
@@ -151,6 +165,278 @@ export class OverlayLayer {
     this.group.add(group)
   }
 
+  private drawItemPlacementOverlay(
+    doc: SceneDocument,
+    palette: ThemePalette,
+    mode: ViewMode,
+  ): void {
+    const preview = this.itemPlacementPreview
+    if (!preview) return
+    const def = getCatalogItem(preview.catalogId)
+    if (!def) return
+    const accent = preview.error ? '#C44938' : palette.selectionAccent
+
+    const wrapper = new THREE.Group()
+    const baseY = def.placementType === 'floor_mat' ? 0.4 : preview.z
+    wrapper.position.set(preview.x, baseY, preview.y)
+    wrapper.rotation.y = -degToRad(preview.rotationDeg)
+
+    const ghost = buildParametricItemGroup(
+      def.id,
+      preview.dimensions,
+      def.defaultColors,
+      doc.meta.theme,
+      palette,
+      this.resolution,
+      {
+        opacity: preview.error ? 0.38 : 0.62,
+        overrideEdgeColor: accent,
+        dashed: true,
+      },
+    )
+    wrapper.add(ghost)
+
+    const pad = 3.5
+    const boxH = Math.max(4, preview.dimensions.height + pad)
+    const boxGeom = new THREE.BoxGeometry(
+      preview.dimensions.width + pad * 2,
+      boxH,
+      preview.dimensions.depth + pad * 2,
+    )
+    const outline = createWideEdges(boxGeom, accent, 2.2, this.resolution, true)
+    boxGeom.dispose()
+    outline.position.set(0, boxH / 2, 0)
+    wrapper.add(outline)
+
+    // Front-facing indicator arrow on plan/ground so orientation is clear before dropping
+    const arrowY = mode === '2d' ? preview.dimensions.height + 6 : 2
+    const frontZ = preview.dimensions.depth / 2 + 6
+    const tipZ = frontZ + 12
+    const wing = 6
+    wrapper.add(
+      createWideLineFromSegments(
+        [
+          0,
+          arrowY,
+          frontZ - 4,
+          0,
+          arrowY,
+          tipZ,
+          -wing,
+          arrowY,
+          tipZ - wing,
+          0,
+          arrowY,
+          tipZ,
+          wing,
+          arrowY,
+          tipZ - wing,
+          0,
+          arrowY,
+          tipZ,
+        ],
+        accent,
+        2,
+        this.resolution,
+      ),
+    )
+
+    this.group.add(wrapper)
+  }
+
+  private drawSnapGuides(palette: ThemePalette, mode: ViewMode): void {
+    if (this.snapGuides.length === 0) return
+    const y = mode === '2d' ? 375 : 2.2
+    for (const guide of this.snapGuides) {
+      const color = guide.kind === 'wall' ? palette.diffAdded : palette.selectionAccent
+      const width = guide.kind === 'wall' ? 2.2 : 1.5
+      const dashed = guide.kind !== 'wall'
+      this.group.add(
+        createWideLineFromSegments(
+          [guide.start.x, y, guide.start.y, guide.end.x, y, guide.end.y],
+          color,
+          width,
+          this.resolution,
+          dashed,
+          0.9,
+        ),
+      )
+    }
+  }
+
+  private drawClearanceRulers(palette: ThemePalette, mode: ViewMode): void {
+    if (this.clearanceRulers.length === 0) return
+    const y = mode === '2d' ? 385 : Math.max(2.6, this.clearanceHeightCm + 1.2)
+    const tick = 5.5
+    for (const ruler of this.clearanceRulers) {
+      const dx = ruler.to.x - ruler.from.x
+      const dy = ruler.to.y - ruler.from.y
+      const len = Math.hypot(dx, dy)
+      if (len < 0.5) continue
+      const px = (-dy / len) * tick
+      const py = (dx / len) * tick
+      const color = ruler.tight ? '#C17A1C' : palette.selectionAccent
+      this.group.add(
+        createWideLineFromSegments(
+          [
+            ruler.from.x,
+            y,
+            ruler.from.y,
+            ruler.to.x,
+            y,
+            ruler.to.y,
+            ruler.from.x - px,
+            y,
+            ruler.from.y - py,
+            ruler.from.x + px,
+            y,
+            ruler.from.y + py,
+            ruler.to.x - px,
+            y,
+            ruler.to.y - py,
+            ruler.to.x + px,
+            y,
+            ruler.to.y + py,
+          ],
+          color,
+          1.7,
+          this.resolution,
+          false,
+          0.92,
+        ),
+      )
+    }
+  }
+
+  private drawMeasureOverlay(palette: ThemePalette): void {
+    if (this.tool !== 'measure') return
+    const y = 395
+    const accent = palette.selectionAccent
+
+    if (this.measureSnapPoint && this.measureSnapKind !== 'none') {
+      const p = this.measureSnapPoint
+      const r = this.measureSnapKind === 'point' ? 7 : 5
+      const verts =
+        this.measureSnapKind === 'point'
+          ? [
+              p.x - r,
+              y,
+              p.y - r,
+              p.x + r,
+              y,
+              p.y - r,
+              p.x + r,
+              y,
+              p.y - r,
+              p.x + r,
+              y,
+              p.y + r,
+              p.x + r,
+              y,
+              p.y + r,
+              p.x - r,
+              y,
+              p.y + r,
+              p.x - r,
+              y,
+              p.y + r,
+              p.x - r,
+              y,
+              p.y - r,
+            ]
+          : [p.x - r, y, p.y, p.x + r, y, p.y, p.x, y, p.y - r, p.x, y, p.y + r]
+      this.group.add(createWideLineFromSegments(verts, palette.diffAdded, 2.2, this.resolution))
+    }
+
+    if (!this.measureStart || !this.measureEnd) return
+    const a = this.measureStart
+    const b = this.measureEnd
+    const len = dist(a, b)
+    const cross = 6
+
+    // Endpoint crosshairs
+    this.group.add(
+      createWideLineFromSegments(
+        [
+          a.x - cross,
+          y,
+          a.y,
+          a.x + cross,
+          y,
+          a.y,
+          a.x,
+          y,
+          a.y - cross,
+          a.x,
+          y,
+          a.y + cross,
+          b.x - cross,
+          y,
+          b.y,
+          b.x + cross,
+          y,
+          b.y,
+          b.x,
+          y,
+          b.y - cross,
+          b.x,
+          y,
+          b.y + cross,
+        ],
+        accent,
+        2,
+        this.resolution,
+      ),
+    )
+
+    if (len < 0.5) return
+
+    // Main ruler line + architectural ticks
+    const px = (-(b.y - a.y) / len) * 7
+    const py = ((b.x - a.x) / len) * 7
+    this.group.add(
+      createWideLineFromSegments(
+        [
+          a.x,
+          y,
+          a.y,
+          b.x,
+          y,
+          b.y,
+          a.x - px,
+          y,
+          a.y - py,
+          a.x + px,
+          y,
+          a.y + py,
+          b.x - px,
+          y,
+          b.y - py,
+          b.x + px,
+          y,
+          b.y + py,
+        ],
+        accent,
+        2.5,
+        this.resolution,
+      ),
+    )
+
+    // Orthogonal ΔX / ΔY dashed legs when measuring diagonally
+    if (Math.abs(b.x - a.x) >= 5 && Math.abs(b.y - a.y) >= 5) {
+      this.group.add(
+        createWideLineFromSegments(
+          [a.x, y - 1, a.y, b.x, y - 1, a.y, b.x, y - 1, a.y, b.x, y - 1, b.y],
+          accent,
+          1.3,
+          this.resolution,
+          true,
+          0.65,
+        ),
+      )
+    }
+  }
+
   rebuild(doc: SceneDocument | null, mode: ViewMode): void {
     disposeObject3D(this.group)
     this.group.clear()
@@ -159,6 +445,11 @@ export class OverlayLayer {
     const palette = getThemePalette(doc.meta.theme)
     this.drawWallOverlay(this.wallPreview ?? doc, palette, mode)
     this.drawOpeningOverlay(doc, palette, mode)
+    this.drawItemPlacementOverlay(doc, palette, mode)
+    this.drawSnapGuides(palette, mode)
+    this.drawClearanceRulers(palette, mode)
+    this.drawMeasureOverlay(palette)
+
     if (this.selectedItemId) {
       const entry = this.items.entries.get(this.selectedItemId)
       if (entry) {
@@ -292,12 +583,11 @@ export class OverlayLayer {
   }
 
   private drawWallOverlay(doc: SceneDocument, palette: ThemePalette, mode: ViewMode): void {
-    const selectedSet =
-      typeof this.tool === 'object'
-        ? this.tool.wallId
-          ? new Set([this.tool.wallId])
-          : new Set<string>()
-        : new Set(this.selectedWallIds)
+    const selectedSet = isOpeningPlacementTool(this.tool)
+      ? this.tool.wallId
+        ? new Set([this.tool.wallId])
+        : new Set<string>()
+      : new Set(this.selectedWallIds)
     if (selectedSet.size === 0) return
     // Keep the original plan visible for reference. Preview only affected edges
     // and their opening symbols instead of rebuilding the full 3D scene per event.

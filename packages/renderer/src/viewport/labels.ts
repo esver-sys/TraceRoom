@@ -1,6 +1,7 @@
 import { getCatalogItem } from '@traceroom/catalog'
 import {
   type Vec2,
+  dist,
   getCollinearChainGeometry,
   getRoomPolygon,
   getWallGeometry,
@@ -9,11 +10,12 @@ import {
   quantize,
 } from '@traceroom/core'
 import * as THREE from 'three'
+import { normalizeWallAngleDeg } from '../plan-interaction.js'
 import type { ViewportCamera } from './camera.js'
 import { computeItemResizeHandles } from './item-handles.js'
 import { computeOpeningResizeHandles } from './opening-handles.js'
 import type { ViewportScene } from './scene.js'
-import type { RoomLabelProjection, ViewportCallbacks } from './types.js'
+import type { ClearanceLabelProjection, RoomLabelProjection, ViewportCallbacks } from './types.js'
 
 export class ViewportLabels {
   constructor(
@@ -27,6 +29,8 @@ export class ViewportLabels {
     this.emitWallSelection()
     this.emitOpeningSelection()
     this.emitItemSelection()
+    this.emitClearanceLabels()
+    this.emitMeasureProjection()
     const doc = this.scene.overlay.wallPreview ?? this.scene.doc
     if (!doc || !this.callbacks.onRoomLabelsChange) return
     const width = this.resolution.x
@@ -49,6 +53,69 @@ export class ViewportLabels {
       })
     }
     this.callbacks.onRoomLabelsChange(labels)
+  }
+
+  emitClearanceLabels(): void {
+    if (!this.callbacks.onClearanceLabelsChange) return
+    const rulers = this.scene.overlay.clearanceRulers
+    if (rulers.length === 0) {
+      this.callbacks.onClearanceLabelsChange([])
+      return
+    }
+    this.camera.active.updateMatrixWorld()
+    const y = this.camera.mode === '2d' ? 6 : Math.max(4, this.scene.overlay.clearanceHeightCm + 2)
+    const width = this.resolution.x
+    const height = this.resolution.y
+    const labels: ClearanceLabelProjection[] = []
+    for (const ruler of rulers) {
+      const mx = (ruler.from.x + ruler.to.x) / 2
+      const my = (ruler.from.y + ruler.to.y) / 2
+      const v = new THREE.Vector3(mx, y, my).project(this.camera.active)
+      if (v.z > 1) continue
+      labels.push({
+        direction: ruler.direction,
+        distanceCm: ruler.distanceCm,
+        targetKind: ruler.targetKind,
+        tight: ruler.tight,
+        screenX: ((v.x + 1) / 2) * width,
+        screenY: ((-v.y + 1) / 2) * height,
+      })
+    }
+    this.callbacks.onClearanceLabelsChange(labels)
+  }
+
+  emitMeasureProjection(): void {
+    if (!this.callbacks.onMeasureChange) return
+    const start = this.scene.overlay.measureStart
+    const end = this.scene.overlay.measureEnd
+    if (this.scene.overlay.tool !== 'measure' || !start || !end) {
+      this.callbacks.onMeasureChange(null)
+      return
+    }
+    this.camera.active.updateMatrixWorld()
+    const project = (pt: Vec2) => {
+      const v = new THREE.Vector3(pt.x, 6, pt.y).project(this.camera.active)
+      return {
+        x: ((v.x + 1) * this.resolution.x) / 2,
+        y: ((1 - v.y) * this.resolution.y) / 2,
+      }
+    }
+    const mid: Vec2 = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 }
+    const dx = end.x - start.x
+    const dy = end.y - start.y
+    this.callbacks.onMeasureChange({
+      start,
+      end,
+      startScreen: project(start),
+      endScreen: project(end),
+      midScreen: project(mid),
+      distanceCm: quantize(dist(start, end), 0.5),
+      dxCm: quantize(Math.abs(dx), 0.5),
+      dyCm: quantize(Math.abs(dy), 0.5),
+      angleDeg: normalizeWallAngleDeg(dx, dy),
+      locked: this.scene.overlay.measureLocked,
+      snapKind: this.scene.overlay.measureSnapKind,
+    })
   }
 
   emitWallSelection(): void {
