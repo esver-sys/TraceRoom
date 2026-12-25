@@ -3,7 +3,7 @@ import { TraceRoomEngine } from './engine.js'
 
 /**
  * Starter 45㎡ architectural studio (起居室 + 独立卧室), pre-laid out using semantic commands
- * so it validates cleanly out of the box.
+ * with no blocking errors. Catalog clearance suggestions remain visible for review.
  */
 export function createStarterStudioDoc(): SceneDocument {
   const engine = new TraceRoomEngine()
