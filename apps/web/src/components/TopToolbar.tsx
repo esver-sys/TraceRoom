@@ -4,8 +4,10 @@ import type { ThemeId, Unit } from '@traceroom/schema'
 import {
   AlertTriangle,
   Box,
+  Boxes,
   CheckCircle2,
   Download,
+  Feather,
   FileCode2,
   FileSpreadsheet,
   GitBranch,
@@ -40,11 +42,14 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
     canRedo,
     hasUnsavedChanges,
     viewMode,
+    projectionMode,
     wallCutawayMode,
     setViewMode,
+    setProjectionMode,
     setWallCutawayMode,
     setTheme,
     setUnit,
+    setSketchyMode,
     setPrintPreviewOpen,
     setLeftTab,
     undo,
@@ -208,6 +213,30 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
           </button>
         </div>
 
+        {/* 3D Perspective / 2.5D Isometric Projection Toggle */}
+        {viewMode === '3d' && (
+          <button
+            type="button"
+            aria-pressed={projectionMode === 'isometric'}
+            onClick={() =>
+              setProjectionMode(projectionMode === 'isometric' ? 'perspective' : 'isometric')
+            }
+            title={
+              projectionMode === 'isometric'
+                ? '当前：2.5D 正交轴测（无透视畸变），点击切回 3D 透视'
+                : '当前：3D 透视，点击切换为 2.5D 正交轴测投影'
+            }
+            className={`flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition ${
+              projectionMode === 'isometric'
+                ? 'border-[#3D7A68] bg-[#EDF6F2] text-[#2B6251] font-medium'
+                : 'border-[#D8D0C0] bg-white text-[#4C4740] hover:bg-[#F3EEE4]'
+            }`}
+          >
+            <Boxes className="h-3.5 w-3.5" />
+            <span>{projectionMode === 'isometric' ? '正交轴测' : '轴测'}</span>
+          </button>
+        )}
+
         {/* 90deg Rotate */}
         <div className="flex items-center rounded-md border border-[#D8D0C0] bg-white">
           <button
@@ -269,6 +298,22 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
           <option value="cm">cm</option>
           <option value="m">m</option>
         </select>
+
+        {/* Sketchy Mode Toggle */}
+        <button
+          type="button"
+          aria-pressed={doc.meta.sketchyMode}
+          onClick={() => setSketchyMode(!doc.meta.sketchyMode)}
+          title="开关手绘笔触感（Sketchy Mode，同步作用于 2D/3D 画布与 SVG 导出）"
+          className={`flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition ${
+            doc.meta.sketchyMode
+              ? 'border-[#3D7A68] bg-[#EDF6F2] text-[#2B6251] font-medium'
+              : 'border-[#D8D0C0] bg-white text-[#4C4740] hover:bg-[#F3EEE4]'
+          }`}
+        >
+          <Feather className="h-3.5 w-3.5" />
+          <span>手绘</span>
+        </button>
 
         {/* Sun Patch */}
         <div className="hidden lg:flex items-center gap-1.5 rounded-md border border-[#D8D0C0] bg-white px-2 py-1 text-xs text-[#4C4740]">

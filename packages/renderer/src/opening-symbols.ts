@@ -18,6 +18,7 @@ export class OpeningSymbols {
     wallThickness: number,
     palette: ThemePalette,
     bayOutSign: 1 | -1 = -1,
+    sketchy = false,
   ): void {
     const def = getCatalogItem(op.catalogId)
     if (!def) return
@@ -45,6 +46,8 @@ export class OpeningSymbols {
         part.edgeLevel === 'primary' ? palette.primaryLine : palette.detailLine,
         part.edgeLevel === 'primary' ? 1.3 : 0.9,
         this.resolution,
+        false,
+        sketchy,
       )
       edges.position.copy(mesh.position)
       opGroup.add(mesh, edges)
@@ -75,7 +78,7 @@ export class OpeningSymbols {
         const mesh = new THREE.Mesh(geom, createThreeToneMaterial(color, 1))
         mesh.position.set(x, y, z)
         mesh.userData.openingId = op.id
-        const edges = createWideEdges(geom, edgeColor, lineW, this.resolution)
+        const edges = createWideEdges(geom, edgeColor, lineW, this.resolution, false, sketchy)
         edges.position.copy(mesh.position)
         opGroup.add(mesh, edges)
       }
@@ -210,6 +213,7 @@ export class OpeningSymbols {
     wallThickness: number,
     palette: ThemePalette,
     bayOutSign: 1 | -1 = -1,
+    sketchy = false,
   ): void {
     const halfT = wallThickness / 2
     const s = op.offsetCm - op.width / 2
@@ -254,7 +258,15 @@ export class OpeningSymbols {
         innerZ,
       ]
       wallLocalGroup.add(
-        createWideLineFromSegments(verts, palette.wallCutawayLine, 1.35, this.resolution),
+        createWideLineFromSegments(
+          verts,
+          palette.wallCutawayLine,
+          1.35,
+          this.resolution,
+          false,
+          1,
+          sketchy,
+        ),
       )
       return
     }
@@ -293,7 +305,15 @@ export class OpeningSymbols {
         2,
       ]
       wallLocalGroup.add(
-        createWideLineFromSegments(verts, palette.wallCutawayLine, 1.3, this.resolution),
+        createWideLineFromSegments(
+          verts,
+          palette.wallCutawayLine,
+          1.3,
+          this.resolution,
+          false,
+          1,
+          sketchy,
+        ),
       )
       return
     }
@@ -311,6 +331,7 @@ export class OpeningSymbols {
     wallThickness: number,
     palette: ThemePalette,
     bayOutSign: 1 | -1 = -1,
+    sketchy = false,
   ): void {
     const halfT = wallThickness / 2
     const s = op.offsetCm - op.width / 2
@@ -357,7 +378,15 @@ export class OpeningSymbols {
         innerZ,
       ]
       wallLocalGroup.add(
-        createWideLineFromSegments(outlineVerts, palette.structuralLine, 1.6, this.resolution),
+        createWideLineFromSegments(
+          outlineVerts,
+          palette.structuralLine,
+          1.6,
+          this.resolution,
+          false,
+          1,
+          sketchy,
+        ),
       )
 
       const glassVerts = [
@@ -381,7 +410,15 @@ export class OpeningSymbols {
         wallOutZ,
       ]
       wallLocalGroup.add(
-        createWideLineFromSegments(glassVerts, palette.primaryLine, 1.35, this.resolution),
+        createWideLineFromSegments(
+          glassVerts,
+          palette.primaryLine,
+          1.35,
+          this.resolution,
+          false,
+          1,
+          sketchy,
+        ),
       )
       return
     }
@@ -394,7 +431,15 @@ export class OpeningSymbols {
 
       const sillEdges = [s, yTop, -halfT, e, yTop, -halfT, s, yTop, halfT, e, yTop, halfT]
       wallLocalGroup.add(
-        createWideLineFromSegments(sillEdges, palette.detailLine, 1.1, this.resolution),
+        createWideLineFromSegments(
+          sillEdges,
+          palette.detailLine,
+          1.1,
+          this.resolution,
+          false,
+          1,
+          sketchy,
+        ),
       )
 
       const glassOffset = op.catalogId === 'window_floor' ? 3.2 : 2.2
@@ -418,6 +463,9 @@ export class OpeningSymbols {
           palette.structuralLine,
           op.catalogId === 'window_floor' ? 1.8 : 1.4,
           this.resolution,
+          false,
+          1,
+          sketchy,
         ),
       )
       return

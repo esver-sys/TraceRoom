@@ -76,4 +76,34 @@ describe('Viewport camera', () => {
     expect(position.x).toBeCloseTo(250 - 50 * cm)
     expect(position.z).toBeCloseTo(200.01 - 20 * cm * 1.15)
   })
+
+  it('switches cleanly between 3D perspective and 2.5D orthographic isometric projection', () => {
+    const camera = fittedCamera()
+    expect(camera.projection).toBe('perspective')
+    expect(camera.active).toBeInstanceOf(PerspectiveCamera)
+
+    camera.setProjectionMode('isometric')
+    camera.update(true)
+    const iso = camera.active
+    if (!(iso instanceof OrthographicCamera)) throw new Error('expected an isometric ortho camera')
+    expect(iso.position.distanceTo(new Vector3(250, 40, 200))).toBeGreaterThanOrEqual(3200)
+    // Apparent visible vertical span matches the perspective frustum at orbitDistance=740
+    const expectedVisibleH = 2 * 740 * Math.tan((21 * Math.PI) / 180)
+    expect((iso.top - iso.bottom) / iso.zoom).toBeCloseTo(expectedVisibleH, 1)
+
+    const zoomBefore = iso.zoom
+    camera.zoomBy(1.5)
+    camera.update(true)
+    expect(iso.zoom).toBeCloseTo(zoomBefore * 1.5, 2)
+
+    camera.rotateQuarter(1)
+    camera.update(true)
+    expect(
+      (Math.atan2(iso.position.x - target.x, iso.position.z - target.z) * 180) / Math.PI,
+    ).toBeCloseTo(125, 1)
+
+    camera.setProjectionMode('perspective')
+    camera.update(true)
+    expect(camera.active).toBeInstanceOf(PerspectiveCamera)
+  })
 })

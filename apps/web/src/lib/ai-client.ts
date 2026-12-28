@@ -18,6 +18,7 @@ import {
   RemoveOpeningInputSchema,
   RemoveWallInputSchema,
   RoomRoleSchema,
+  SetSketchyModeInputSchema,
   SetUnitInputSchema,
   SwitchVariantInputSchema,
   ThemeIdSchema,
@@ -302,6 +303,20 @@ const TOOL_DECLARATIONS = [
         required: ['unit'],
         properties: {
           unit: { type: 'string', enum: ['mm', 'cm', 'm'] },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'set_sketchy_mode',
+      description: '开关全局手绘笔触模式（Sketchy Mode）。',
+      parameters: {
+        type: 'object',
+        required: ['enabled'],
+        properties: {
+          enabled: { type: 'boolean' },
         },
       },
     },
@@ -617,6 +632,14 @@ function executeLocalTool(
         const { unit } = SetUnitInputSchema.parse(args)
         engine.setUnit(unit)
         return { output: { unit }, summary: `已切换单位制 ${unit}` }
+      }
+      case 'set_sketchy_mode': {
+        const { enabled } = SetSketchyModeInputSchema.parse(args)
+        engine.setSketchyMode(enabled)
+        return {
+          output: { sketchyMode: enabled },
+          summary: enabled ? '已开启手绘笔触模式' : '已关闭手绘笔触模式',
+        }
       }
       case 'create_rect_room': {
         const res = engine.createRectRoom(CreateRectRoomInputSchema.parse(args))

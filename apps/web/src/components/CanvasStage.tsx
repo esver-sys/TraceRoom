@@ -66,6 +66,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
   const {
     doc,
     viewMode,
+    projectionMode,
     wallCutawayMode,
     tool,
     snappingEnabled,
@@ -249,6 +250,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
     })
     viewportRef.current = vp
     vp.setSnappingEnabled(useStudioStore.getState().snappingEnabled)
+    vp.setProjectionMode(useStudioStore.getState().projectionMode)
     vp.setUnderlay(useStudioStore.getState().underlay)
     vp.setDocument(useStudioStore.getState().doc, true)
     return () => {
@@ -266,6 +268,10 @@ export function CanvasStage({ ref }: CanvasStageProps) {
   useEffect(() => {
     viewportRef.current?.setViewMode(viewMode)
   }, [viewMode])
+
+  useEffect(() => {
+    viewportRef.current?.setProjectionMode(projectionMode)
+  }, [projectionMode])
 
   useEffect(() => {
     viewportRef.current?.setWallCutawayMode(wallCutawayMode)

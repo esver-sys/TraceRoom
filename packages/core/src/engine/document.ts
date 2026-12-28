@@ -23,6 +23,7 @@ export function createEmptyDocument(title = '未命名方案'): SceneDocument {
       defaultWallHeight: 280,
       sunTime: 10.5,
       showSunPatch: true,
+      sketchyMode: false,
     },
     floorplan: { corners: [], walls: [], rooms: [] },
     openings: [],
@@ -95,6 +96,17 @@ export function setUnit(doc: SceneDocument, rawUnit: Unit): CommandResult<void> 
   const next = structuredClone(doc)
   next.meta.unit = unit
   return { next, label: `切换单位制为 ${unit}`, value: undefined }
+}
+
+export function setSketchyMode(doc: SceneDocument, enabled: boolean): CommandResult<void> {
+  if (doc.meta.sketchyMode === enabled) return { value: undefined }
+  const next = structuredClone(doc)
+  next.meta.sketchyMode = enabled
+  return {
+    next,
+    label: enabled ? '开启手绘笔触模式' : '关闭手绘笔触模式',
+    value: undefined,
+  }
 }
 
 export function withSunSettings(

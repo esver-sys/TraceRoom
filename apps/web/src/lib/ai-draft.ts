@@ -62,6 +62,7 @@ export function startAiDraft(engine: TraceRoomEngine, label: string) {
     }
     if (before.meta.theme !== doc.meta.theme) changes.push('切换纸张主题')
     if (before.meta.unit !== doc.meta.unit) changes.push('切换长度单位')
+    if (before.meta.sketchyMode !== doc.meta.sketchyMode) changes.push('切换手绘笔触模式')
     if (JSON.stringify(before.floorplan) !== JSON.stringify(doc.floorplan))
       changes.push('调整房间或墙体')
     if (JSON.stringify(before.openings) !== JSON.stringify(doc.openings)) changes.push('调整门窗')

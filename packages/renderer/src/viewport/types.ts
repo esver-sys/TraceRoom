@@ -13,6 +13,7 @@ import type {
 } from '@traceroom/schema'
 
 export type ViewMode = '2d' | '3d'
+export type ProjectionMode = 'perspective' | 'isometric'
 export type WallCutawayMode = 'auto' | 'half' | 'full'
 
 export interface OpeningPlacementTool {

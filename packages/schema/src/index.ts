@@ -173,6 +173,7 @@ export const SceneMetaSchema = z.object({
   defaultWallHeight: z.number().positive().default(280),
   sunTime: z.number().min(6).max(19).default(10.5),
   showSunPatch: z.boolean().default(true),
+  sketchyMode: z.boolean().default(false),
 })
 export type SceneMeta = z.infer<typeof SceneMetaSchema>
 
@@ -515,6 +516,11 @@ export const SetUnitInputSchema = z.object({
   unit: UnitSchema,
 })
 export type SetUnitInput = z.input<typeof SetUnitInputSchema>
+
+export const SetSketchyModeInputSchema = z.object({
+  enabled: z.boolean(),
+})
+export type SetSketchyModeInput = z.input<typeof SetSketchyModeInputSchema>
 
 export const CreateVariantInputSchema = z.object({
   name: z.string().min(1),

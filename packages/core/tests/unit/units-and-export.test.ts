@@ -128,4 +128,21 @@ describe('Architectural SVG blueprint and BOM exports', () => {
     expect(md).toContain('长度单位**：mm')
     expect(md).toContain('window_bay')
   })
+
+  it('toggles sketchy mode via TraceRoomEngine with undo/redo and deterministic SVG strokes', () => {
+    const engine = new TraceRoomEngine(createStarterStudioDoc())
+    expect(engine.getDocument().meta.sketchyMode).toBe(false)
+    expect(engine.toSvg()).not.toContain('data-sketchy="true"')
+
+    engine.setSketchyMode(true)
+    expect(engine.getDocument().meta.sketchyMode).toBe(true)
+    const sketchySvgA = engine.toSvg()
+    const sketchySvgB = engine.toSvg()
+    expect(sketchySvgA).toContain('data-sketchy="true"')
+    expect(sketchySvgA).toContain('<polyline ')
+    expect(sketchySvgA).toBe(sketchySvgB)
+
+    expect(engine.undo()).toBe(true)
+    expect(engine.getDocument().meta.sketchyMode).toBe(false)
+  })
 })

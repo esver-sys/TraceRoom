@@ -70,6 +70,7 @@ export class WallLayer {
     this.corners.length = 0
     const joints = computeWallJoints(doc)
     this.trims = joints.wallTrims
+    const sketchy = Boolean(doc.meta.sketchyMode)
 
     // 1. Watertight Corner Joint Core Prisms
     for (const cj of joints.cornerJoints) {
@@ -123,7 +124,17 @@ export class WallLayer {
         }
 
         if (edgeVerts.length > 0) {
-          target.add(createWideLineFromSegments(edgeVerts, edgeColor, lw, this.resolution))
+          target.add(
+            createWideLineFromSegments(
+              edgeVerts,
+              edgeColor,
+              lw,
+              this.resolution,
+              false,
+              1,
+              sketchy,
+            ),
+          )
         }
       }
 
@@ -212,6 +223,7 @@ export class WallLayer {
               this.resolution,
               true,
               opacity,
+              sketchy,
             ),
           )
         }
@@ -417,11 +429,21 @@ export class WallLayer {
           palette.structuralLine,
           structLineW,
           this.resolution,
+          false,
+          1,
+          sketchy,
         ),
       )
 
       for (const op of wallOpenings) {
-        this.symbols.add3DOpeningGeometry(fullGroup, op, wall.thickness, palette, bayOutSign)
+        this.symbols.add3DOpeningGeometry(
+          fullGroup,
+          op,
+          wall.thickness,
+          palette,
+          bayOutSign,
+          sketchy,
+        )
       }
 
       // Compute solid spans (wall intervals excluding door & window openings)
@@ -516,11 +538,26 @@ export class WallLayer {
           )
         }
         cutawayGroup.add(
-          createWideLineFromSegments(cutVerts, palette.wallCutawayLine, 1.5, this.resolution),
+          createWideLineFromSegments(
+            cutVerts,
+            palette.wallCutawayLine,
+            1.5,
+            this.resolution,
+            false,
+            1,
+            sketchy,
+          ),
         )
       }
       for (const op of wallOpenings) {
-        this.symbols.addCutawayOpeningSymbol(cutawayGroup, op, wall.thickness, palette, bayOutSign)
+        this.symbols.addCutawayOpeningSymbol(
+          cutawayGroup,
+          op,
+          wall.thickness,
+          palette,
+          bayOutSign,
+          sketchy,
+        )
       }
 
       // --- Layer C: Architectural 2D Blueprint Plan Layer ---
@@ -552,11 +589,26 @@ export class WallLayer {
           planVerts.push(e, planLineY, -halfT, e, planLineY, halfT)
         }
         plan2dGroup.add(
-          createWideLineFromSegments(planVerts, palette.structuralLine, 2.2, this.resolution),
+          createWideLineFromSegments(
+            planVerts,
+            palette.structuralLine,
+            2.2,
+            this.resolution,
+            false,
+            1,
+            sketchy,
+          ),
         )
       }
       for (const op of wallOpenings) {
-        this.symbols.addPlan2DOpeningSymbol(plan2dGroup, op, wall.thickness, palette, bayOutSign)
+        this.symbols.addPlan2DOpeningSymbol(
+          plan2dGroup,
+          op,
+          wall.thickness,
+          palette,
+          bayOutSign,
+          sketchy,
+        )
       }
 
       this.group.add(fullGroup, cutawayGroup, plan2dGroup)

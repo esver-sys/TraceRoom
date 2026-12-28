@@ -44,6 +44,80 @@ function q(n: number): number {
   return quantize(n, 0.1)
 }
 
+function hashSketchy2D(seed: number, step: number): number {
+  const x = Math.sin(seed * 12.9898 + step * 78.233) * 43758.5453
+  return (x - Math.floor(x)) * 2 - 1
+}
+
+function buildSketchySegmentPoints(a: Vec2, b: Vec2): Vec2[] {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const len = Math.hypot(dx, dy)
+  if (len < 10) return [a, b]
+  const flip = a.x > b.x || (Math.abs(a.x - b.x) < 1e-4 && a.y > b.y)
+  const p0 = flip ? b : a
+  const p1 = flip ? a : b
+  const seed =
+    Math.round(p0.x * 10) * 0.37 +
+    Math.round(p0.y * 10) * 0.73 +
+    Math.round(p1.x * 10) * 1.13 +
+    Math.round(p1.y * 10) * 1.91
+  const steps = Math.min(14, Math.max(2, Math.round(len / 30)))
+  const amp = Math.min(1.25, len * 0.012)
+  const nx = -(p1.y - p0.y) / len
+  const ny = (p1.x - p0.x) / len
+  const pts: Vec2[] = [p0]
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps
+    const jitter = hashSketchy2D(seed, i) * Math.sin(Math.PI * t) * amp
+    pts.push({
+      x: p0.x + (p1.x - p0.x) * t + nx * jitter,
+      y: p0.y + (p1.y - p0.y) * t + ny * jitter,
+    })
+  }
+  pts.push(p1)
+  return flip ? pts.reverse() : pts
+}
+
+function renderStrokeLineSvg(
+  a: Vec2,
+  b: Vec2,
+  stroke: string,
+  strokeWidth: string | number,
+  sketchy: boolean,
+  dashAttr = '',
+): string {
+  if (!sketchy) {
+    return `<line x1="${q(a.x)}" y1="${q(a.y)}" x2="${q(b.x)}" y2="${q(b.y)}" stroke="${stroke}" stroke-width="${strokeWidth}"${dashAttr} />`
+  }
+  const pts = buildSketchySegmentPoints(a, b)
+  const ptStr = pts.map((p) => `${q(p.x)},${q(p.y)}`).join(' ')
+  return `<polyline points="${ptStr}" fill="none" stroke="${stroke}" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round"${dashAttr} />`
+}
+
+function renderSketchyPolygonOutlineSvg(
+  corners: readonly Vec2[],
+  stroke: string,
+  strokeWidth: string | number,
+  dashAttr = '',
+): string {
+  const cmds: string[] = []
+  for (let i = 0; i < corners.length; i++) {
+    const a = corners[i]
+    const b = corners[(i + 1) % corners.length]
+    if (!a || !b) continue
+    const pts = buildSketchySegmentPoints(a, b)
+    for (let j = 0; j < pts.length; j++) {
+      const p = pts[j]
+      if (!p) continue
+      if (i === 0 && j === 0) cmds.push(`M ${q(p.x)} ${q(p.y)}`)
+      else if (j > 0) cmds.push(`L ${q(p.x)} ${q(p.y)}`)
+    }
+  }
+  cmds.push('Z')
+  return `<path d="${cmds.join(' ')}" fill="none" stroke="${stroke}" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round"${dashAttr} />`
+}
+
 function resolveSvgPartFill(
   item: SceneItem,
   slot: GeometryPart['colorSlot'],
@@ -63,6 +137,7 @@ function renderParametricItemSvg(
   item: SceneItem,
   theme: SceneDocument['meta']['theme'],
   palette: ThemePalette,
+  sketchy: boolean,
 ): string {
   const def = getCatalogItem(item.catalogId)
   const rawParts: GeometryPart[] = def
@@ -138,9 +213,16 @@ function renderParametricItemSvg(
     )
     const corners = getOrientedBoxCorners(wc, effW, effD, totalRot)
     const pointStr = corners.map((p) => `${q(p.x)},${q(p.y)}`).join(' ')
-    lines.push(
-      `<polygon points="${pointStr}" fill="${fill}" fill-opacity="${fillOpacity}" stroke="${stroke}" stroke-width="${strokeWidth}"${dashAttr} />`,
-    )
+    if (sketchy) {
+      lines.push(
+        `<polygon points="${pointStr}" fill="${fill}" fill-opacity="${fillOpacity}" stroke="none" />`,
+      )
+      lines.push(renderSketchyPolygonOutlineSvg(corners, stroke, strokeWidth, dashAttr))
+    } else {
+      lines.push(
+        `<polygon points="${pointStr}" fill="${fill}" fill-opacity="${fillOpacity}" stroke="${stroke}" stroke-width="${strokeWidth}"${dashAttr} />`,
+      )
+    }
   }
 
   const maxFootprint = Math.max(item.dimensions.width, item.dimensions.depth)
@@ -291,6 +373,7 @@ export function exportSceneToSvg(doc: SceneDocument, options?: number | SvgExpor
     typeof options === 'number' ? { preset: 'compact', padding: options } : (options ?? {})
   const preset = resolved.preset ?? 'blueprint'
   const unit = resolved.unit ?? doc.meta.unit
+  const sketchy = Boolean(doc.meta.sketchyMode)
   const palette = getThemePalette(doc.meta.theme)
 
   const boundPts: Vec2[] = doc.floorplan.corners.map((c) => ({ x: c.x, y: c.y }))
@@ -373,7 +456,7 @@ export function exportSceneToSvg(doc: SceneDocument, options?: number | SvgExpor
   }
 
   const parts: string[] = [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${minX} ${minY} ${width} ${height}" width="100%" height="100%">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${minX} ${minY} ${width} ${height}" width="100%" height="100%"${sketchy ? ' data-sketchy="true"' : ''}>`,
     `<rect x="${minX}" y="${minY}" width="${width}" height="${height}" fill="${palette.background}" />`,
   ]
 
@@ -397,7 +480,7 @@ export function exportSceneToSvg(doc: SceneDocument, options?: number | SvgExpor
     return aMat - bMat || a.transform.z - b.transform.z
   })
   for (const item of sortedItems) {
-    parts.push(renderParametricItemSvg(item, doc.meta.theme, palette))
+    parts.push(renderParametricItemSvg(item, doc.meta.theme, palette, sketchy))
   }
 
   // Watertight corner joints & wall segments broken cleanly at openings
@@ -415,7 +498,14 @@ export function exportSceneToSvg(doc: SceneDocument, options?: number | SvgExpor
     if (!geom) continue
     if (isWallDivider(wall)) {
       parts.push(
-        `<line x1="${q(geom.start.x)}" y1="${q(geom.start.y)}" x2="${q(geom.end.x)}" y2="${q(geom.end.y)}" stroke="${palette.detailLine}" stroke-width="1.5" stroke-dasharray="8 5" />`,
+        renderStrokeLineSvg(
+          geom.start,
+          geom.end,
+          palette.detailLine,
+          1.5,
+          sketchy,
+          ' stroke-dasharray="8 5"',
+        ),
       )
       continue
     }
@@ -459,12 +549,8 @@ export function exportSceneToSvg(doc: SceneDocument, options?: number | SvgExpor
       parts.push(
         `<polygon points="${q(p1.x)},${q(p1.y)} ${q(p2.x)},${q(p2.y)} ${q(p3.x)},${q(p3.y)} ${q(p4.x)},${q(p4.y)}" fill="${palette.wallTop}" stroke="none" />`,
       )
-      parts.push(
-        `<line x1="${q(p1.x)}" y1="${q(p1.y)}" x2="${q(p2.x)}" y2="${q(p2.y)}" stroke="${palette.structuralLine}" stroke-width="2" />`,
-      )
-      parts.push(
-        `<line x1="${q(p4.x)}" y1="${q(p4.y)}" x2="${q(p3.x)}" y2="${q(p3.y)}" stroke="${palette.structuralLine}" stroke-width="2" />`,
-      )
+      parts.push(renderStrokeLineSvg(p1, p2, palette.structuralLine, 2, sketchy))
+      parts.push(renderStrokeLineSvg(p4, p3, palette.structuralLine, 2, sketchy))
     }
 
     // Standard 2D architectural door & window symbols
@@ -589,9 +675,7 @@ export function exportSceneToSvg(doc: SceneDocument, options?: number | SvgExpor
   for (const cj of joints.cornerJoints) {
     for (const edge of cj.edges) {
       if (edge.attachedWallId) continue
-      parts.push(
-        `<line x1="${q(edge.a.x)}" y1="${q(edge.a.y)}" x2="${q(edge.b.x)}" y2="${q(edge.b.y)}" stroke="${palette.structuralLine}" stroke-width="2" />`,
-      )
+      parts.push(renderStrokeLineSvg(edge.a, edge.b, palette.structuralLine, 2, sketchy))
     }
   }
 

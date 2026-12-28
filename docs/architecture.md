@@ -137,13 +137,13 @@ flowchart TD
 
 各图层重建前调用 `disposeObject3D()` 并清空旧对象和拾取索引。视口尺寸变化时，同步相机投影和所有宽线材质的分辨率。销毁时停止帧循环、断开尺寸监听、解绑事件，释放场景和 WebGL 渲染器并移除画布。
 
-- **双相机视口（`TraceRoomViewport`）**：
+- **多相机视口（`TraceRoomViewport`）**：
   - `2D` 态：`THREE.OrthographicCamera` 正俯视无畸变蓝图，配合独立 `plan2dGroup` 绘制门框、90° 门扇开启弧线与双玻璃窗符号。
-  - `3D` 态：`THREE.PerspectiveCamera` 支持左键空白处 360° 自由环绕与 `12°..84°` 俯仰倾角控制、右键平移、滚轮缩放以及 90° 快捷旋转，与 2D 态自动对齐视口焦距比例。
+  - `3D` 态：支持 `perspective`（透视相机）与 `isometric`（2.5D 正交轴测相机）一键切换，共用 360° 球面环绕、`12°..84°` 俯仰倾角控制、右键平移、滚轮缩放与 90° 四向快切，自动对齐视口焦距比例。
 - **三面明度平涂着色器**：自定义轻量 `ShaderMaterial` 根据世界与视图法线赋予平滑三阶明度阶梯，彻底关闭实时阴影贴图与复杂光照。
-- **四级宽线白描体系**：使用 `three/addons/lines/LineSegments2.js` 与 `LineMaterial` 在 Windows / macOS / Linux WebGL 上稳定绘制精确像素宽度的结构粗线、轮廓中线、结构细线与辅助淡线。
+- **四级宽线白描与手绘笔触体系**：使用 `three/addons/lines/LineSegments2.js` 与 `LineMaterial` 在 Windows / macOS / Linux WebGL 上稳定绘制精确像素宽度的结构粗线、轮廓中线、结构细线与辅助淡线；开启 `sketchyMode` 时通过端点对称哈希对线段进行确定性微扰细分，保证零帧间闪烁且角点紧闭。
 - **无缝墙角与 3D 自动剖切**：通过 `computeWallJoints` 生成无重叠的退让墙段与角柱核心；3D 环绕时实时计算每面外墙朝外法线与相机方向点积，挡住视线的近侧外墙自动降矮为保留门窗示意的 `18cm` 剖切墙，并联动隐藏该侧墙面挂件。
-- **伪日光色块（Sun Patch）**：根据窗户几何与时间参数，在地板平面投射半透明淡暖黄色平行四边形光斑。
+- **凹多边形日光色块（Sun Patch）**：根据窗户几何与时间参数投影淡暖黄色平行四边形光斑，通过 `THREE.ShapeUtils.triangulateShape()` 剖分任意凸/凹房间多边形（如 L 型、U 型空间）并逐片裁剪合并输出单一缓冲几何体，避免凹角越界泄漏与半透明接缝重叠。
 
 ### 3.4 外部 MCP 与本地桥接
 

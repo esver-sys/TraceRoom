@@ -16,6 +16,7 @@ import {
   PlaceRelativeToInputSchema,
   RemoveOpeningInputSchema,
   RemoveWallInputSchema,
+  SetSketchyModeInputSchema,
   SetUnitInputSchema,
   SwitchVariantInputSchema,
   ThemeIdSchema,
@@ -274,6 +275,21 @@ export function createTraceRoomMcpServer(engine: TraceRoomEngine): McpServer {
         const { unit } = SetUnitInputSchema.parse(args)
         engine.setUnit(unit)
         return okJson({ unit })
+      } catch (e) {
+        return errText(e)
+      }
+    },
+  )
+
+  server.tool(
+    'set_sketchy_mode',
+    '开关全局手绘笔触感（Sketchy Mode），对白描线条施加无闪烁确定性微扰，同步影响 2D/3D 画布与 SVG 导出。',
+    SetSketchyModeInputSchema.shape,
+    async (args) => {
+      try {
+        const { enabled } = SetSketchyModeInputSchema.parse(args)
+        engine.setSketchyMode(enabled)
+        return okJson({ sketchyMode: enabled })
       } catch (e) {
         return errText(e)
       }

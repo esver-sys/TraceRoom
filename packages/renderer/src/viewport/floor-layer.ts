@@ -12,11 +12,12 @@ import * as THREE from 'three'
 import { createWideLineFromSegments, disposeObject3D } from '../materials.js'
 
 /**
- * Sutherland-Hodgman 2D polygon clip against a convex room polygon (CCW or CW).
+ * Sutherland-Hodgman 2D polygon clip against a convex polygon (CCW or CW).
  */
-function clipPolygonToPolygon(subject: readonly Vec2[], clip: readonly Vec2[]): Vec2[] {
+function clipPolygonToConvex(subject: readonly Vec2[], clip: readonly Vec2[]): Vec2[] {
   if (subject.length < 3 || clip.length < 3) return []
   const clipArea = polygonSignedArea(clip)
+  if (Math.abs(clipArea) < 1e-4) return []
   const sign = clipArea >= 0 ? 1 : -1
 
   let output = [...subject]
@@ -58,6 +59,73 @@ function clipPolygonToPolygon(subject: readonly Vec2[], clip: readonly Vec2[]): 
     }
   }
   return output
+}
+
+/**
+ * Clips a convex subject polygon (e.g. a projected window sun quad) against any simple
+ * convex OR concave room polygon (e.g. L-shaped or U-shaped rooms) by triangulating the
+ * room contour first and clipping against each convex triangle cleanly.
+ */
+export function clipPolygonToConcavePolygon(
+  subject: readonly Vec2[],
+  roomPoly: readonly Vec2[],
+): Vec2[][] {
+  if (subject.length < 3 || roomPoly.length < 3) return []
+  const contour: THREE.Vector2[] = []
+  for (const pt of roomPoly) {
+    const prev = contour[contour.length - 1]
+    if (prev && Math.hypot(pt.x - prev.x, pt.y - prev.y) < 1e-4) continue
+    contour.push(new THREE.Vector2(pt.x, pt.y))
+  }
+  if (
+    contour.length >= 2 &&
+    contour[0] &&
+    contour[contour.length - 1] &&
+    Math.hypot(
+      contour[0].x - (contour[contour.length - 1]?.x ?? 0),
+      contour[0].y - (contour[contour.length - 1]?.y ?? 0),
+    ) < 1e-4
+  ) {
+    contour.pop()
+  }
+  if (contour.length < 3) return []
+
+  const faces = THREE.ShapeUtils.triangulateShape(contour, [])
+  const pieces: Vec2[][] = []
+  for (const face of faces) {
+    const a = contour[face[0] ?? -1]
+    const b = contour[face[1] ?? -1]
+    const c = contour[face[2] ?? -1]
+    if (!a || !b || !c) continue
+    const clipped = clipPolygonToConvex(subject, [
+      { x: a.x, y: a.y },
+      { x: b.x, y: b.y },
+      { x: c.x, y: c.y },
+    ])
+    if (clipped.length >= 3 && Math.abs(polygonSignedArea(clipped)) > 0.5) {
+      pieces.push(clipped)
+    }
+  }
+  return pieces
+}
+
+function buildSunPatchGeometry(pieces: readonly Vec2[][]): THREE.BufferGeometry | null {
+  const positions: number[] = []
+  for (const poly of pieces) {
+    const p0 = poly[0]
+    if (!p0 || poly.length < 3) continue
+    for (let i = 1; i + 1 < poly.length; i++) {
+      const p1 = poly[i]
+      const p2 = poly[i + 1]
+      if (!p1 || !p2) continue
+      positions.push(p0.x, 0, p0.y, p1.x, 0, p1.y, p2.x, 0, p2.y)
+    }
+  }
+  if (positions.length === 0) return null
+  const geom = new THREE.BufferGeometry()
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geom.computeVertexNormals()
+  return geom
 }
 
 export class FloorLayer {
@@ -276,12 +344,10 @@ export class FloorLayer {
       ]
 
       const roomPoly = getRoomPolygon(doc, targetRoom)
-      const clipped = clipPolygonToPolygon(quad, roomPoly)
-      if (clipped.length < 3) continue
+      const pieces = clipPolygonToConcavePolygon(quad, roomPoly)
+      const patchGeom = buildSunPatchGeometry(pieces)
+      if (!patchGeom) continue
 
-      const shape = new THREE.Shape(clipped.map((p) => new THREE.Vector2(p.x, -p.y)))
-      const shapeGeom = new THREE.ShapeGeometry(shape)
-      shapeGeom.rotateX(-Math.PI / 2)
       const mat = new THREE.MeshBasicMaterial({
         color: new THREE.Color(palette.sunPatchColor),
         transparent: true,
@@ -289,7 +355,7 @@ export class FloorLayer {
         depthWrite: false,
         side: THREE.DoubleSide,
       })
-      const mesh = new THREE.Mesh(shapeGeom, mat)
+      const mesh = new THREE.Mesh(patchGeom, mat)
       mesh.position.y = -0.18
       mesh.renderOrder = 1
       this.sunGroup.add(mesh)

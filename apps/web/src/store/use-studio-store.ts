@@ -22,6 +22,7 @@ import {
   type InteractionTool,
   type MeasureProjection,
   type ObjectSelection,
+  type ProjectionMode,
   type UnderlayCalibrationProjection,
   type ViewMode,
   type WallCutawayMode,
@@ -67,6 +68,7 @@ interface StudioState extends ObjectSelection {
   recoverableDraft: AutosaveDraftRecord | null
 
   viewMode: ViewMode
+  projectionMode: ProjectionMode
   wallCutawayMode: WallCutawayMode
   tool: InteractionTool
   snappingEnabled: boolean
@@ -99,6 +101,7 @@ interface StudioState extends ObjectSelection {
   // Actions
   syncFromEngine: () => void
   setViewMode: (mode: ViewMode) => void
+  setProjectionMode: (mode: ProjectionMode) => void
   setWallCutawayMode: (mode: WallCutawayMode) => void
   setTool: (tool: InteractionTool) => void
   setSnappingEnabled: (enabled: boolean) => void
@@ -138,6 +141,7 @@ interface StudioState extends ObjectSelection {
 
   setTheme: (theme: ThemeId) => void
   setUnit: (unit: Unit) => void
+  setSketchyMode: (enabled: boolean) => void
   undo: () => void
   redo: () => void
   jumpHistory: (delta: number) => void
@@ -337,6 +341,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
     recoverableDraft: null,
 
     viewMode: '3d',
+    projectionMode: 'perspective',
     wallCutawayMode: 'auto',
     tool: 'select',
     snappingEnabled: true,
@@ -392,6 +397,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
             }
           : { viewMode },
       ),
+    setProjectionMode: (projectionMode) => set({ projectionMode }),
     setWallCutawayMode: (wallCutawayMode) => set({ wallCutawayMode }),
     setSnappingEnabled: (snappingEnabled) => set({ snappingEnabled }),
     toggleSnapping: () => set((s) => ({ snappingEnabled: !s.snappingEnabled })),
@@ -778,6 +784,10 @@ export const useStudioStore = create<StudioState>((set, get) => {
 
     setUnit: (unit) => {
       engine.setUnit(unit)
+    },
+
+    setSketchyMode: (enabled) => {
+      engine.setSketchyMode(enabled)
     },
 
     undo: () => {

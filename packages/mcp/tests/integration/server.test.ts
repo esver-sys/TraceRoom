@@ -279,6 +279,17 @@ describe('TraceRoom MCP server', () => {
     const compactSvg = (compactSvgRes.content as Array<{ text: string }>)[0]?.text ?? ''
     expect(compactSvg).not.toContain('data-layer="title-block"')
 
+    // Toggle sketchy mode via MCP and confirm SVG reflects sketchy stroke output
+    const sketchyRes = await client.callTool({
+      name: 'set_sketchy_mode',
+      arguments: { enabled: true },
+    })
+    expect(sketchyRes.isError).toBeFalsy()
+    expect(engine.getDocument().meta.sketchyMode).toBe(true)
+    const sketchySvgRes = await client.callTool({ name: 'export_svg', arguments: {} })
+    const sketchySvg = (sketchySvgRes.content as Array<{ text: string }>)[0]?.text ?? ''
+    expect(sketchySvg).toContain('data-sketchy="true"')
+
     await client.close()
     await server.close()
   })

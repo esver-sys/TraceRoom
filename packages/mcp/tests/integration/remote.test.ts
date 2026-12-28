@@ -63,7 +63,7 @@ describe('Remote MCP pairing', () => {
     const b = await pair()
     const client = await connect(a.clientToken)
     try {
-      expect((await client.listTools()).tools).toHaveLength(25)
+      expect((await client.listTools()).tools).toHaveLength(26)
       const result = await client.callTool({
         name: 'apply_theme',
         arguments: { theme: 'blueprint' },

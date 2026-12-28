@@ -9,6 +9,7 @@ import type {
   FloorplanUnderlay,
   InteractionTool,
   ObjectSelection,
+  ProjectionMode,
   ViewMode,
   ViewportCallbacks,
   WallCutawayMode,
@@ -40,6 +41,7 @@ export type {
   OpeningResizeHandleId,
   OpeningResizeHandleProjection,
   OpeningSelectionProjection,
+  ProjectionMode,
   RoomLabelProjection,
   UnderlayCalibrationProjection,
   ViewMode,
@@ -114,6 +116,12 @@ export class TraceRoomViewport {
     this.camera.setViewMode(mode)
     this.refreshView()
     this.layers.overlay.rebuild(this.layers.doc, mode)
+  }
+
+  public setProjectionMode(mode: ProjectionMode): void {
+    if (this.camera.projection === mode) return
+    this.camera.setProjectionMode(mode)
+    this.refreshView()
   }
 
   public rotateQuarter(deltaSteps: 1 | -1): void {

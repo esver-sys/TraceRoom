@@ -251,6 +251,10 @@ export class TraceRoomEngine {
     this.apply(scene.setUnit(this.doc, unit))
   }
 
+  public setSketchyMode(enabled: boolean): void {
+    this.apply(scene.setSketchyMode(this.doc, enabled))
+  }
+
   public setSunSettings(sunTime: number, showSunPatch: boolean): void {
     // Daylight changes are published immediately, even in a batch, without a separate undo step.
     this.doc = scene.withSunSettings(this.doc, sunTime, showSunPatch)
