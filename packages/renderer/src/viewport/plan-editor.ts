@@ -204,6 +204,9 @@ export class PlanEditor {
     this.cancelOpeningInteraction()
     this.clearDrawState()
     this.clearMeasureState()
+    this.overlay.calibrationStart = null
+    this.overlay.calibrationEnd = null
+    this.overlay.calibrationLocked = false
     this.overlay.itemPlacementPreview = null
     this.overlay.snapGuides = []
     this.overlay.clearanceRulers = []
@@ -214,7 +217,9 @@ export class PlanEditor {
     this.callbacks.onItemPlacementPreviewChange?.(null)
     this.callbacks.onClearanceLabelsChange?.([])
     this.callbacks.onMeasureChange?.(null)
-    this.dom.style.cursor = tool === 'select' ? 'default' : 'crosshair'
+    this.callbacks.onUnderlayCalibrationChange?.(null)
+    this.dom.style.cursor =
+      tool === 'select' ? 'default' : tool === 'move_underlay' ? 'grab' : 'crosshair'
   }
 
   private clearMeasureState(): void {

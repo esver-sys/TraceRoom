@@ -307,4 +307,54 @@ describe('Studio selection and editing', () => {
     expect(state().tool).toBe('select')
     state().loadTemplate('studio')
   })
+
+  it('calibrates local floorplan underlay around the midpoint without mutating SceneDocument', () => {
+    state().loadTemplate('studio')
+    const docBefore = JSON.stringify(state().doc)
+    const sampleUrl = 'data:image/png;base64,iVBORw0KGgo='
+
+    state().setUnderlay({
+      imageDataUrl: sampleUrl,
+      naturalWidth: 1000,
+      naturalHeight: 800,
+      cmPerPixel: 0.5,
+      offsetX: 250,
+      offsetY: 200,
+      rotationDeg: 0,
+      opacity: 0.45,
+      visible: true,
+      locked: false,
+    })
+    expect(state().viewMode).toBe('2d')
+    expect(state().underlay?.cmPerPixel).toBe(0.5)
+
+    // Simulate a locked 2-point calibration: 200 px currently spanning 100 cm -> real length 400 cm
+    state().setTool('calibrate_underlay')
+    state().setUnderlayCalibration({
+      start: { x: 100, y: 200 },
+      end: { x: 200, y: 200 },
+      startScreen: { x: 0, y: 0 },
+      endScreen: { x: 100, y: 0 },
+      midScreen: { x: 50, y: 0 },
+      currentCm: 100,
+      pixelDistance: 200,
+      locked: true,
+    })
+    expect(state().applyUnderlayCalibration(400)).toBe(true)
+
+    const calibrated = state().underlay
+    expect(calibrated?.cmPerPixel).toBeCloseTo(2.0, 4)
+    expect(calibrated?.locked).toBe(true)
+    // Midpoint (150, 200) scaled by 4x from offset (250, 200) -> 150 + (250 - 150) * 4 = 550
+    expect(calibrated?.offsetX).toBeCloseTo(550, 1)
+    expect(calibrated?.offsetY).toBeCloseTo(200, 1)
+    expect(state().tool).toBe('select')
+
+    // Underlay data stays completely outside SceneDocument
+    expect(JSON.stringify(state().doc)).toBe(docBefore)
+    expect(JSON.stringify(state().doc)).not.toContain(sampleUrl)
+
+    state().clearUnderlay()
+    expect(state().underlay).toBeNull()
+  })
 })

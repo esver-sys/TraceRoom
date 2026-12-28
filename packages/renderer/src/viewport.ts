@@ -6,6 +6,7 @@ import { PlanEditor } from './viewport/plan-editor.js'
 import { ViewportPointer } from './viewport/pointer.js'
 import { ViewportScene } from './viewport/scene.js'
 import type {
+  FloorplanUnderlay,
   InteractionTool,
   ObjectSelection,
   ViewMode,
@@ -22,6 +23,7 @@ export {
 export type {
   ClearanceLabelProjection,
   DrawWallPreview,
+  FloorplanUnderlay,
   InteractionTool,
   ItemPlacementPreview,
   ItemPlacementTool,
@@ -39,6 +41,7 @@ export type {
   OpeningResizeHandleProjection,
   OpeningSelectionProjection,
   RoomLabelProjection,
+  UnderlayCalibrationProjection,
   ViewMode,
   ViewportCallbacks,
   WallCutawayMode,
@@ -142,6 +145,18 @@ export class TraceRoomViewport {
 
   public clearMeasurement(): void {
     this.plan.clearMeasurement()
+  }
+
+  public setUnderlay(underlay: FloorplanUnderlay | null): void {
+    this.layers.underlay.setUnderlay(underlay, () => {
+      if (!this.disposed) this.renderer.render(this.layers.scene, this.camera.active)
+    })
+    this.layers.underlay.updateVisibility(this.camera.mode)
+    this.labels.emitUnderlayCalibration()
+  }
+
+  public clearUnderlayCalibration(): void {
+    this.pointer.clearUnderlayCalibration()
   }
 
   public setSelection(

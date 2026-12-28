@@ -10,6 +10,7 @@ import {
   ClipboardList,
   FolderOpen,
   Home,
+  Image as ImageIcon,
   MousePointer2,
   PanelLeftClose,
   PenLine,
@@ -69,10 +70,12 @@ export function LeftSidebar({ onCapturePng }: LeftSidebarProps) {
     tool,
     leftTab,
     leftSidebarCollapsed,
+    underlay,
     selectedRoomId,
     selectedItemId,
     setTool,
     setLeftTab,
+    setUnderlayPanelOpen,
     toggleLeftSidebar,
     setSelectedItemId,
     setSelectedRoomId,
@@ -314,6 +317,27 @@ export function LeftSidebar({ onCapturePng }: LeftSidebarProps) {
 
         {leftTab === 'rooms' && (
           <div className="space-y-3">
+            <div className="rounded-lg border border-[#DCD4C4] bg-white p-2.5 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-[#2A2723]">
+                  <ImageIcon className="h-3.5 w-3.5 text-[#3D7A68]" />
+                  <span>2D 户型底图描图</span>
+                </div>
+                <div className="mt-0.5 text-[10px] text-[#837B70] truncate">
+                  {underlay
+                    ? `已载入 · 约 ${Math.round(underlay.naturalWidth * underlay.cmPerPixel)}×${Math.round(underlay.naturalHeight * underlay.cmPerPixel)} cm`
+                    : '上传户型截图并两点标定比例尺'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setUnderlayPanelOpen(true)}
+                className="shrink-0 rounded border border-[#3D7A68] bg-[#EDF6F2] px-2 py-1 text-[11px] font-medium text-[#2B6251] hover:bg-[#DCEEE6]"
+              >
+                {underlay ? '调整底图' : '上传底图'}
+              </button>
+            </div>
+
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-[#4D473F]">
                 已识别闭合空间 ({doc.floorplan.rooms.length})

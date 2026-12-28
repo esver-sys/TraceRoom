@@ -27,11 +27,43 @@ export interface ItemPlacementTool {
   preferredSurfaceHostId?: string | undefined
 }
 
+export interface FloorplanUnderlay {
+  imageDataUrl: string
+  naturalWidth: number
+  naturalHeight: number
+  /** Physical centimeters represented by one natural image pixel */
+  cmPerPixel: number
+  /** Center X in cm */
+  offsetX: number
+  /** Center Y in cm */
+  offsetY: number
+  /** Clockwise rotation in degrees */
+  rotationDeg: number
+  /** 0.05..1 */
+  opacity: number
+  visible: boolean
+  locked: boolean
+  showIn3D?: boolean | undefined
+}
+
+export interface UnderlayCalibrationProjection {
+  start: Vec2
+  end: Vec2
+  startScreen: Vec2
+  endScreen: Vec2
+  midScreen: Vec2
+  currentCm: number
+  pixelDistance: number
+  locked: boolean
+}
+
 export type InteractionTool =
   | 'select'
   | 'draw_wall'
   | 'draw_divider'
   | 'measure'
+  | 'calibrate_underlay'
+  | 'move_underlay'
   | OpeningPlacementTool
   | ItemPlacementTool
 
@@ -248,6 +280,8 @@ export interface ViewportCallbacks {
   onItemPlacementPreviewChange?: (preview: ItemPlacementPreview | null) => void
   onClearanceLabelsChange?: (labels: ClearanceLabelProjection[]) => void
   onMeasureChange?: (measure: MeasureProjection | null) => void
+  onUnderlayCalibrationChange?: (calibration: UnderlayCalibrationProjection | null) => void
+  onUnderlayMoveCommit?: (offsetX: number, offsetY: number) => void
   onCancelTool?: () => void
   onAddWallCommit?: (
     x1: number,

@@ -102,6 +102,9 @@ export class OverlayLayer {
   measureLocked = false
   measureSnapPoint: Vec2 | null = null
   measureSnapKind: 'point' | 'edge' | 'angle' | 'none' = 'none'
+  calibrationStart: Vec2 | null = null
+  calibrationEnd: Vec2 | null = null
+  calibrationLocked = false
 
   constructor(
     private readonly resolution: THREE.Vector2,
@@ -534,6 +537,7 @@ export class OverlayLayer {
     this.drawSnapGuides(palette, mode)
     this.drawClearanceRulers(palette, mode)
     this.drawMeasureOverlay(palette)
+    this.drawCalibrationOverlay()
 
     for (const id of this.selectedItemIds) {
       const entry = this.items.entries.get(id)
@@ -757,5 +761,35 @@ export class OverlayLayer {
       }
       this.group.add(group)
     }
+  }
+
+  private drawCalibrationOverlay(): void {
+    if (this.tool !== 'calibrate_underlay' || !this.calibrationStart || !this.calibrationEnd) return
+    const color = '#D96B27'
+    const y = 10
+    const s = this.calibrationStart
+    const e = this.calibrationEnd
+    const verts: number[] = []
+    if (dist(s, e) >= 0.5) {
+      verts.push(s.x, y, s.y, e.x, y, e.y)
+    }
+    const r = 8
+    for (const pt of [s, e]) {
+      verts.push(
+        pt.x - r,
+        y + 0.2,
+        pt.y,
+        pt.x + r,
+        y + 0.2,
+        pt.y,
+        pt.x,
+        y + 0.2,
+        pt.y - r,
+        pt.x,
+        y + 0.2,
+        pt.y + r,
+      )
+    }
+    this.group.add(createWideLineFromSegments(verts, color, 2.4, this.resolution))
   }
 }

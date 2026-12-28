@@ -40,6 +40,7 @@ export class ViewportLabels {
     this.emitItemSelection()
     this.emitClearanceLabels()
     this.emitMeasureProjection()
+    this.emitUnderlayCalibration()
     const doc = this.scene.overlay.wallPreview ?? this.scene.doc
     if (!doc || !this.callbacks.onRoomLabelsChange) return
     const width = this.resolution.x
@@ -124,6 +125,40 @@ export class ViewportLabels {
       angleDeg: normalizeWallAngleDeg(dx, dy),
       locked: this.scene.overlay.measureLocked,
       snapKind: this.scene.overlay.measureSnapKind,
+    })
+  }
+
+  emitUnderlayCalibration(): void {
+    if (!this.callbacks.onUnderlayCalibrationChange) return
+    const { overlay } = this.scene
+    const underlay = this.scene.underlay.underlay
+    const start = overlay.calibrationStart
+    const end = overlay.calibrationEnd
+    if (overlay.tool !== 'calibrate_underlay' || !underlay || !start || !end) {
+      this.callbacks.onUnderlayCalibrationChange(null)
+      return
+    }
+    this.camera.active.updateMatrixWorld()
+    const project = (pt: Vec2) => {
+      const v = new THREE.Vector3(pt.x, 8, pt.y).project(this.camera.active)
+      return {
+        x: ((v.x + 1) * this.resolution.x) / 2,
+        y: ((1 - v.y) * this.resolution.y) / 2,
+      }
+    }
+    const mid: Vec2 = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 }
+    const currentCm = quantize(dist(start, end), 0.1)
+    const pixelDistance =
+      underlay.cmPerPixel > 0 ? quantize(currentCm / underlay.cmPerPixel, 0.1) : 0
+    this.callbacks.onUnderlayCalibrationChange({
+      start,
+      end,
+      startScreen: project(start),
+      endScreen: project(end),
+      midScreen: project(mid),
+      currentCm,
+      pixelDistance,
+      locked: overlay.calibrationLocked,
     })
   }
 

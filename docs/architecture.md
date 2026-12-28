@@ -120,10 +120,10 @@ flowchart TD
 | --- | --- |
 | `viewport.ts`、`viewport/types.ts` | 公开方法与回调类型、WebGL 画布、帧循环、尺寸监听和销毁 |
 | `viewport/camera.ts`、`viewport/labels.ts`、`viewport/item-handles.ts`、`viewport/opening-handles.ts` | 双相机取景、平移、缩放、环绕和插值，将房间名称、面积、墙端点、门窗与家具缩放手柄投影到屏幕 |
-| `viewport/pointer.ts` | 绑定与解绑事件，计算拾取射线，分发手势，区分家具拖动、房间点选和视角操作 |
-| `viewport/plan-editor.ts`、`plan-interaction.ts` | 画墙吸附、角点与墙身拖动、门窗放置和移动。拾取与拖动投影保留为独立几何函数 |
-| `viewport/scene.ts` | 组合图层，按相机方向联动墙身、角柱、壁挂物品和日光可见性，更新宽线分辨率 |
-| `viewport/floor-layer.ts`、`viewport/item-layer.ts` | 构建网格、地板、日光和家具，维护房间拾取映射与家具渲染副本 |
+| `viewport/pointer.ts`、`viewport/raycast.ts`、`viewport/measure-controller.ts`、`viewport/underlay-controller.ts` | 绑定与解绑事件，封装拾取射线与投影平面，分发家具、标尺测距、底图两点标定/平移、房间点选与视角手势 |
+| `viewport/plan-editor.ts`、`plan-interaction.ts` | 画墙（实体墙与虚拟分区线）吸附、角点与墙身拖动、门窗放置和移动。拾取与拖动投影保留为独立几何函数 |
+| `viewport/scene.ts` | 组合图层，按相机方向联动墙身、角柱、壁挂物品、底图和日光可见性，更新宽线分辨率 |
+| `viewport/floor-layer.ts`、`viewport/underlay-layer.ts`、`viewport/item-layer.ts` | 构建网格、地板、2D/3D 户型底图纹理层、日光和家具，维护房间拾取映射与家具渲染副本 |
 | `wall-layer.ts`、`opening-symbols.ts`、`materials.ts` | 构建墙体与洞口、绘制门窗符号、创建材质和宽线、释放几何体与材质 |
 | `viewport/overlay.ts` | 绘制选中轮廓、增量高亮、编辑预览、家具放置幽灵预览、对齐辅助线、实时净距标尺与测量标尺。同墙移动门窗且错误状态不变时复用符号，只更新位置 |
 
@@ -219,6 +219,7 @@ flowchart TD
 | 视口交互、回调、尺寸与销毁 | renderer 的 `viewport.ts`、`viewport/{pointer,plan-editor,labels}.ts` | `tests/integration/viewport.test.ts` |
 | 剖切联动与预览资源复用 | renderer 的 `viewport/{scene,overlay}.ts` | `tests/integration/viewport-scene.test.ts` |
 | 墙体材质与资源释放 | renderer 的 `wall-layer.ts` | `tests/integration/wall-layer.test.ts` |
+| 2D 户型底图渲染、纹理释放与标定交互 | renderer 的 `viewport/{underlay-layer,underlay-controller}.ts`、Web 的 `lib/{underlay-image,storage}.ts`、`UnderlayPanel.tsx` | renderer 的 `tests/integration/underlay.test.ts`、Web 的 `use-studio-store.test.ts`、根目录 `tests/e2e/underlay.spec.ts` |
 | 工具状态、复制、分支、自动保存与跨类型选择 | Web 的 `use-studio-store.ts`、`lib/storage.ts`、`ProjectsPanel.tsx`、`VariantCompareModal.tsx` | `tests/integration/store/use-studio-store.test.ts`、根目录 `tests/e2e/studio.spec.ts` |
 | 内置 AI 工具执行与原子事务 | Web 的 `lib/ai-client.ts` | `tests/integration/lib/ai-client.test.ts` |
 | 外部协议与本地桥接 | mcp 的 `server.ts`、`bridge.ts` | `tests/integration/server.test.ts`、`tests/security/bridge.test.ts` |

@@ -8,11 +8,13 @@ import { FloorLayer } from './floor-layer.js'
 import { ItemLayer } from './item-layer.js'
 import { OverlayLayer } from './overlay.js'
 import type { ViewMode, WallCutawayMode } from './types.js'
+import { UnderlayLayer } from './underlay-layer.js'
 
 export class ViewportScene {
   readonly scene = new THREE.Scene()
   private readonly rootGroup = new THREE.Group()
   readonly floors: FloorLayer
+  readonly underlay: UnderlayLayer
   readonly walls: WallLayer
   readonly items: ItemLayer
   readonly overlay: OverlayLayer
@@ -21,12 +23,14 @@ export class ViewportScene {
 
   constructor(resolution: THREE.Vector2) {
     this.floors = new FloorLayer(resolution)
+    this.underlay = new UnderlayLayer()
     this.walls = new WallLayer(resolution)
     this.items = new ItemLayer(resolution)
     this.overlay = new OverlayLayer(resolution, this.walls, this.items)
     this.rootGroup.add(
       this.floors.gridGroup,
       this.floors.floorGroup,
+      this.underlay.group,
       this.floors.sunGroup,
       this.walls.group,
       this.items.group,
@@ -80,6 +84,7 @@ export class ViewportScene {
     }
 
     this.floors.sunGroup.visible = !is2dPlan
+    this.underlay.updateVisibility(mode)
 
     const cutWallIds = new Set<string>()
 
@@ -148,6 +153,7 @@ export class ViewportScene {
   }
 
   dispose(): void {
+    this.underlay.dispose()
     disposeObject3D(this.rootGroup)
   }
 }

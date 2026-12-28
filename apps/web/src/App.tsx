@@ -12,13 +12,15 @@ export function App() {
   const hasUnsavedChanges = useStudioStore((s) => s.hasUnsavedChanges)
   const recoverableDraft = useStudioStore((s) => s.recoverableDraft)
   const checkRecoverableDraft = useStudioStore((s) => s.checkRecoverableDraft)
+  const loadUnderlayForProject = useStudioStore((s) => s.loadUnderlayForProject)
   const restoreRecoverableDraft = useStudioStore((s) => s.restoreRecoverableDraft)
   const dismissRecoverableDraft = useStudioStore((s) => s.dismissRecoverableDraft)
   const saveCurrentProject = useStudioStore((s) => s.saveCurrentProject)
 
   useEffect(() => {
     void checkRecoverableDraft()
-  }, [checkRecoverableDraft])
+    void loadUnderlayForProject(useStudioStore.getState().doc.meta.id)
+  }, [checkRecoverableDraft, loadUnderlayForProject])
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

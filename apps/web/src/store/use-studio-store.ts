@@ -17,9 +17,11 @@ import {
   surfaceOffset,
 } from '@traceroom/core'
 import {
+  type FloorplanUnderlay,
   type InteractionTool,
   type MeasureProjection,
   type ObjectSelection,
+  type UnderlayCalibrationProjection,
   type ViewMode,
   type WallCutawayMode,
   type WallSelectOptions,
@@ -39,6 +41,7 @@ import type {
 import { create } from 'zustand'
 import { type RemoteState, createRemoteCanvas } from '../lib/remote-canvas.js'
 import type { AutosaveDraftRecord, SavedProjectRecord } from '../lib/storage.js'
+import { applyUnderlayScaleCalibration } from '../lib/underlay-image.js'
 
 export type LeftTab = 'catalog' | 'rooms' | 'audit' | 'projects'
 export type RightTab = 'inspector' | 'ai' | 'mcp'
@@ -68,6 +71,9 @@ interface StudioState extends ObjectSelection {
   leftSidebarCollapsed: boolean
   rightSidebarCollapsed: boolean
   measureProjection: MeasureProjection | null
+  underlay: FloorplanUnderlay | null
+  underlayPanelOpen: boolean
+  underlayCalibration: UnderlayCalibrationProjection | null
   selectedWallId: string | null
   selectedOpeningId: string | null
   selectedItemId: string | null
@@ -99,6 +105,14 @@ interface StudioState extends ObjectSelection {
   setRightSidebarCollapsed: (collapsed: boolean) => void
   toggleRightSidebar: () => void
   setMeasureProjection: (measure: MeasureProjection | null) => void
+  setUnderlayPanelOpen: (open: boolean) => void
+  toggleUnderlayPanel: () => void
+  setUnderlayCalibration: (cal: UnderlayCalibrationProjection | null) => void
+  setUnderlay: (underlay: FloorplanUnderlay | null) => void
+  updateUnderlay: (patch: Partial<FloorplanUnderlay>) => void
+  applyUnderlayCalibration: (realDistanceCm: number) => boolean
+  clearUnderlay: () => void
+  loadUnderlayForProject: (projectId: string) => Promise<void>
   removeSelectedWall: () => void
   removeSelection: () => void
   selectBox: (ids: ObjectSelection, additive: boolean) => void
@@ -238,6 +252,18 @@ export const useStudioStore = create<StudioState>((set, get) => {
       })
   }
 
+  const persistUnderlayQuietly = (projectId: string, underlay: FloorplanUnderlay | null) => {
+    if (typeof indexedDB === 'undefined') return
+    void import('../lib/storage.js')
+      .then(async ({ saveUnderlayToDb, deleteUnderlayFromDb }) => {
+        if (underlay) await saveUnderlayToDb(projectId, underlay)
+        else await deleteUnderlayFromDb(projectId)
+      })
+      .catch(() => {
+        // ignore IndexedDB errors in restricted environments
+      })
+  }
+
   engine.subscribe((doc, revision, label) => {
     const history = engine.getHistoryMeta()
     const {
@@ -312,6 +338,9 @@ export const useStudioStore = create<StudioState>((set, get) => {
     leftSidebarCollapsed: false,
     rightSidebarCollapsed: false,
     measureProjection: null,
+    underlay: null,
+    underlayPanelOpen: false,
+    underlayCalibration: null,
     ...selection(),
     highlightedAddedIds: [],
 
@@ -353,6 +382,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
               viewMode,
               tool: isItemPlacementTool(s.tool) ? s.tool : 'select',
               measureProjection: null,
+              underlayCalibration: null,
             }
           : { viewMode },
       ),
@@ -364,16 +394,96 @@ export const useStudioStore = create<StudioState>((set, get) => {
     setRightSidebarCollapsed: (rightSidebarCollapsed) => set({ rightSidebarCollapsed }),
     toggleRightSidebar: () => set((s) => ({ rightSidebarCollapsed: !s.rightSidebarCollapsed })),
     setMeasureProjection: (measureProjection) => set({ measureProjection }),
+    setUnderlayPanelOpen: (underlayPanelOpen) => set({ underlayPanelOpen }),
+    toggleUnderlayPanel: () => set((s) => ({ underlayPanelOpen: !s.underlayPanelOpen })),
+    setUnderlayCalibration: (underlayCalibration) => set({ underlayCalibration }),
+    setUnderlay: (underlay) => {
+      const projectId = get().doc.meta.id
+      persistUnderlayQuietly(projectId, underlay)
+      set((s) => ({
+        underlay,
+        underlayCalibration: null,
+        viewMode: underlay ? '2d' : s.viewMode,
+        tool:
+          !underlay && (s.tool === 'calibrate_underlay' || s.tool === 'move_underlay')
+            ? 'select'
+            : s.tool,
+      }))
+    },
+    updateUnderlay: (patch) => {
+      const current = get().underlay
+      if (!current) return
+      const next: FloorplanUnderlay = { ...current, ...patch }
+      persistUnderlayQuietly(get().doc.meta.id, next)
+      set((s) => ({
+        underlay: next,
+        tool:
+          s.tool === 'move_underlay' && (next.locked || !next.visible)
+            ? 'select'
+            : s.tool === 'calibrate_underlay' && !next.visible
+              ? 'select'
+              : s.tool,
+      }))
+    },
+    applyUnderlayCalibration: (realDistanceCm) => {
+      const { underlay, underlayCalibration } = get()
+      if (!underlay || !underlayCalibration || !underlayCalibration.locked) {
+        get().showToast('请先在底图上点击确定两点再输入实测长度')
+        return false
+      }
+      try {
+        const calibrated = applyUnderlayScaleCalibration(
+          underlay,
+          underlayCalibration,
+          realDistanceCm,
+        )
+        persistUnderlayQuietly(get().doc.meta.id, calibrated)
+        set({
+          underlay: calibrated,
+          underlayCalibration: null,
+          tool: 'select',
+        })
+        get().showToast(
+          `已完成底图比例尺标定（实测 ${realDistanceCm} cm）并锁定底图，可直接照图画墙`,
+        )
+        return true
+      } catch (err) {
+        get().showToast(err instanceof Error ? err.message : '标定底图比例尺失败')
+        return false
+      }
+    },
+    clearUnderlay: () => {
+      persistUnderlayQuietly(get().doc.meta.id, null)
+      set((s) => ({
+        underlay: null,
+        underlayCalibration: null,
+        tool: s.tool === 'calibrate_underlay' || s.tool === 'move_underlay' ? 'select' : s.tool,
+      }))
+      get().showToast('已清除当前项目的本地户型底图')
+    },
+    loadUnderlayForProject: async (projectId) => {
+      if (typeof indexedDB === 'undefined') return
+      try {
+        const { loadUnderlayFromDb } = await import('../lib/storage.js')
+        const loaded = await loadUnderlayFromDb(projectId)
+        if (get().doc.meta.id === projectId) {
+          set({ underlay: loaded, underlayCalibration: null })
+        }
+      } catch {
+        // ignore read failures
+      }
+    },
     setTool: (tool) =>
       set((s) => {
         if (tool === 'select') {
-          return { tool, measureProjection: null }
+          return { tool, measureProjection: null, underlayCalibration: null }
         }
         if (isItemPlacementTool(tool)) {
           return {
             tool,
             ...selection(),
             measureProjection: null,
+            underlayCalibration: null,
             rightTab: 'inspector',
           }
         }
@@ -382,7 +492,9 @@ export const useStudioStore = create<StudioState>((set, get) => {
           viewMode: '2d',
           ...selection(),
           measureProjection: tool === 'measure' ? s.measureProjection : null,
-          rightTab: 'inspector',
+          underlayCalibration: tool === 'calibrate_underlay' ? s.underlayCalibration : null,
+          rightTab:
+            tool === 'calibrate_underlay' || tool === 'move_underlay' ? s.rightTab : 'inspector',
         }
       }),
     removeSelection: () => {
@@ -754,6 +866,8 @@ export const useStudioStore = create<StudioState>((set, get) => {
         hasUnsavedChanges: false,
         autosavedAt: null,
         recoverableDraft: null,
+        underlay: null,
+        underlayCalibration: null,
       })
       get().showToast(meta ? `已载入「${meta.name}」` : '已载入户型模板')
     },
@@ -773,17 +887,23 @@ export const useStudioStore = create<StudioState>((set, get) => {
         hasUnsavedChanges: false,
         autosavedAt: null,
         recoverableDraft: null,
+        underlay: null,
+        underlayCalibration: null,
       })
+      void get().loadUnderlayForProject(engine.getDocument().meta.id)
       get().showToast(`已成功导入「${fileName}」`)
     },
 
     saveCurrentProject: async (thumbnail) => {
       cancelPendingAutosave()
       const doc = engine.getDocument()
-      const { saveProjectToDb, listSavedProjects, clearAutosaveDraft } = await import(
-        '../lib/storage.js'
-      )
+      const { saveProjectToDb, listSavedProjects, clearAutosaveDraft, saveUnderlayToDb } =
+        await import('../lib/storage.js')
       const saved = await saveProjectToDb(doc, thumbnail)
+      const currentUnderlay = get().underlay
+      if (currentUnderlay) {
+        await saveUnderlayToDb(doc.meta.id, currentUnderlay)
+      }
       await clearAutosaveDraft()
       const list = await listSavedProjects()
       set({
@@ -845,7 +965,10 @@ export const useStudioStore = create<StudioState>((set, get) => {
         lastSavedAt: record.updatedAt,
         autosavedAt: null,
         recoverableDraft: null,
+        underlay: null,
+        underlayCalibration: null,
       })
+      void get().loadUnderlayForProject(record.id)
       get().showToast(`已打开「${record.title}」`)
     },
 
@@ -924,7 +1047,10 @@ export const useStudioStore = create<StudioState>((set, get) => {
         recoverableDraft: null,
         hasUnsavedChanges: true,
         autosavedAt: null,
+        underlay: null,
+        underlayCalibration: null,
       })
+      void get().loadUnderlayForProject(draft.projectId)
       get().showToast(`已恢复未保存草稿「${draft.title}」`)
     },
 

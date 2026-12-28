@@ -9,17 +9,27 @@ import {
   type RoomLabelProjection,
   type SelectionBox,
   TraceRoomViewport,
+  type UnderlayCalibrationProjection,
   type WallSelectionProjection,
   isItemPlacementTool,
   isOpeningPlacementTool,
   isWallDrawTool,
 } from '@traceroom/renderer'
-import { Magnet, Maximize2, PanelLeftOpen, PanelRightOpen, ZoomIn, ZoomOut } from 'lucide-react'
+import {
+  Image as ImageIcon,
+  Magnet,
+  Maximize2,
+  PanelLeftOpen,
+  PanelRightOpen,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react'
 import { useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { useStudioStore } from '../store/use-studio-store.js'
 
 import { openingMeasurements } from './OpeningInspector.js'
 import { MeasurementLabels, useMeasurements } from './SelectionMeasurements.js'
+import { UnderlayPanel } from './UnderlayPanel.js'
 
 export interface CanvasStageHandle {
   rotateQuarter: (dir: 1 | -1) => void
@@ -47,6 +57,9 @@ export function CanvasStage({ ref }: CanvasStageProps) {
   )
   const [clearanceLabels, setClearanceLabels] = useState<ClearanceLabelProjection[]>([])
   const [measureProjection, setMeasureProjectionLocal] = useState<MeasureProjection | null>(null)
+  const [calibrationProjection, setCalibrationProjection] =
+    useState<UnderlayCalibrationProjection | null>(null)
+  const [calibrationInput, setCalibrationInput] = useState('')
   const [drawPreview, setDrawPreview] = useState<DrawWallPreview | null>(null)
 
   const {
@@ -55,6 +68,8 @@ export function CanvasStage({ ref }: CanvasStageProps) {
     wallCutawayMode,
     tool,
     snappingEnabled,
+    underlay,
+    underlayPanelOpen,
     leftSidebarCollapsed,
     rightSidebarCollapsed,
     selectedItemIds,
@@ -66,6 +81,8 @@ export function CanvasStage({ ref }: CanvasStageProps) {
     setTool,
     setViewMode,
     toggleSnapping,
+    toggleUnderlayPanel,
+    applyUnderlayCalibration,
     toggleLeftSidebar,
     toggleRightSidebar,
     undo,
@@ -194,6 +211,18 @@ export function CanvasStage({ ref }: CanvasStageProps) {
         setMeasureProjectionLocal(m)
         useStudioStore.getState().setMeasureProjection(m)
       },
+      onUnderlayCalibrationChange: (cal) => {
+        setCalibrationProjection(cal)
+        useStudioStore.getState().setUnderlayCalibration(cal)
+        if (cal?.locked) {
+          setCalibrationInput((prev) => (prev ? prev : String(Math.round(cal.currentCm))))
+        } else if (!cal) {
+          setCalibrationInput('')
+        }
+      },
+      onUnderlayMoveCommit: (offsetX, offsetY) => {
+        useStudioStore.getState().updateUnderlay({ offsetX, offsetY })
+      },
       onCancelTool: () => useStudioStore.getState().setTool('select'),
       onAddWallCommit: (x1, y1, x2, y2, precise = false, kind = 'wall') => {
         const s = useStudioStore.getState()
@@ -215,6 +244,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
     })
     viewportRef.current = vp
     vp.setSnappingEnabled(useStudioStore.getState().snappingEnabled)
+    vp.setUnderlay(useStudioStore.getState().underlay)
     vp.setDocument(useStudioStore.getState().doc, true)
     return () => {
       vp.dispose()
@@ -244,6 +274,10 @@ export function CanvasStage({ ref }: CanvasStageProps) {
   useEffect(() => {
     viewportRef.current?.setSnappingEnabled(snappingEnabled)
   }, [snappingEnabled])
+
+  useEffect(() => {
+    viewportRef.current?.setUnderlay(underlay)
+  }, [underlay])
 
   useEffect(() => {
     viewportRef.current?.setObjectSelection(
@@ -295,6 +329,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
         const cancelledOpening = viewportRef.current?.cancelOpeningInteraction() ?? false
         const cancelledWall = viewportRef.current?.cancelWallInteraction()
         viewportRef.current?.clearMeasurement()
+        viewportRef.current?.clearUnderlayCalibration()
         const hadActiveTool = useStudioStore.getState().tool !== 'select'
         setTool('select')
         if (!cancelledItem && !cancelledOpening && !cancelledWall && !hadActiveTool)
@@ -505,6 +540,86 @@ export function CanvasStage({ ref }: CanvasStageProps) {
             <span>移动鼠标到画布预览落位 · R 旋转 90° · Shift 解除吸附 · Esc 取消</span>
           )}
         </div>
+      )}
+
+      {/* Underlay Scale Calibration HUD */}
+      {tool === 'calibrate_underlay' && (
+        <>
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 rounded-lg border border-[#D96B27] bg-white/95 px-3 py-1.5 text-xs font-medium text-[#9A4210] whitespace-nowrap shadow-xs">
+            {calibrationProjection?.locked ? (
+              <>
+                <label className="flex items-center gap-1.5">
+                  实测长度
+                  <input
+                    type="number"
+                    aria-label="底图标定实测长度"
+                    min={10}
+                    max={10000}
+                    step={0.1}
+                    value={calibrationInput}
+                    onChange={(e) => setCalibrationInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        applyUnderlayCalibration(Number(calibrationInput))
+                      } else if (e.key === 'Escape') {
+                        viewportRef.current?.clearUnderlayCalibration()
+                        setTool('select')
+                      }
+                    }}
+                    className="w-20 rounded border border-[#E5B08C] px-1.5 py-0.5 font-mono text-[#2A2723] tabular-nums focus:outline-[#D96B27]"
+                  />
+                  cm
+                </label>
+                <button
+                  type="button"
+                  onClick={() => applyUnderlayCalibration(Number(calibrationInput))}
+                  className="rounded bg-[#D96B27] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#B8571C]"
+                >
+                  应用比例
+                </button>
+                <button
+                  type="button"
+                  onClick={() => viewportRef.current?.clearUnderlayCalibration()}
+                  className="rounded border border-[#E5C5B0] px-2 py-1 text-[11px] text-[#7D4B2A] hover:bg-[#FDF3EC]"
+                >
+                  重选
+                </button>
+              </>
+            ) : (
+              <span>
+                标定底图比例尺：请依次点击底图上一段已知尺寸墙体的起点与终点（右键清除 · Esc 退出）
+              </span>
+            )}
+          </div>
+          {calibrationProjection && (
+            <div className="pointer-events-none absolute inset-0 overflow-hidden">
+              {(
+                [
+                  ['A', calibrationProjection.startScreen],
+                  ['B', calibrationProjection.endScreen],
+                ] as const
+              ).map(([lbl, pt]) => (
+                <span
+                  key={lbl}
+                  style={{ left: pt.x, top: pt.y }}
+                  className="absolute -translate-x-1/2 -translate-y-1/2 grid place-items-center size-5 rounded-full border-2 border-[#D96B27] bg-white font-mono text-[11px] font-semibold text-[#B55014] shadow-sm"
+                >
+                  {lbl}
+                </span>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+
+      {tool === 'move_underlay' && (
+        <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 rounded-full border border-[#3D7A68] bg-white/95 px-3 py-1 text-xs font-medium text-[#2B6251] whitespace-nowrap shadow-xs">
+          拖动底图调整位置 · 松手确认 · Esc 退出
+        </div>
+      )}
+
+      {underlayPanelOpen && tool !== 'calibrate_underlay' && tool !== 'move_underlay' && (
+        <UnderlayPanel />
       )}
 
       {/* Measure tool HUD & projected distance badge */}
@@ -824,6 +939,21 @@ export function CanvasStage({ ref }: CanvasStageProps) {
         >
           <Magnet className="h-3 w-3" />
           <span>吸附</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={toggleUnderlayPanel}
+          aria-pressed={underlayPanelOpen}
+          title="上传与校准 2D 户型底图用于描图起稿"
+          className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium shadow-xs transition ${
+            underlayPanelOpen || underlay
+              ? 'border-[#3D7A68] bg-[#EDF6F2]/95 text-[#2B6251]'
+              : 'border-[#D8D0C0] bg-[#FBF9F4]/92 text-[#544E46] hover:bg-[#EFEAE0]'
+          }`}
+        >
+          <ImageIcon className="h-3 w-3" />
+          <span>{underlay ? '底图 · 已载入' : '底图'}</span>
         </button>
 
         <span className="hidden md:inline-block rounded-md border border-[#DED7C8]/80 bg-[#FBF9F4]/85 px-2.5 py-1 text-[11px] text-[#7A7368]">
