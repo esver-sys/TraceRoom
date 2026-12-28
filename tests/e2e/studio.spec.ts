@@ -21,6 +21,24 @@ test('工作台的构建版本与根项目一致', async ({ page }) => {
   )
 })
 
+test('生产页面加载的入口和预加载脚本均不超过 500 kB', async ({ page }) => {
+  const scripts = await page.evaluate(() =>
+    performance
+      .getEntriesByType('resource')
+      .filter(
+        (entry): entry is PerformanceResourceTiming =>
+          entry instanceof PerformanceResourceTiming &&
+          new URL(entry.name).pathname.endsWith('.js'),
+      )
+      .map((entry) => ({ name: new URL(entry.name).pathname, bytes: entry.decodedBodySize })),
+  )
+  expect(scripts.length).toBeGreaterThan(0)
+  for (const script of scripts) {
+    expect(script.bytes, script.name).toBeGreaterThan(0)
+    expect(script.bytes, script.name).toBeLessThanOrEqual(500_000)
+  }
+})
+
 test('2D 框选和 Shift 混选，批量删除后一次撤销恢复', async ({ page }) => {
   const plan = await openPlan(page)
   await plan.drag(-30, -30, 550, 120)

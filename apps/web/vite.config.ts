@@ -32,6 +32,7 @@ export default defineConfig({
         manualChunks(id) {
           if (id.includes('/node_modules/three/build/three.core.js')) return 'three-core'
           if (id.includes('/node_modules/three/')) return 'three-webgl'
+          if (/\/packages\/(core|catalog|schema)\/src\//.test(id)) return 'scene-core'
           if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id)) return 'react'
         },
       },
