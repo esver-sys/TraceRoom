@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { TraceRoomEngine } from '../../src/index.js'
+import { TraceRoomEngine, createStarterStudioDoc } from '../../src/index.js'
 
 describe('Engine history and notifications', () => {
   it('reports a change of catalog under a reused short ID as replacement', () => {
@@ -117,5 +117,54 @@ describe('Engine history and notifications', () => {
     })
     expect(engine.getHistoryMeta()).toMatchObject({ count: 1, undoLabel: 'empty' })
     expect(notify).toHaveBeenCalledExactlyOnceWith(engine.getDocument(), 1, 'empty')
+  })
+
+  it('exposes history timeline entries and jumps multiple steps cleanly', () => {
+    const engine = new TraceRoomEngine(createStarterStudioDoc())
+    engine.setTitle('第一步')
+    engine.setTheme('blueprint')
+    engine.setTitle('第三步')
+
+    const timeline = engine.getHistoryTimeline()
+    expect(timeline.map((e) => [e.delta, e.kind, e.label])).toEqual([
+      [-1, 'undo', '重命名方案'],
+      [-2, 'undo', '切换主题为 blueprint'],
+      [-3, 'undo', '重命名方案'],
+    ])
+
+    expect(engine.jumpHistory(-2)).toBe(2)
+    expect(engine.getDocument().meta.title).toBe('第一步')
+    expect(engine.getDocument().meta.theme).toBe('paper_oak')
+
+    const afterJump = engine.getHistoryTimeline()
+    expect(afterJump.filter((e) => e.kind === 'redo')).toHaveLength(2)
+    expect(engine.jumpHistory(2)).toBe(2)
+    expect(engine.getDocument().meta.title).toBe('第三步')
+    expect(engine.getDocument().meta.theme).toBe('blueprint')
+  })
+
+  it('loads legacy scene JSON containing obsolete variant fields cleanly', () => {
+    const base = createStarterStudioDoc()
+    const legacyRaw = {
+      ...base,
+      activeVariantId: 'v1',
+      variants: [
+        {
+          id: 'v1',
+          name: '主方案',
+          theme: 'paper_oak',
+          roomStyles: [],
+          items: base.items,
+          createdAt: 1,
+          updatedAt: 2,
+        },
+      ],
+    }
+    const engine = new TraceRoomEngine()
+    const loaded = engine.loadDocument(legacyRaw, '导入旧版方案')
+    expect(loaded.meta.title).toBe(base.meta.title)
+    expect(loaded.items).toHaveLength(base.items.length)
+    expect('variants' in loaded).toBe(false)
+    expect('activeVariantId' in loaded).toBe(false)
   })
 })

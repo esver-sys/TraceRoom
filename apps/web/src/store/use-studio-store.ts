@@ -3,7 +3,6 @@ import {
   STARTER_TEMPLATES,
   type StarterTemplateId,
   TraceRoomEngine,
-  type VariantSummary,
   createStarterStudioDoc,
   createStarterTemplateDoc,
   formatLength,
@@ -29,21 +28,22 @@ import {
   type WallSelectOptions,
   isItemPlacementTool,
 } from '@traceroom/renderer'
-import type {
-  BomSummary,
-  ModifyItemInput,
-  ModifyWallGroupInput,
-  ModifyWallInput,
-  MoveSelectionInput,
-  SceneDocument,
-  SceneItem,
-  ThemeId,
-  Unit,
-  ValidationIssue,
+import {
+  type BomSummary,
+  type ModifyItemInput,
+  type ModifyWallGroupInput,
+  type ModifyWallInput,
+  type MoveSelectionInput,
+  type SceneDocument,
+  type SceneItem,
+  type ThemeId,
+  type Unit,
+  type ValidationIssue,
+  parseSceneDocument,
 } from '@traceroom/schema'
 import { create } from 'zustand'
 import { type RemoteState, createRemoteCanvas } from '../lib/remote-canvas.js'
-import type { AutosaveDraftRecord, SavedProjectRecord } from '../lib/storage.js'
+import type { SavedProjectRecord } from '../lib/storage.js'
 import { applyUnderlayScaleCalibration } from '../lib/underlay-image.js'
 
 export type LeftTab = 'catalog' | 'rooms' | 'audit' | 'projects'
@@ -56,16 +56,16 @@ interface StudioState extends ObjectSelection {
   revision: number
   issues: ValidationIssue[]
   bom: BomSummary
-  variants: VariantSummary[]
   historyTimeline: HistoryTimelineEntry[]
   canUndo: boolean
   canRedo: boolean
   undoLabel: string | undefined
 
+  autoSaveEnabled: boolean
+  isAutoSaving: boolean
   hasUnsavedChanges: boolean
   lastSavedAt: number | null
   autosavedAt: number | null
-  recoverableDraft: AutosaveDraftRecord | null
 
   viewMode: ViewMode
   projectionMode: ProjectionMode
@@ -146,16 +146,13 @@ interface StudioState extends ObjectSelection {
   redo: () => void
   jumpHistory: (delta: number) => void
 
-  // Variants
-  createVariant: (name: string, clearItems?: boolean) => boolean
-  switchVariant: (variantId: string) => void
-  renameVariant: (variantId: string, name: string) => void
-  deleteVariant: (variantId: string) => void
-  mergeVariantRoom: (sourceVariantId: string, roomId: string, includeRoomStyle?: boolean) => boolean
-
   // Projects & Auto-save
+  setAutoSaveEnabled: (enabled: boolean) => void
+  registerThumbnailCapturer: (capturer: (() => string | null) | null) => void
+  hydrateLocalProjects: () => Promise<void>
+  flushAutoSave: () => Promise<void>
   loadTemplate: (kind: StarterTemplateId) => void
-  importProjectDocument: (raw: unknown, fileName: string) => void
+  importProjectDocument: (raw: unknown, fileName: string) => Promise<void>
   saveCurrentProject: (thumbnail?: string) => Promise<void>
   saveProjectAsCopy: (newTitle?: string, thumbnail?: string) => Promise<void>
   refreshProjects: () => Promise<void>
@@ -163,17 +160,15 @@ interface StudioState extends ObjectSelection {
   renameSavedProject: (id: string, newTitle: string) => Promise<void>
   duplicateSavedProject: (id: string) => Promise<void>
   removeSavedProject: (id: string) => Promise<void>
-  checkRecoverableDraft: () => Promise<void>
-  restoreRecoverableDraft: () => Promise<void>
-  dismissRecoverableDraft: () => Promise<void>
 
   setBridgeUrl: (url: string) => void
   connectBridge: (url?: string) => void
   disconnectBridge: () => void
 }
 
-const AUTOSAVE_FLAG_KEY = 'traceroom:has_autosave_v1'
-const AUTOSAVE_DEBOUNCE_MS = 900
+const AUTO_SAVE_PREF_KEY = 'traceroom:auto_save_v1'
+const LAST_PROJECT_ID_KEY = 'traceroom:last_project_id_v1'
+const AUTOSAVE_DEBOUNCE_MS = 800
 
 const engine = new TraceRoomEngine(createStarterStudioDoc())
 let bridgeSocket: WebSocket | null = null
@@ -181,6 +176,50 @@ let suppressBridgePush = false
 let suppressAutosave = false
 let toastTimer: ReturnType<typeof setTimeout> | null = null
 let autosaveTimer: ReturnType<typeof setTimeout> | null = null
+let thumbnailCapturer: (() => string | null) | null = null
+
+function readAutoSavePref(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return true
+    return localStorage.getItem(AUTO_SAVE_PREF_KEY) !== '0'
+  } catch {
+    return true
+  }
+}
+
+function writeAutoSavePref(enabled: boolean): void {
+  try {
+    if (typeof localStorage === 'undefined') return
+    localStorage.setItem(AUTO_SAVE_PREF_KEY, enabled ? '1' : '0')
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function readLastProjectId(): string | null {
+  try {
+    if (typeof localStorage === 'undefined') return null
+    const id = localStorage.getItem(LAST_PROJECT_ID_KEY)
+    return id?.trim() ? id : null
+  } catch {
+    return null
+  }
+}
+
+function writeLastProjectId(id: string | null): void {
+  try {
+    if (typeof localStorage === 'undefined') return
+    if (id) localStorage.setItem(LAST_PROJECT_ID_KEY, id)
+    else localStorage.removeItem(LAST_PROJECT_ID_KEY)
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function createFreshProjectId(): string {
+  const rand = Math.random().toString(36).slice(2, 6)
+  return `proj_${Date.now()}_${rand}`
+}
 
 function toggleId(ids: string[], id: string) {
   return ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id]
@@ -232,33 +271,89 @@ export const useStudioStore = create<StudioState>((set, get) => {
     }
   }
 
+  const persistSnapshotToProjects = async (
+    docSnapshot: SceneDocument,
+    snapshotRevision: number,
+    underlaySnapshot: FloorplanUnderlay | null,
+    isAuto: boolean,
+    explicitThumb?: string,
+  ) => {
+    if (typeof indexedDB === 'undefined') return null
+    if (isAuto) set({ isAutoSaving: true })
+    try {
+      const thumb = explicitThumb ?? thumbnailCapturer?.() ?? undefined
+      const { saveProjectToDb, saveUnderlayToDb, listSavedProjects } = await import(
+        '../lib/storage.js'
+      )
+      const saved = await saveProjectToDb(docSnapshot, thumb)
+      if (underlaySnapshot) {
+        await saveUnderlayToDb(docSnapshot.meta.id, underlaySnapshot)
+      }
+      const list = await listSavedProjects()
+      const stillCurrent =
+        engine.getDocument().meta.id === docSnapshot.meta.id &&
+        engine.getRevision() === snapshotRevision
+      if (stillCurrent) {
+        writeLastProjectId(docSnapshot.meta.id)
+      }
+      set((s) => ({
+        savedProjects: list,
+        isAutoSaving: false,
+        ...(stillCurrent
+          ? {
+              hasUnsavedChanges: false,
+              lastSavedAt: saved.updatedAt,
+              autosavedAt: isAuto ? saved.updatedAt : null,
+            }
+          : {
+              hasUnsavedChanges: s.hasUnsavedChanges,
+            }),
+      }))
+      return saved
+    } catch {
+      if (isAuto) set({ isAutoSaving: false })
+      return null
+    }
+  }
+
+  const flushPendingSnapshotBeforeSwitch = () => {
+    cancelPendingAutosave()
+    const s = get()
+    if (!s.autoSaveEnabled || !s.hasUnsavedChanges || typeof indexedDB === 'undefined') return
+    const pendingDoc = engine.getDocument()
+    const pendingRev = engine.getRevision()
+    const pendingUnderlay = s.underlay
+    const thumb = thumbnailCapturer?.() ?? undefined
+    void import('../lib/storage.js')
+      .then(async ({ saveProjectToDb, saveUnderlayToDb, listSavedProjects }) => {
+        await saveProjectToDb(pendingDoc, thumb)
+        if (pendingUnderlay) {
+          await saveUnderlayToDb(pendingDoc.meta.id, pendingUnderlay)
+        }
+        const list = await listSavedProjects()
+        if (
+          engine.getRevision() !== pendingRev ||
+          engine.getDocument().meta.id !== pendingDoc.meta.id
+        ) {
+          set({ savedProjects: list })
+        }
+      })
+      .catch(() => {
+        // ignore background flush errors
+      })
+  }
+
   const scheduleAutosave = () => {
-    if (typeof indexedDB === 'undefined') return
+    if (!get().autoSaveEnabled || typeof indexedDB === 'undefined') return
     cancelPendingAutosave()
     autosaveTimer = globalThis.setTimeout(() => {
       autosaveTimer = null
+      if (!get().autoSaveEnabled || !get().hasUnsavedChanges) return
       const latestDoc = engine.getDocument()
-      void import('../lib/storage.js')
-        .then(({ saveAutosaveDraft }) => saveAutosaveDraft(latestDoc))
-        .then((saved) => {
-          if (get().hasUnsavedChanges) {
-            set({ autosavedAt: saved.updatedAt })
-          }
-        })
-        .catch(() => {
-          // ignore background autosave failures
-        })
+      const latestRev = engine.getRevision()
+      const latestUnderlay = get().underlay
+      void persistSnapshotToProjects(latestDoc, latestRev, latestUnderlay, true)
     }, AUTOSAVE_DEBOUNCE_MS)
-  }
-
-  const clearAutosaveQuietly = () => {
-    cancelPendingAutosave()
-    if (typeof indexedDB === 'undefined') return
-    void import('../lib/storage.js')
-      .then(({ clearAutosaveDraft }) => clearAutosaveDraft())
-      .catch(() => {
-        // ignore
-      })
   }
 
   const persistUnderlayQuietly = (projectId: string, underlay: FloorplanUnderlay | null) => {
@@ -309,7 +404,6 @@ export const useStudioStore = create<StudioState>((set, get) => {
       revision,
       issues: engine.validate(),
       bom: engine.getBom(),
-      variants: engine.listVariants(),
       historyTimeline: engine.getHistoryTimeline(),
       canUndo: engine.canUndo(),
       canRedo: engine.canRedo(),
@@ -329,16 +423,16 @@ export const useStudioStore = create<StudioState>((set, get) => {
     revision: engine.getRevision(),
     issues: engine.validate(),
     bom: engine.getBom(),
-    variants: engine.listVariants(),
     historyTimeline: engine.getHistoryTimeline(),
     canUndo: false,
     canRedo: false,
     undoLabel: undefined,
 
+    autoSaveEnabled: readAutoSavePref(),
+    isAutoSaving: false,
     hasUnsavedChanges: false,
     lastSavedAt: null,
     autosavedAt: null,
-    recoverableDraft: null,
 
     viewMode: '3d',
     projectionMode: 'perspective',
@@ -378,7 +472,6 @@ export const useStudioStore = create<StudioState>((set, get) => {
         revision: engine.getRevision(),
         issues: engine.validate(),
         bom: engine.getBom(),
-        variants: engine.listVariants(),
         historyTimeline: engine.getHistoryTimeline(),
         canUndo: engine.canUndo(),
         canRedo: engine.canRedo(),
@@ -811,65 +904,86 @@ export const useStudioStore = create<StudioState>((set, get) => {
       }
     },
 
-    createVariant: (name, clearItems = false) => {
-      try {
-        const created = engine.createVariant({ name, clearItems })
-        set({
-          ...selection(),
-        })
-        get().showToast(`已新建并切换至分支「${created.name}」`)
-        return true
-      } catch (err) {
-        get().showToast(err instanceof Error ? err.message : '新建方案分支失败')
-        return false
+    setAutoSaveEnabled: (enabled) => {
+      writeAutoSavePref(enabled)
+      if (!enabled) {
+        cancelPendingAutosave()
+        set({ autoSaveEnabled: false, isAutoSaving: false })
+        get().showToast('已暂停自动保存，请记得手动按 Ctrl+S 保存')
+        return
       }
+      set({ autoSaveEnabled: true })
+      if (get().hasUnsavedChanges) {
+        void get().flushAutoSave()
+      }
+      get().showToast('已开启自动保存，修改将自动同步至本地方案库')
     },
 
-    switchVariant: (variantId) => {
-      try {
-        const target = engine.switchVariant({ variantId })
-        set({
-          ...selection(),
-          highlightedAddedIds: [],
-        })
-        get().showToast(`已切换至方案分支「${target.name}」`)
-      } catch (err) {
-        get().showToast(err instanceof Error ? err.message : '切换分支失败')
-      }
+    registerThumbnailCapturer: (capturer) => {
+      thumbnailCapturer = capturer
     },
 
-    renameVariant: (variantId, name) => {
+    hydrateLocalProjects: async () => {
+      if (typeof indexedDB === 'undefined') return
       try {
-        const updated = engine.renameVariant(variantId, name)
-        get().showToast(`已将分支重命名为「${updated.name}」`)
-      } catch (err) {
-        get().showToast(err instanceof Error ? err.message : '重命名分支失败')
-      }
-    },
+        const {
+          consumeLegacyAutosaveDraft,
+          listSavedProjects,
+          loadSavedProjectFromDb,
+          saveProjectToDb,
+        } = await import('../lib/storage.js')
 
-    deleteVariant: (variantId) => {
-      try {
-        if (engine.deleteVariant(variantId)) {
-          get().showToast('已删除方案分支，可按 Ctrl+Z 撤销')
+        let restoreId = readLastProjectId()
+        const legacyDraft = await consumeLegacyAutosaveDraft()
+        if (legacyDraft) {
+          const migrated = parseSceneDocument(legacyDraft.document)
+          await saveProjectToDb(migrated)
+          restoreId = migrated.meta.id
+          writeLastProjectId(restoreId)
         }
-      } catch (err) {
-        get().showToast(err instanceof Error ? err.message : '删除分支失败')
+
+        const list = await listSavedProjects()
+        set({ savedProjects: list })
+
+        if (restoreId) {
+          const record = await loadSavedProjectFromDb(restoreId)
+          if (record) {
+            suppressAutosave = true
+            try {
+              engine.loadDocument(record.document, `恢复「${record.title}」`)
+            } finally {
+              suppressAutosave = false
+            }
+            set({
+              ...selection(),
+              highlightedAddedIds: [],
+              hasUnsavedChanges: false,
+              lastSavedAt: record.updatedAt,
+              autosavedAt: null,
+              underlay: null,
+              underlayCalibration: null,
+            })
+            await get().loadUnderlayForProject(record.id)
+            return
+          }
+          writeLastProjectId(null)
+        }
+
+        await get().loadUnderlayForProject(get().doc.meta.id)
+      } catch {
+        // ignore startup hydration errors in restricted environments
       }
     },
 
-    mergeVariantRoom: (sourceVariantId, roomId, includeRoomStyle = true) => {
-      try {
-        const res = engine.mergeVariantRoom({ sourceVariantId, roomId, includeRoomStyle })
-        set({ ...selection(), highlightedAddedIds: [] })
-        get().showToast(`已合并「${res.roomName}」布局（${res.mergedItemCount} 件家具），可撤销`)
-        return true
-      } catch (err) {
-        get().showToast(err instanceof Error ? err.message : '局部合并失败')
-        return false
-      }
+    flushAutoSave: async () => {
+      cancelPendingAutosave()
+      const s = get()
+      if (!s.autoSaveEnabled || !s.hasUnsavedChanges || typeof indexedDB === 'undefined') return
+      await persistSnapshotToProjects(engine.getDocument(), engine.getRevision(), s.underlay, true)
     },
 
     loadTemplate: (kind) => {
+      flushPendingSnapshotBeforeSwitch()
       void remote.stop()
       const meta = STARTER_TEMPLATES.find((t) => t.id === kind)
       const label = meta ? `加载 ${meta.name}` : '加载模板'
@@ -880,72 +994,82 @@ export const useStudioStore = create<StudioState>((set, get) => {
       } finally {
         suppressAutosave = false
       }
-      clearAutosaveQuietly()
+      writeLastProjectId(null)
       set({
         ...selection(),
         highlightedAddedIds: [],
         hasUnsavedChanges: false,
+        lastSavedAt: null,
         autosavedAt: null,
-        recoverableDraft: null,
         underlay: null,
         underlayCalibration: null,
       })
       get().showToast(meta ? `已载入「${meta.name}」` : '已载入户型模板')
     },
 
-    importProjectDocument: (raw, fileName) => {
+    importProjectDocument: async (raw, fileName) => {
+      const parsed = parseSceneDocument(raw)
+      flushPendingSnapshotBeforeSwitch()
       void remote.stop()
+
+      const fallbackTitle = fileName.replace(/(\.traceroom)?\.json$/i, '').trim() || '导入方案'
+      const freshDoc = structuredClone(parsed)
+      freshDoc.meta.id = createFreshProjectId()
+      freshDoc.meta.title = freshDoc.meta.title.trim() || fallbackTitle
+
       suppressAutosave = true
       try {
-        engine.loadDocument(raw, `导入 ${fileName}`)
+        engine.loadDocument(freshDoc, `导入「${freshDoc.meta.title}」`)
       } finally {
         suppressAutosave = false
       }
-      clearAutosaveQuietly()
+
+      const loadedDoc = engine.getDocument()
       set({
         ...selection(),
         highlightedAddedIds: [],
         hasUnsavedChanges: false,
         autosavedAt: null,
-        recoverableDraft: null,
         underlay: null,
         underlayCalibration: null,
       })
-      void get().loadUnderlayForProject(engine.getDocument().meta.id)
-      get().showToast(`已成功导入「${fileName}」`)
+
+      if (typeof indexedDB !== 'undefined') {
+        const { saveProjectToDb, listSavedProjects } = await import('../lib/storage.js')
+        const saved = await saveProjectToDb(loadedDoc)
+        writeLastProjectId(saved.id)
+        const list = await listSavedProjects()
+        set({
+          savedProjects: list,
+          lastSavedAt: saved.updatedAt,
+          hasUnsavedChanges: false,
+        })
+      }
+      get().showToast(`已导入并保存为新方案「${loadedDoc.meta.title}」`)
     },
 
     saveCurrentProject: async (thumbnail) => {
       cancelPendingAutosave()
       const doc = engine.getDocument()
-      const { saveProjectToDb, listSavedProjects, clearAutosaveDraft, saveUnderlayToDb } =
-        await import('../lib/storage.js')
-      const saved = await saveProjectToDb(doc, thumbnail)
-      const currentUnderlay = get().underlay
-      if (currentUnderlay) {
-        await saveUnderlayToDb(doc.meta.id, currentUnderlay)
+      const saved = await persistSnapshotToProjects(
+        doc,
+        engine.getRevision(),
+        get().underlay,
+        false,
+        thumbnail,
+      )
+      if (saved) {
+        get().showToast(`已保存「${doc.meta.title}」到本地 IndexedDB`)
       }
-      await clearAutosaveDraft()
-      const list = await listSavedProjects()
-      set({
-        savedProjects: list,
-        hasUnsavedChanges: false,
-        lastSavedAt: saved.updatedAt,
-        autosavedAt: null,
-        recoverableDraft: null,
-      })
-      get().showToast(`已保存「${doc.meta.title}」到本地 IndexedDB`)
     },
 
     saveProjectAsCopy: async (newTitle, thumbnail) => {
       cancelPendingAutosave()
       const doc = engine.getDocument()
       const targetTitle = newTitle?.trim() || `${doc.meta.title} 副本`
-      const { saveProjectAsNewToDb, listSavedProjects, clearAutosaveDraft } = await import(
-        '../lib/storage.js'
-      )
+      const { saveProjectAsNewToDb, listSavedProjects } = await import('../lib/storage.js')
       const saved = await saveProjectAsNewToDb(doc, targetTitle, thumbnail)
-      await clearAutosaveDraft()
+      writeLastProjectId(saved.id)
       void remote.stop()
       suppressAutosave = true
       try {
@@ -959,7 +1083,6 @@ export const useStudioStore = create<StudioState>((set, get) => {
         hasUnsavedChanges: false,
         lastSavedAt: saved.updatedAt,
         autosavedAt: null,
-        recoverableDraft: null,
       })
       get().showToast(`已另存为新方案「${saved.title}」`)
     },
@@ -971,6 +1094,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
     },
 
     openSavedProject: (record) => {
+      flushPendingSnapshotBeforeSwitch()
       void remote.stop()
       suppressAutosave = true
       try {
@@ -978,14 +1102,13 @@ export const useStudioStore = create<StudioState>((set, get) => {
       } finally {
         suppressAutosave = false
       }
-      clearAutosaveQuietly()
+      writeLastProjectId(record.id)
       set({
         ...selection(),
         highlightedAddedIds: [],
         hasUnsavedChanges: false,
         lastSavedAt: record.updatedAt,
         autosavedAt: null,
-        recoverableDraft: null,
         underlay: null,
         underlayCalibration: null,
       })
@@ -1024,61 +1147,12 @@ export const useStudioStore = create<StudioState>((set, get) => {
     removeSavedProject: async (id) => {
       const { deleteSavedProject, listSavedProjects } = await import('../lib/storage.js')
       await deleteSavedProject(id)
+      if (get().doc.meta.id === id) {
+        writeLastProjectId(null)
+      }
       const list = await listSavedProjects()
       set({ savedProjects: list })
       get().showToast('已删除本地方案')
-    },
-
-    checkRecoverableDraft: async () => {
-      try {
-        if (
-          typeof indexedDB === 'undefined' ||
-          typeof localStorage === 'undefined' ||
-          localStorage.getItem(AUTOSAVE_FLAG_KEY) !== '1'
-        ) {
-          return
-        }
-      } catch {
-        return
-      }
-      const { loadAutosaveDraft, clearAutosaveDraft } = await import('../lib/storage.js')
-      const draft = await loadAutosaveDraft()
-      if (!draft) {
-        await clearAutosaveDraft()
-        return
-      }
-      set({ recoverableDraft: draft })
-    },
-
-    restoreRecoverableDraft: async () => {
-      const draft = get().recoverableDraft
-      if (!draft) return
-      const { clearAutosaveDraft } = await import('../lib/storage.js')
-      void remote.stop()
-      suppressAutosave = true
-      try {
-        engine.loadDocument(draft.document, `恢复草稿「${draft.title}」`)
-      } finally {
-        suppressAutosave = false
-      }
-      await clearAutosaveDraft()
-      set({
-        ...selection(),
-        highlightedAddedIds: [],
-        recoverableDraft: null,
-        hasUnsavedChanges: true,
-        autosavedAt: null,
-        underlay: null,
-        underlayCalibration: null,
-      })
-      void get().loadUnderlayForProject(draft.projectId)
-      get().showToast(`已恢复未保存草稿「${draft.title}」`)
-    },
-
-    dismissRecoverableDraft: async () => {
-      const { clearAutosaveDraft } = await import('../lib/storage.js')
-      await clearAutosaveDraft()
-      set({ recoverableDraft: null })
     },
 
     setBridgeUrl: (bridgeUrl) => set({ bridgeUrl }),

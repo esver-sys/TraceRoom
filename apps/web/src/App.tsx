@@ -1,4 +1,3 @@
-import { RotateCcw, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { BlueprintPrintSheet } from './components/BlueprintPrintSheet.js'
 import { CanvasStage, type CanvasStageHandle } from './components/CanvasStage.js'
@@ -11,17 +10,35 @@ export function App() {
   const stageRef = useRef<CanvasStageHandle>(null)
   const toast = useStudioStore((s) => s.toast)
   const hasUnsavedChanges = useStudioStore((s) => s.hasUnsavedChanges)
-  const recoverableDraft = useStudioStore((s) => s.recoverableDraft)
-  const checkRecoverableDraft = useStudioStore((s) => s.checkRecoverableDraft)
-  const loadUnderlayForProject = useStudioStore((s) => s.loadUnderlayForProject)
-  const restoreRecoverableDraft = useStudioStore((s) => s.restoreRecoverableDraft)
-  const dismissRecoverableDraft = useStudioStore((s) => s.dismissRecoverableDraft)
+  const registerThumbnailCapturer = useStudioStore((s) => s.registerThumbnailCapturer)
+  const hydrateLocalProjects = useStudioStore((s) => s.hydrateLocalProjects)
+  const flushAutoSave = useStudioStore((s) => s.flushAutoSave)
   const saveCurrentProject = useStudioStore((s) => s.saveCurrentProject)
 
   useEffect(() => {
-    void checkRecoverableDraft()
-    void loadUnderlayForProject(useStudioStore.getState().doc.meta.id)
-  }, [checkRecoverableDraft, loadUnderlayForProject])
+    registerThumbnailCapturer(() => stageRef.current?.capturePng() ?? null)
+    void hydrateLocalProjects()
+    return () => {
+      registerThumbnailCapturer(null)
+    }
+  }, [hydrateLocalProjects, registerThumbnailCapturer])
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        void flushAutoSave()
+      }
+    }
+    const onPageHide = () => {
+      void flushAutoSave()
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    window.addEventListener('pagehide', onPageHide)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      window.removeEventListener('pagehide', onPageHide)
+    }
+  }, [flushAutoSave])
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -53,36 +70,6 @@ export function App() {
           onRotate={(dir) => stageRef.current?.rotateQuarter(dir)}
           onCapturePng={() => stageRef.current?.capturePng() ?? null}
         />
-        {recoverableDraft && (
-          <section
-            aria-label="自动保存草稿恢复"
-            className="shrink-0 border-b border-[#E9D3A3] bg-[#FDF9EC] px-4 py-1.5 flex items-center justify-between gap-3 text-xs text-[#7C5310]"
-          >
-            <span>
-              检测到上次未保存的自动暂存草稿「{recoverableDraft.title}」（
-              {new Date(recoverableDraft.updatedAt).toLocaleString()}）
-            </span>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => void restoreRecoverableDraft()}
-                className="flex items-center gap-1 rounded border border-[#3D7A68] bg-[#3D7A68] px-2.5 py-0.5 text-[11px] font-medium text-white hover:bg-[#326757]"
-              >
-                <RotateCcw className="h-3 w-3" />
-                恢复草稿
-              </button>
-              <button
-                type="button"
-                onClick={() => void dismissRecoverableDraft()}
-                aria-label="忽略草稿"
-                className="flex items-center gap-0.5 rounded border border-[#DEC798] bg-white px-2 py-0.5 text-[11px] text-[#6D5220] hover:bg-[#F7EED7]"
-              >
-                <X className="h-3 w-3" />
-                忽略
-              </button>
-            </div>
-          </section>
-        )}
         <main className="flex-1 flex min-h-0 overflow-hidden">
           <LeftSidebar onCapturePng={() => stageRef.current?.capturePng() ?? null} />
           <CanvasStage ref={stageRef} />

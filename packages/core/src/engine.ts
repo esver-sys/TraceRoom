@@ -3,9 +3,7 @@ import type {
   AddOpeningInput,
   BomSummary,
   CreateRectRoomInput,
-  CreateVariantInput,
   DetachWallEndInput,
-  MergeVariantRoomInput,
   ModifyItemInput,
   ModifyOpeningInput,
   ModifyWallGroupInput,
@@ -18,8 +16,6 @@ import type {
   SceneDigest,
   SceneDocument,
   SceneItem,
-  SceneVariant,
-  SwitchVariantInput,
   ThemeId,
   Unit,
   UpdateRoomStyleInput,
@@ -40,20 +36,12 @@ import {
 import * as items from './engine/items.js'
 import * as openings from './engine/openings.js'
 import { previewSelectionMove } from './engine/selection.js'
-import * as variants from './engine/variants.js'
 import { type SvgExportOptions, exportSceneToSvg } from './svg.js'
 import { validateLayout } from './validator.js'
 
 export { createEmptyDocument } from './engine/document.js'
 export { computeItemDiff } from './engine/history.js'
 export type { BatchDiff, HistoryEntry, HistoryTimelineEntry } from './engine/history.js'
-export { compareVariants } from './engine/variants.js'
-export type {
-  VariantComparison,
-  VariantComparisonSide,
-  VariantRoomComparison,
-  VariantSummary,
-} from './engine/variants.js'
 export type EngineListener = (doc: SceneDocument, revision: number, lastLabel?: string) => void
 
 export class TraceRoomEngine {
@@ -92,7 +80,6 @@ export class TraceRoomEngine {
   private apply<T>(result: CommandResult<T>): T {
     if (!result.next) return result.value
     const before = this.doc
-    variants.syncActiveVariant(result.next)
     this.doc = result.next
     this.revision++
     if (this.batchDepth === 0) {
@@ -284,40 +271,6 @@ export class TraceRoomEngine {
 
   public removeItem(itemId: string): boolean {
     return this.apply(items.removeItem(this.doc, itemId))
-  }
-
-  public listVariants(): variants.VariantSummary[] {
-    return variants.listVariants(this.doc)
-  }
-
-  public createVariant(rawInput: CreateVariantInput): SceneVariant {
-    return this.apply(variants.createVariant(this.doc, rawInput))
-  }
-
-  public switchVariant(rawInput: SwitchVariantInput): SceneVariant {
-    return this.apply(variants.switchVariant(this.doc, rawInput))
-  }
-
-  public renameVariant(variantId: string, name: string): SceneVariant {
-    return this.apply(variants.renameVariant(this.doc, variantId, name))
-  }
-
-  public deleteVariant(variantId: string): boolean {
-    return this.apply(variants.deleteVariant(this.doc, variantId))
-  }
-
-  public mergeVariantRoom(rawInput: MergeVariantRoomInput): {
-    mergedItemCount: number
-    roomName: string
-  } {
-    return this.apply(variants.mergeVariantRoom(this.doc, rawInput))
-  }
-
-  public compareVariants(
-    leftVariantId: string,
-    rightVariantId: string,
-  ): variants.VariantComparison {
-    return variants.compareVariants(this.doc, leftVariantId, rightVariantId)
   }
 
   public validate(roomId?: string): ValidationIssue[] {

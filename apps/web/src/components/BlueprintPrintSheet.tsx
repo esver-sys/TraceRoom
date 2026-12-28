@@ -31,10 +31,7 @@ function SheetBody({
     <div className="space-y-5 text-[#24211D]">
       <div className="flex items-end justify-between border-b border-[#CFC7B7] pb-2">
         <div>
-          <h1 className="text-lg font-bold tracking-tight">
-            {bom.title}
-            {bom.variantName ? ` · ${bom.variantName}` : ''}
-          </h1>
+          <h1 className="text-lg font-bold tracking-tight">{bom.title}</h1>
           <p className="text-xs text-[#6B645A]">
             TraceRoom 描间 · 建筑白描平面图与装修算量清单 · 单位：{bom.unit} · 主题：
             {bom.themeName}
@@ -162,6 +159,19 @@ export function BlueprintPrintSheet() {
   const { doc, printPreviewOpen, setPrintPreviewOpen, showToast } = useStudioStore()
   const dialogRef = useRef<HTMLDialogElement | null>(null)
   const [includeBom, setIncludeBom] = useState(true)
+  const [printing, setPrinting] = useState(false)
+  const active = printPreviewOpen || printing
+
+  useEffect(() => {
+    const onBeforePrint = () => setPrinting(true)
+    const onAfterPrint = () => setPrinting(false)
+    window.addEventListener('beforeprint', onBeforePrint)
+    window.addEventListener('afterprint', onAfterPrint)
+    return () => {
+      window.removeEventListener('beforeprint', onBeforePrint)
+      window.removeEventListener('afterprint', onAfterPrint)
+    }
+  }, [])
 
   useEffect(() => {
     const dialog = dialogRef.current
@@ -173,14 +183,18 @@ export function BlueprintPrintSheet() {
     }
   }, [printPreviewOpen])
 
-  const bom = useMemo(() => buildBomExportData(doc), [doc])
+  const bom = useMemo(() => (active ? buildBomExportData(doc) : null), [active, doc])
   const svgUrl = useMemo(
     () =>
-      `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
-        exportSceneToSvg(doc, { preset: 'blueprint' }),
-      )}`,
-    [doc],
+      active
+        ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+            exportSceneToSvg(doc, { preset: 'blueprint' }),
+          )}`
+        : '',
+    [active, doc],
   )
+
+  if (!active || !bom) return null
 
   const handleDownloadCsv = () => {
     downloadText(
