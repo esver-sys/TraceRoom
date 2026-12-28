@@ -134,6 +134,54 @@ describe('TraceRoomEngine', () => {
     expect(engine.getDocument()).toEqual(initialSnap)
   })
 
+  it.each(STARTER_TEMPLATES)(
+    'rearranges only the living room on solid walls in $id',
+    ({ create }) => {
+      const engine = new TraceRoomEngine(create())
+      const before = engine.getDocument()
+      const previousIssues = engine.validate()
+      const living = before.floorplan.rooms.find((r) => r.role === 'living_room')
+      if (!living) throw new Error('Missing living room')
+      runLocalSmartLayout(engine, 'cozy_living')
+      const after = engine.getDocument()
+      const kept = before.items.filter(
+        (i) => i.roomId !== living.id || i.catalogId === 'structural_pillar',
+      )
+      expect(after.items).toEqual(expect.arrayContaining(kept))
+      const furniture = after.items.filter((i) => i.roomId === living.id)
+      expect(furniture).not.toEqual(before.items.filter((i) => i.roomId === living.id))
+      for (const catalogId of ['sofa_3seat', 'tv_stand', 'tv_wall', 'wall_art']) {
+        const host = furniture.find((i) => i.catalogId === catalogId)?.host
+        if (host?.type !== 'wall') throw new Error(`Missing wall for ${catalogId}`)
+        expect(after.floorplan.walls.find((w) => w.id === host.wallId)?.kind).toBe('wall')
+      }
+      const issues = engine.validate()
+      expect(issues.filter((i) => i.severity === 'error')).toEqual([])
+      expect(previousIssues).toEqual(expect.arrayContaining(issues))
+    },
+  )
+
+  it('does not clear a dining room when a multi-room plan has no living room', () => {
+    const engine = new TraceRoomEngine(createStarterTemplateDoc('two_bedroom'))
+    const living = engine.getDigest().rooms.find((r) => r.role === 'living_room')
+    if (!living) throw new Error('Missing living room')
+    engine.updateRoomStyle({ roomId: living.id, role: 'study' })
+    const before = engine.getDocument()
+    expect(() => runLocalSmartLayout(engine, 'cozy_living')).toThrow('起居客厅')
+    expect(engine.getDocument()).toEqual(before)
+  })
+
+  it('rolls back a layout without a usable pair of solid walls', () => {
+    const engine = new TraceRoomEngine()
+    engine.createRectRoom({ name: '客厅', role: 'living_room', widthCm: 600, depthCm: 400 })
+    engine.placeAtPosition({ catalogId: 'coffee_table', x: 200, y: 200 })
+    const walls = engine.getDocument().floorplan.walls
+    engine.modifyWalls({ wallIds: walls.slice(0, 3).map((w) => w.id), kind: 'divider' })
+    const before = engine.getDocument()
+    expect(() => runLocalSmartLayout(engine, 'cozy_living')).toThrow('实体墙段')
+    expect(engine.getDocument()).toEqual(before)
+  })
+
   it('validates all built-in starter templates with zero blocking errors', () => {
     expect(STARTER_TEMPLATES).toHaveLength(6)
     const failures: Array<{ id: string; errors: unknown[] }> = []

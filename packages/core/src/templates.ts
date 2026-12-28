@@ -1,5 +1,8 @@
-import type { SceneDocument } from '@traceroom/schema'
+import { getCatalogItem } from '@traceroom/catalog'
+import type { SceneDocument, WallDigest } from '@traceroom/schema'
 import { TraceRoomEngine } from './engine.js'
+import { quantize } from './math.js'
+import { getWallGeometry } from './topology.js'
 
 /**
  * Starter 45㎡ architectural studio (起居室 + 独立卧室), pre-laid out using semantic commands
@@ -1433,6 +1436,72 @@ export interface LocalAiActionLog {
   result: string
 }
 
+function livingWallPair(doc: SceneDocument, walls: WallDigest[]) {
+  const sofaDef = getCatalogItem('sofa_3seat')
+  const standDef = getCatalogItem('tv_stand')
+  const tvDef = getCatalogItem('tv_wall')
+  const tableDef = getCatalogItem('coffee_table')
+  if (!sofaDef || !standDef || !tvDef || !tableDef)
+    throw new Error('客厅预设缺少沙发、茶几、电视柜或壁挂电视素材')
+  const minTvWidth = Math.max(standDef.constraints.minWidth, tvDef.constraints.minWidth)
+  const standard = {
+    sofa: 88,
+    table: tableDef.defaultDimensions.depth,
+    stand: standDef.defaultDimensions.depth,
+  }
+  const compact = {
+    sofa: sofaDef.constraints.minDepth,
+    table: tableDef.constraints.minDepth,
+    stand: standDef.constraints.minDepth,
+  }
+  const runs = walls
+    .filter((wall) => wall.kind === 'wall')
+    .flatMap((wall) => {
+      const geom = getWallGeometry(doc, wall.wallId)
+      if (!geom) return []
+      const inward = wall.side === 'front' ? geom.frontNormal : geom.backNormal
+      return wall.freeSegments.map((segment) => ({
+        wallId: wall.wallId,
+        direction: wall.direction,
+        width: segment.lengthCm,
+        offsetCm: (segment.startCm + segment.endCm - geom.length) / 2,
+        inward,
+        thickness: geom.wall.thickness,
+        x: geom.start.x + (geom.tangent.x * (segment.startCm + segment.endCm)) / 2,
+        y: geom.start.y + (geom.tangent.y * (segment.startCm + segment.endCm)) / 2,
+      }))
+    })
+    .sort((a, b) => b.width - a.width)
+  // Prefer the original west/east arrangement, then try the opposite orientation or axis.
+  for (const [sofaSide, tvSide] of [
+    ['W', 'E'],
+    ['E', 'W'],
+    ['N', 'S'],
+    ['S', 'N'],
+  ] as const) {
+    for (const sofaWall of runs) {
+      if (sofaWall.direction !== sofaSide || sofaWall.width < sofaDef.constraints.minWidth) continue
+      for (const tvWall of runs) {
+        if (tvWall.direction !== tvSide || tvWall.width < minTvWidth) continue
+        const dx = tvWall.x - sofaWall.x
+        const dy = tvWall.y - sofaWall.y
+        // Measure between these two wall faces, not across the bounding box of an L-shaped room.
+        const depth =
+          dx * sofaWall.inward.x +
+          dy * sofaWall.inward.y -
+          (sofaWall.thickness + tvWall.thickness) / 2
+        // Leave 45 cm at the sofa, a 60 cm aisle at the TV and 0.5 cm behind each unit.
+        for (const sizes of [standard, compact]) {
+          if (depth >= sizes.sofa + sizes.table + sizes.stand + 45 + 60 + 1) {
+            return { sofaWall, tvWall, sizes }
+          }
+        }
+      }
+    }
+  }
+  throw new Error('客厅缺少可放置沙发和电视柜的相对实体墙段')
+}
+
 /**
  * Deterministic zero-API-key local layout assistant powered by the exact same semantic commands.
  */
@@ -1467,98 +1536,100 @@ export function runLocalSmartLayout(
     }
 
     if (preset === 'cozy_living') {
-      // Clear items in first room and lay out a clean living + reading corner
-      for (const id of firstRoom.itemIds) {
-        e.removeItem(id)
+      const living =
+        digest.rooms.find((r) => r.role === 'living_room') ??
+        (digest.rooms.length === 1 ? firstRoom : undefined)
+      if (!living) throw new Error('请先将目标房间设为起居客厅')
+      for (const item of digest.items) {
+        if (item.roomId === living.id && getCatalogItem(item.catalogId)?.category !== 'structure') {
+          e.removeItem(item.id)
+        }
       }
       logs.push({
         tool: 'clear_room',
-        args: { roomId: firstRoom.id },
-        result: `已清空「${firstRoom.name}」原有软装，准备重新规划`,
+        args: { roomId: living.id },
+        result: `已清空「${living.name}」原有软装，准备重新规划`,
       })
 
-      const west = firstRoom.walls.find((w) => w.direction === 'W') ?? firstRoom.walls[0]
-      const east = firstRoom.walls.find((w) => w.direction === 'E') ?? firstRoom.walls[1]
+      // Recompute usable runs after removing furniture. Keep openings and structural elements clear.
+      const walls = e.getDigest(living.id).rooms[0]?.walls ?? []
+      const { sofaWall, tvWall, sizes } = livingWallPair(e.getDocument(), walls)
+      const sofaW = Math.min(220, sofaWall.width, Math.max(150, Math.round(sofaWall.width / 2)))
+      const sofa = e.placeAgainstWall({
+        catalogId: 'sofa_3seat',
+        roomId: living.id,
+        wallId: sofaWall.wallId,
+        align: 'center',
+        offsetCm: sofaWall.offsetCm,
+        dimensions: { width: sofaW, depth: sizes.sofa, height: 82 },
+      })
+      logs.push({
+        tool: 'place_against_wall',
+        args: { catalogId: 'sofa_3seat', wallId: sofaWall.wallId, align: 'center', width: sofaW },
+        result: `已靠墙摆放 ${sofa.name} (${sofa.id})`,
+      })
 
-      if (west) {
-        const sofaW = Math.min(220, Math.max(150, Math.round(west.lengthCm * 0.5)))
-        const sofa = e.placeAgainstWall({
-          catalogId: 'sofa_3seat',
-          roomId: firstRoom.id,
-          wallId: west.wallId,
-          align: 'center',
-          offsetCm: 0,
-          dimensions: { width: sofaW, depth: 88, height: 82 },
-        })
-        logs.push({
-          tool: 'place_against_wall',
-          args: { catalogId: 'sofa_3seat', wallId: west.wallId, align: 'center', width: sofaW },
-          result: `已靠墙摆放 ${sofa.name} (${sofa.id})`,
-        })
+      const rug = e.placeRelativeTo({
+        catalogId: 'rug',
+        targetItemId: sofa.id,
+        relation: 'in_front_of',
+        gapCm: -15,
+        dimensions: { width: sofaW + 20, depth: 160, height: 1.2 },
+      })
+      logs.push({
+        tool: 'place_relative_to',
+        args: { catalogId: 'rug', targetItemId: sofa.id, relation: 'in_front_of' },
+        result: `已铺设编织地毯 (${rug.id})`,
+      })
 
-        const rug = e.placeRelativeTo({
-          catalogId: 'rug',
-          targetItemId: sofa.id,
-          relation: 'in_front_of',
-          gapCm: -15,
-          dimensions: { width: sofaW + 20, depth: 160, height: 1.2 },
-        })
-        logs.push({
-          tool: 'place_relative_to',
-          args: { catalogId: 'rug', targetItemId: sofa.id, relation: 'in_front_of' },
-          result: `已铺设编织地毯 (${rug.id})`,
-        })
-
-        const table = e.placeRelativeTo({
+      const table = e.placeRelativeTo({
+        catalogId: 'coffee_table',
+        targetItemId: sofa.id,
+        relation: 'in_front_of',
+        gapCm: 45,
+        dimensions: { width: quantize(Math.min(120, (sofaW * 2) / 3)), depth: sizes.table },
+      })
+      logs.push({
+        tool: 'place_relative_to',
+        args: {
           catalogId: 'coffee_table',
           targetItemId: sofa.id,
           relation: 'in_front_of',
           gapCm: 45,
-        })
-        logs.push({
-          tool: 'place_relative_to',
-          args: {
-            catalogId: 'coffee_table',
-            targetItemId: sofa.id,
-            relation: 'in_front_of',
-            gapCm: 45,
-          },
-          result: `已在沙发前 45cm 摆放茶几 (${table.id})`,
-        })
+        },
+        result: `已在沙发前 45cm 摆放茶几 (${table.id})`,
+      })
 
-        e.placeAgainstWall({
-          catalogId: 'wall_art',
-          roomId: firstRoom.id,
-          wallId: west.wallId,
-          align: 'center',
-          offsetCm: 0,
-        })
-      }
+      e.placeAgainstWall({
+        catalogId: 'wall_art',
+        roomId: living.id,
+        wallId: sofaWall.wallId,
+        align: 'center',
+        offsetCm: sofaWall.offsetCm,
+      })
 
-      if (east) {
-        const freeSeg = east.freeSegments.sort((a, b) => b.lengthCm - a.lengthCm)[0]
-        const tvW = freeSeg ? Math.min(180, Math.max(110, Math.floor(freeSeg.lengthCm - 20))) : 160
-        const tvStand = e.placeAgainstWall({
-          catalogId: 'tv_stand',
-          roomId: firstRoom.id,
-          wallId: east.wallId,
-          align: 'start',
-          offsetCm: freeSeg ? Math.max(15, freeSeg.startCm) : 60,
-          dimensions: { width: tvW, depth: 42, height: 48 },
-        })
-        logs.push({
-          tool: 'place_against_wall',
-          args: { catalogId: 'tv_stand', wallId: east.wallId, width: tvW },
-          result: `已依据空闲墙段摆放电视柜 (${tvStand.id})`,
-        })
-        e.placeAgainstWall({
-          catalogId: 'tv_wall',
-          roomId: firstRoom.id,
-          wallId: east.wallId,
-          align: 'start',
-          offsetCm: freeSeg ? Math.max(20, freeSeg.startCm + 10) : 70,
-        })
-      }
+      const tvW = Math.min(180, tvWall.width)
+      const tvStand = e.placeAgainstWall({
+        catalogId: 'tv_stand',
+        roomId: living.id,
+        wallId: tvWall.wallId,
+        align: 'center',
+        offsetCm: tvWall.offsetCm,
+        dimensions: { width: tvW, depth: sizes.stand, height: 48 },
+      })
+      logs.push({
+        tool: 'place_against_wall',
+        args: { catalogId: 'tv_stand', wallId: tvWall.wallId, width: tvW },
+        result: `已依据空闲墙段摆放电视柜 (${tvStand.id})`,
+      })
+      e.placeAgainstWall({
+        catalogId: 'tv_wall',
+        dimensions: { width: Math.min(145, tvW) },
+        roomId: living.id,
+        wallId: tvWall.wallId,
+        align: 'center',
+        offsetCm: tvWall.offsetCm,
+      })
     }
 
     if (preset === 'minimal_study_bedroom') {
