@@ -1,5 +1,13 @@
 import { getCatalogItem } from '@traceroom/catalog'
-import { getRoomWalls, getWallGeometry, getWallRoomSide, quantize } from '@traceroom/core'
+import {
+  DEFAULT_BAY_DEPTH_CM,
+  MAX_BAY_DEPTH_CM,
+  MIN_BAY_DEPTH_CM,
+  getRoomWalls,
+  getWallGeometry,
+  getWallRoomSide,
+  quantize,
+} from '@traceroom/core'
 import type { ModifyOpeningInput, Opening, SceneDocument } from '@traceroom/schema'
 import { Trash2 } from 'lucide-react'
 import { useStudioStore } from '../store/use-studio-store.js'
@@ -105,9 +113,19 @@ export function OpeningInspector({ opening }: { opening: Opening }) {
           {field('height', '高度', minHeight, maxHeight)}
           {opening.placementType === 'in_wall' &&
             field('sillHeight', '窗台高度', 0, wall.height - opening.height)}
+          {opening.catalogId === 'window_bay' && (
+            <DimensionField
+              label="外挑深度"
+              value={opening.bayDepthCm ?? DEFAULT_BAY_DEPTH_CM}
+              min={MIN_BAY_DEPTH_CM}
+              max={MAX_BAY_DEPTH_CM}
+              step={1}
+              onCommit={(bayDepthCm) => update({ bayDepthCm })}
+            />
+          )}
         </div>
       </div>
-      {opening.catalogId === 'door_single' && (
+      {(opening.catalogId === 'door_single' || opening.catalogId === 'door_double') && (
         <div className="space-y-2 rounded-lg border border-[#E2DACB] bg-white p-3">
           <div className="text-xs font-medium">开门方向{room && ` · 以${room.name}为准`}</div>
           <div className="grid grid-cols-2 gap-2">
@@ -117,11 +135,15 @@ export function OpeningInspector({ opening }: { opening: Opening }) {
             {choice(inward ? '外开' : '背面开', swing.side !== (inward ?? 'front'), () =>
               update({ swing: { ...swing, side: inward === 'back' ? 'front' : 'back' } }),
             )}
-            {choice(`${measurements.start}侧铰链`, swing.hinge === 'start', () =>
-              update({ swing: { ...swing, hinge: 'start' } }),
-            )}
-            {choice(`${measurements.end}侧铰链`, swing.hinge === 'end', () =>
-              update({ swing: { ...swing, hinge: 'end' } }),
+            {opening.catalogId === 'door_single' && (
+              <>
+                {choice(`${measurements.start}侧铰链`, swing.hinge === 'start', () =>
+                  update({ swing: { ...swing, hinge: 'start' } }),
+                )}
+                {choice(`${measurements.end}侧铰链`, swing.hinge === 'end', () =>
+                  update({ swing: { ...swing, hinge: 'end' } }),
+                )}
+              </>
             )}
           </div>
         </div>

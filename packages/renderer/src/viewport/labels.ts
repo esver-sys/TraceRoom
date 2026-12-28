@@ -6,6 +6,7 @@ import {
   getCollinearChainGeometry,
   getRoomPolygon,
   getWallGeometry,
+  isWallDivider,
   polygonCentroid,
   polygonSignedArea,
   quantize,
@@ -159,12 +160,18 @@ export class ViewportLabels {
       .map((h) => ({ id: h.corner.id, pos: project(h.corner, h.planeY) }))
       .filter((h) => !h.pos.behind)
     if (chain) {
+      const hasSolidWall = chain.wallIds.some((id) => {
+        const w = doc.floorplan.walls.find((wall) => wall.id === id)
+        return w !== undefined && !isWallDivider(w)
+      })
       const fullIds = chain.wallIds.filter((id) => !this.scene.walls.isWallCutaway(id))
       const allCutaway = is3d && fullIds.length === 0
       const displayH = is3d
-        ? allCutaway
-          ? this.scene.walls.getWallDisplayHeight(chain.wallIds[0] ?? '', chain.maxHeight)
-          : Math.max(...handles.map((h) => h.planeY))
+        ? !hasSolidWall
+          ? 0.5
+          : allCutaway
+            ? this.scene.walls.getWallDisplayHeight(chain.wallIds[0] ?? '', chain.maxHeight)
+            : Math.max(...handles.map((h) => h.planeY))
         : 0
       const start = project(chain.start, displayH)
       const end = project(chain.end, displayH)
@@ -177,7 +184,7 @@ export class ViewportLabels {
       let heightHandle: { pos: Vec2; heightCm: number } | undefined
       if (is3d) {
         const midPt = { x: (chain.start.x + chain.end.x) / 2, y: (chain.start.y + chain.end.y) / 2 }
-        if (!allCutaway) {
+        if (hasSolidWall && !allCutaway) {
           const topMid = project(midPt, displayH)
           if (!topMid.behind) {
             heightHandle = {
@@ -228,8 +235,11 @@ export class ViewportLabels {
     }
     const totalLen = geoms.reduce((s, g) => s + g.length, 0)
     const maxH = Math.max(...geoms.map((g) => g.wall.height))
-    const hasFull = geoms.some((g) => !this.scene.walls.isWallCutaway(g.wall.id))
-    const displayH = is3d ? (hasFull ? maxH : 18) : 0
+    const hasSolid = geoms.some((g) => !isWallDivider(g.wall))
+    const hasFull =
+      hasSolid &&
+      geoms.some((g) => !isWallDivider(g.wall) && !this.scene.walls.isWallCutaway(g.wall.id))
+    const displayH = is3d ? (!hasSolid ? 0.5 : hasFull ? maxH : 18) : 0
     const handleProj = is3d && hasFull ? project(midPt, displayH) : null
     const labelProj = project(midPt, is3d ? displayH + (handleProj ? 36 : 18) : 0)
     if (is3d && labelProj.behind) {

@@ -7,6 +7,7 @@ import {
   computeWallJoints,
   findRoomContainingPoint,
   getWallGeometry,
+  isWallDivider,
   polygonSignedArea,
 } from '@traceroom/core'
 import type { Opening, SceneDocument } from '@traceroom/schema'
@@ -179,6 +180,80 @@ export class WallLayer {
       placeTransform(cutawayGroup)
       placeTransform(plan2dGroup)
 
+      const mid = {
+        x: (geom.start.x + geom.end.x) / 2,
+        y: (geom.start.y + geom.end.y) / 2,
+      }
+
+      if (isWallDivider(wall)) {
+        const hitMat = new THREE.MeshBasicMaterial({
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        })
+        const addDividerVisual = (
+          target: THREE.Group,
+          yLine: number,
+          lw: number,
+          opacity: number,
+        ) => {
+          const hitGeom = new THREE.PlaneGeometry(geom.length, 14)
+          hitGeom.rotateX(-Math.PI / 2)
+          hitGeom.translate(geom.length / 2, 0.2, 0)
+          const hitMesh = new THREE.Mesh(hitGeom, hitMat.clone())
+          hitMesh.userData.wallId = wall.id
+          target.add(hitMesh)
+          target.add(
+            createWideLineFromSegments(
+              [0, yLine, 0, geom.length, yLine, 0],
+              palette.detailLine,
+              lw,
+              this.resolution,
+              true,
+              opacity,
+            ),
+          )
+        }
+        addDividerVisual(fullGroup, 0.45, 1.35, 0.72)
+        addDividerVisual(cutawayGroup, 0.45, 1.35, 0.72)
+        addDividerVisual(plan2dGroup, PLAN2D_WALL_HEIGHT + 0.15, 1.7, 0.9)
+        hitMat.dispose()
+
+        this.group.add(fullGroup, cutawayGroup, plan2dGroup)
+        this.entries.push({
+          geom,
+          wallId: wall.id,
+          mid,
+          exteriorNormal: null,
+          fullGroup,
+          cutawayGroup,
+          plan2dGroup,
+        })
+        continue
+      }
+
+      // Compute exact exterior outward normal (null for shared interior partition walls)
+      const frontIn = findRoomContainingPoint(doc, {
+        x: mid.x + geom.frontNormal.x * 24,
+        y: mid.y + geom.frontNormal.y * 24,
+      })
+      const backIn = findRoomContainingPoint(doc, {
+        x: mid.x + geom.backNormal.x * 24,
+        y: mid.y + geom.backNormal.y * 24,
+      })
+      let exteriorNormal: Vec2 | null = null
+      if (frontIn && !backIn) {
+        exteriorNormal = geom.backNormal
+      } else if (backIn && !frontIn) {
+        exteriorNormal = geom.frontNormal
+      }
+      const bayOutSign: 1 | -1 =
+        exteriorNormal &&
+        exteriorNormal.x * geom.frontNormal.x + exteriorNormal.y * geom.frontNormal.y >= 0
+          ? 1
+          : -1
+
       const useTheme = doc.meta.theme === 'blueprint' || doc.meta.theme === 'pure_ink'
       const wallColor = useTheme ? palette.wallFill : wall.frontSurface.color
       const backColor = useTheme ? palette.wallFill : wall.backSurface.color
@@ -346,7 +421,7 @@ export class WallLayer {
       )
 
       for (const op of wallOpenings) {
-        this.symbols.add3DOpeningGeometry(fullGroup, op, wall.thickness, palette)
+        this.symbols.add3DOpeningGeometry(fullGroup, op, wall.thickness, palette, bayOutSign)
       }
 
       // Compute solid spans (wall intervals excluding door & window openings)
@@ -445,7 +520,7 @@ export class WallLayer {
         )
       }
       for (const op of wallOpenings) {
-        this.symbols.addCutawayOpeningSymbol(cutawayGroup, op, wall.thickness, palette)
+        this.symbols.addCutawayOpeningSymbol(cutawayGroup, op, wall.thickness, palette, bayOutSign)
       }
 
       // --- Layer C: Architectural 2D Blueprint Plan Layer ---
@@ -481,30 +556,10 @@ export class WallLayer {
         )
       }
       for (const op of wallOpenings) {
-        this.symbols.addPlan2DOpeningSymbol(plan2dGroup, op, wall.thickness, palette)
+        this.symbols.addPlan2DOpeningSymbol(plan2dGroup, op, wall.thickness, palette, bayOutSign)
       }
 
       this.group.add(fullGroup, cutawayGroup, plan2dGroup)
-
-      // Compute exact exterior outward normal (null for shared interior partition walls)
-      const mid = {
-        x: (geom.start.x + geom.end.x) / 2,
-        y: (geom.start.y + geom.end.y) / 2,
-      }
-      const frontIn = findRoomContainingPoint(doc, {
-        x: mid.x + geom.frontNormal.x * 24,
-        y: mid.y + geom.frontNormal.y * 24,
-      })
-      const backIn = findRoomContainingPoint(doc, {
-        x: mid.x + geom.backNormal.x * 24,
-        y: mid.y + geom.backNormal.y * 24,
-      })
-      let exteriorNormal: Vec2 | null = null
-      if (frontIn && !backIn) {
-        exteriorNormal = geom.backNormal
-      } else if (backIn && !frontIn) {
-        exteriorNormal = geom.frontNormal
-      }
 
       this.entries.push({
         geom,
@@ -524,7 +579,18 @@ export class WallLayer {
   }
 
   public getWallDisplayHeight(wallId: string, fallbackHeight: number): number {
+    const entry = this.entries.find((e) => e.wallId === wallId)
+    if (entry && isWallDivider(entry.geom.wall)) return 0.5
     return this.isWallCutaway(wallId) ? CUTAWAY_HEIGHT : fallbackHeight
+  }
+
+  public getBayOutSign(wallId: string): 1 | -1 {
+    const entry = this.entries.find((e) => e.wallId === wallId)
+    if (!entry?.exteriorNormal) return -1
+    const dot =
+      entry.exteriorNormal.x * entry.geom.frontNormal.x +
+      entry.exteriorNormal.y * entry.geom.frontNormal.y
+    return dot >= 0 ? 1 : -1
   }
 
   public pick3D(

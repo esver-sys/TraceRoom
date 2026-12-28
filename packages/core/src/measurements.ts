@@ -26,6 +26,7 @@ import {
   getRoomWalls,
   getWallGeometry,
   getWallRoomSide,
+  isWallDivider,
 } from './topology.js'
 import { getCollinearChainGeometry, previewWallGroupEdit } from './walls.js'
 
@@ -43,21 +44,24 @@ function project(p: Vec2, origin: Vec2, axis: Vec2) {
   return (p.x - origin.x) * axis.x + (p.y - origin.y) * axis.y
 }
 
-function roomFaces(doc: SceneDocument, room: RoomMeta) {
+function roomFaces(doc: SceneDocument, room: RoomMeta, includeDividers = true) {
   return getRoomWalls(doc, room).flatMap((wall) => {
+    const divider = isWallDivider(wall)
+    if (!includeDividers && divider) return []
     const side = getWallRoomSide(doc, wall.id, room.id)
     if (!side) return []
     const { geom, inwardNormal: n } = side
+    const effectiveThickness = divider ? 0 : wall.thickness
     return [
       {
         wallId: wall.id,
         direction: classifyWallDirection(n.x, n.y),
         normal: n,
-        thickness: wall.thickness,
+        thickness: effectiveThickness,
         tangent: geom.tangent,
         length: geom.length,
-        a: offset(geom.start, n, wall.thickness / 2),
-        b: offset(geom.end, n, wall.thickness / 2),
+        a: offset(geom.start, n, effectiveThickness / 2),
+        b: offset(geom.end, n, effectiveThickness / 2),
       },
     ]
   })
@@ -142,7 +146,7 @@ export function measureRoomClearances(
     item.dimensions.depth,
     item.transform.rotationDeg,
   )
-  const rulers = roomFaces(doc, room).map((face) => footprintGap(box, face))
+  const rulers = roomFaces(doc, room, false).map((face) => footprintGap(box, face))
   return { roomId: room.id, roomName: room.name, rulers }
 }
 
@@ -255,7 +259,7 @@ export function resolveItemGapEdit(
   const item = doc.items.find((i) => i.id === itemId)
   if (!item) throw new Error('未找到所选家具')
   const room = findRoomContainingPoint(doc, item.transform)
-  const faces = room ? roomFaces(doc, room) : []
+  const faces = room ? roomFaces(doc, room, false) : []
   const face = faces.find((f) => f.wallId === wallId)
   if (!room || !face) throw new Error('家具所在房间已改变，请重新选择')
   const { width, depth } = item.dimensions

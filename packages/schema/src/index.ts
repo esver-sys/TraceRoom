@@ -44,6 +44,9 @@ export const CornerSchema = z.object({
 })
 export type Corner = z.infer<typeof CornerSchema>
 
+export const WallKindSchema = z.enum(['wall', 'divider'])
+export type WallKind = z.infer<typeof WallKindSchema>
+
 export const WallSurfaceSchema = z.object({
   color: z.string().min(4),
 })
@@ -53,6 +56,7 @@ export const WallSchema = z.object({
   id: z.string().min(1),
   startId: z.string().min(1),
   endId: z.string().min(1),
+  kind: WallKindSchema.default('wall'),
   thickness: z.number().positive().default(16),
   height: z.number().positive().default(280),
   isStructural: z.boolean().default(false),
@@ -77,6 +81,17 @@ export const DoorSwingSchema = z.object({
 })
 export type DoorSwing = z.infer<typeof DoorSwingSchema>
 
+export const OpeningCatalogIdSchema = z.enum([
+  'door_single',
+  'door_sliding',
+  'door_double',
+  'door_arch',
+  'window_standard',
+  'window_floor',
+  'window_bay',
+])
+export type OpeningCatalogId = z.infer<typeof OpeningCatalogIdSchema>
+
 export const OpeningSchema = z.object({
   id: z.string().min(1),
   catalogId: z.string().min(1),
@@ -87,6 +102,7 @@ export const OpeningSchema = z.object({
   width: z.number().positive(),
   height: z.number().positive(),
   sillHeight: z.number().nonnegative().default(0),
+  bayDepthCm: z.number().positive().optional(),
   swing: DoorSwingSchema.optional(),
 })
 export type Opening = z.infer<typeof OpeningSchema>
@@ -243,6 +259,7 @@ export const WallDigestSchema = z.object({
   start: CornerSchema,
   end: CornerSchema,
   wallId: z.string(),
+  kind: WallKindSchema.default('wall'),
   side: z.enum(['front', 'back']),
   direction: z.enum(['N', 'S', 'E', 'W', 'DIAGONAL']),
   lengthCm: z.number(),
@@ -369,6 +386,7 @@ export const AddWallInputSchema = z.object({
   y1: z.number().finite(),
   x2: z.number().finite(),
   y2: z.number().finite(),
+  kind: WallKindSchema.optional(),
   thickness: z.number().finite().positive().optional(),
   isStructural: z.boolean().optional(),
 })
@@ -376,6 +394,7 @@ export type AddWallInput = z.input<typeof AddWallInputSchema>
 
 export const ModifyWallBaseInputSchema = z.object({
   wallId: WallSchema.shape.id,
+  kind: WallKindSchema.optional(),
   lengthCm: z.number().finite().min(10).optional(),
   shiftCm: z.number().finite().optional(),
   corner: CornerSchema.optional(),
@@ -433,11 +452,12 @@ export type RemoveWallInput = z.input<typeof RemoveWallInputSchema>
 
 export const AddOpeningInputSchema = z.object({
   wallId: z.string().min(1),
-  catalogId: z.enum(['door_single', 'door_sliding', 'window_standard', 'window_floor']),
+  catalogId: OpeningCatalogIdSchema,
   offsetCm: z.number().nonnegative(),
   width: z.number().positive().optional(),
   height: z.number().positive().optional(),
   sillHeight: z.number().nonnegative().optional(),
+  bayDepthCm: z.number().positive().optional(),
   swing: DoorSwingSchema.optional(),
 })
 export type AddOpeningInput = z.input<typeof AddOpeningInputSchema>

@@ -44,6 +44,7 @@ export function modifyOpening(
       width: input.width ?? current.width,
       height: input.height ?? current.height,
       sillHeight: input.sillHeight ?? current.sillHeight,
+      bayDepthCm: input.bayDepthCm ?? current.bayDepthCm,
       swing: input.swing ?? current.swing,
     },
     false,
@@ -54,6 +55,7 @@ export function modifyOpening(
     current.width === opening.width &&
     current.height === opening.height &&
     current.sillHeight === opening.sillHeight &&
+    current.bayDepthCm === opening.bayDepthCm &&
     current.swing?.side === opening.swing?.side &&
     current.swing?.hinge === opening.swing?.hinge
   )

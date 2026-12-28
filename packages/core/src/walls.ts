@@ -245,9 +245,29 @@ export function previewWallEditResult(
     end.y = quantize(start.y + tangent.y * input.lengthCm)
   }
 
+  if (input.kind !== undefined && input.kind !== wall.kind) {
+    if (input.kind === 'divider') {
+      if (next.openings.some((op) => op.wallId === wall.id)) {
+        throw new Error('墙体上存在门窗，请先删除门窗后再转为虚拟分区线')
+      }
+      wall.kind = 'divider'
+      wall.isStructural = false
+      if (input.thickness === undefined) wall.thickness = 4
+      for (const item of next.items) {
+        if (item.host.type === 'wall' && item.host.wallId === wall.id) {
+          item.host = { type: 'none' }
+        }
+      }
+    } else {
+      wall.kind = 'wall'
+      if (input.thickness === undefined && wall.thickness < 8) wall.thickness = 14
+    }
+  }
   if (input.thickness !== undefined) wall.thickness = input.thickness
   if (input.height !== undefined) wall.height = input.height
-  if (input.isStructural !== undefined) wall.isStructural = input.isStructural
+  if (input.isStructural !== undefined) {
+    wall.isStructural = wall.kind === 'divider' ? false : input.isStructural
+  }
   if (input.frontColor !== undefined) wall.frontSurface.color = input.frontColor
   if (input.backColor !== undefined) wall.backSurface.color = input.backColor
   const moved = [start, end].filter(
@@ -255,6 +275,7 @@ export function previewWallEditResult(
   )
   if (
     moved.length === 0 &&
+    wall.kind === original.wall.kind &&
     wall.thickness === original.wall.thickness &&
     wall.height === original.wall.height
   ) {
@@ -346,7 +367,11 @@ export function getCollinearWallIds(doc: SceneDocument, wallId: string): string[
         candidate.start.id === cur.end.id ||
         candidate.end.id === cur.start.id ||
         candidate.end.id === cur.end.id
-      if (sharesCorner && areCollinearWalls(seed, candidate)) {
+      if (
+        sharesCorner &&
+        candidate.wall.kind === seed.wall.kind &&
+        areCollinearWalls(seed, candidate)
+      ) {
         visited.add(candidate.wall.id)
         queue.push(candidate)
       }
@@ -453,6 +478,7 @@ export function previewWallGroupEditResult(
       doc,
       {
         wallId: firstId,
+        ...(input.kind !== undefined ? { kind: input.kind } : {}),
         ...(input.lengthCm !== undefined ? { lengthCm: input.lengthCm } : {}),
         ...(input.shiftCm !== undefined ? { shiftCm: input.shiftCm } : {}),
         ...(input.thickness !== undefined ? { thickness: input.thickness } : {}),
@@ -513,6 +539,25 @@ export function previewWallGroupEditResult(
       refNormal && origGeom
         ? origGeom.frontNormal.x * refNormal.x + origGeom.frontNormal.y * refNormal.y < 0
         : false
+    if (input.kind !== undefined && w.kind !== input.kind) {
+      if (input.kind === 'divider') {
+        if (next.openings.some((op) => op.wallId === w.id)) {
+          throw new Error('墙体上存在门窗，请先删除门窗后再转为虚拟分区线')
+        }
+        w.kind = 'divider'
+        w.isStructural = false
+        if (input.thickness === undefined) w.thickness = 4
+        for (const item of next.items) {
+          if (item.host.type === 'wall' && item.host.wallId === w.id) {
+            item.host = { type: 'none' }
+          }
+        }
+      } else {
+        w.kind = 'wall'
+        if (input.thickness === undefined && w.thickness < 8) w.thickness = 14
+      }
+      geometryChanged = true
+    }
     if (input.thickness !== undefined && w.thickness !== input.thickness) {
       w.thickness = input.thickness
       geometryChanged = true
@@ -521,9 +566,12 @@ export function previewWallGroupEditResult(
       w.height = input.height
       geometryChanged = true
     }
-    if (input.isStructural !== undefined && w.isStructural !== input.isStructural) {
-      w.isStructural = input.isStructural
-      styleChanged = true
+    if (input.isStructural !== undefined) {
+      const nextStructural = w.kind === 'divider' ? false : input.isStructural
+      if (w.isStructural !== nextStructural) {
+        w.isStructural = nextStructural
+        styleChanged = true
+      }
     }
     if (input.frontColor !== undefined) {
       const side = reversed ? w.backSurface : w.frontSurface

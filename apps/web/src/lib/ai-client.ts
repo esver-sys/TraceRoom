@@ -6,15 +6,18 @@ import {
   ColorSlotsSchema,
   CreateRectRoomInputSchema,
   CreateVariantInputSchema,
+  FloorPatternSchema,
   MergeVariantRoomInputSchema,
   ModifyItemInputSchema,
   ModifyOpeningInputSchema,
   ModifyWallInputSchema,
+  OpeningCatalogIdSchema,
   PlaceAgainstWallInputSchema,
   PlaceAtPositionInputSchema,
   PlaceRelativeToInputSchema,
   RemoveOpeningInputSchema,
   RemoveWallInputSchema,
+  RoomRoleSchema,
   SwitchVariantInputSchema,
   ThemeIdSchema,
   UpdateRoomStyleInputSchema,
@@ -80,16 +83,35 @@ const TOOL_DECLARATIONS = [
     type: 'function',
     function: {
       name: 'list_catalog',
-      description: '查询可用的参数化白描家具原型列表。',
+      description: '查询可用的参数化白描家具、建筑结构与门窗原型列表。',
       parameters: {
         type: 'object',
         properties: {
           category: {
             type: 'string',
-            enum: ['openings', 'living', 'bedroom', 'dining', 'study', 'kitchen_bath', 'decor'],
+            enum: [
+              'openings',
+              'structure',
+              'living',
+              'bedroom',
+              'dining',
+              'study',
+              'kitchen_bath',
+              'decor',
+            ],
           },
+          maxWidth: { type: 'number' },
+          maxDepth: { type: 'number' },
         },
       },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_bom_summary',
+      description: '核算各房间套内地面面积、墙面净面积及家具尺寸汇总清单（BOM）。',
+      parameters: { type: 'object', properties: {} },
     },
   },
   {
@@ -153,16 +175,36 @@ const TOOL_DECLARATIONS = [
     type: 'function',
     function: {
       name: 'place_at_position',
-      description: '按精确坐标 (x, y) 放置家具（单位 cm）。',
+      description: '按精确坐标 (x, y) 放置家具（单位 cm，台面物品可指定 surfaceHostId）。',
       parameters: {
         type: 'object',
         required: ['catalogId', 'x', 'y'],
         properties: {
           catalogId: { type: 'string' },
           roomId: { type: 'string' },
+          surfaceHostId: { type: 'string' },
           x: { type: 'number' },
           y: { type: 'number' },
+          z: { type: 'number' },
           rotationDeg: { type: 'number' },
+          dimensions: {
+            type: 'object',
+            properties: {
+              width: { type: 'number' },
+              depth: { type: 'number' },
+              height: { type: 'number' },
+            },
+          },
+          colors: {
+            type: 'object',
+            properties: Object.fromEntries(
+              ColorSlotsSchema.keyof().options.map((name) => [
+                name,
+                { type: 'string', minLength: 4 },
+              ]),
+            ),
+          },
+          name: { type: 'string' },
         },
       },
     },
@@ -171,7 +213,7 @@ const TOOL_DECLARATIONS = [
     type: 'function',
     function: {
       name: 'modify_item',
-      description: '调整已有家具的位置、旋转角、尺寸或颜色。',
+      description: '调整已有家具的位置、标高、旋转角、尺寸、名称、锁定状态或颜色。',
       parameters: {
         type: 'object',
         required: ['itemId'],
@@ -179,7 +221,10 @@ const TOOL_DECLARATIONS = [
           itemId: { type: 'string' },
           x: { type: 'number' },
           y: { type: 'number' },
+          z: { type: 'number' },
           rotationDeg: { type: 'number' },
+          name: { type: 'string' },
+          locked: { type: 'boolean' },
           colors: {
             type: 'object',
             properties: Object.fromEntries(
@@ -217,13 +262,15 @@ const TOOL_DECLARATIONS = [
     type: 'function',
     function: {
       name: 'update_room_style',
-      description: '修改房间名称、角色、地板淡彩颜色或内墙颜色。',
+      description: '修改房间名称、功能角色、地板铺装纹样与淡彩颜色或内墙颜色。',
       parameters: {
         type: 'object',
         required: ['roomId'],
         properties: {
           roomId: { type: 'string' },
           name: { type: 'string' },
+          role: { type: 'string', enum: RoomRoleSchema.options },
+          floorPattern: { type: 'string', enum: FloorPatternSchema.options },
           floorColor: { type: 'string' },
           wallColor: { type: 'string' },
         },
@@ -267,7 +314,8 @@ const TOOL_DECLARATIONS = [
     type: 'function',
     function: {
       name: 'add_wall',
-      description: '按起止点坐标 (cm) 绘制新墙体，自动处理角点吸附、T 型分割与闭合房间识别。',
+      description:
+        '按起止点坐标 (cm) 绘制新实体墙或虚拟分区线（kind: wall | divider），自动处理角点吸附、T 型分割与闭合房间识别。',
       parameters: {
         type: 'object',
         required: ['x1', 'y1', 'x2', 'y2'],
@@ -276,6 +324,7 @@ const TOOL_DECLARATIONS = [
           y1: { type: 'number' },
           x2: { type: 'number' },
           y2: { type: 'number' },
+          kind: { type: 'string', enum: ['wall', 'divider'] },
           thickness: { type: 'number' },
           isStructural: { type: 'boolean' },
         },
@@ -286,12 +335,14 @@ const TOOL_DECLARATIONS = [
     type: 'function',
     function: {
       name: 'modify_wall',
-      description: '编辑已有墙体：调整长度、平移、移动端点、厚度、高度、承重标记或正背面颜色。',
+      description:
+        '编辑已有墙体：切换实体墙/虚拟分区线，或调整长度、平移、移动端点、厚度、高度、承重标记或正背面颜色。',
       parameters: {
         type: 'object',
         required: ['wallId'],
         properties: {
           wallId: { type: 'string' },
+          kind: { type: 'string', enum: ['wall', 'divider'] },
           lengthCm: { type: 'number' },
           shiftCm: { type: 'number' },
           corner: {
@@ -328,7 +379,8 @@ const TOOL_DECLARATIONS = [
     type: 'function',
     function: {
       name: 'add_opening',
-      description: '在指定墙体开设门或窗。',
+      description:
+        '在指定实体墙体开设门或窗（支持单开门、双开门、推拉门、哑口门洞、标准窗、落地窗、外挑飘窗）。',
       parameters: {
         type: 'object',
         required: ['wallId', 'catalogId', 'offsetCm'],
@@ -336,12 +388,13 @@ const TOOL_DECLARATIONS = [
           wallId: { type: 'string' },
           catalogId: {
             type: 'string',
-            enum: ['door_single', 'door_sliding', 'window_standard', 'window_floor'],
+            enum: OpeningCatalogIdSchema.options,
           },
           offsetCm: { type: 'number' },
           width: { type: 'number' },
           height: { type: 'number' },
           sillHeight: { type: 'number' },
+          bayDepthCm: { type: 'number' },
           swing: {
             type: 'object',
             required: ['side', 'hinge'],
@@ -358,7 +411,7 @@ const TOOL_DECLARATIONS = [
     type: 'function',
     function: {
       name: 'modify_opening',
-      description: '调整已有门窗的中心距、宽高、窗台高度或开门方向。',
+      description: '调整已有门窗的中心距、宽高、窗台高度、飘窗外挑深度或开门方向。',
       parameters: {
         type: 'object',
         required: ['openingId'],
@@ -368,6 +421,7 @@ const TOOL_DECLARATIONS = [
           width: { type: 'number' },
           height: { type: 'number' },
           sillHeight: { type: 'number' },
+          bayDepthCm: { type: 'number' },
           swing: {
             type: 'object',
             required: ['side', 'hinge'],
@@ -472,8 +526,8 @@ function executeLocalTool(
         }
       }
       case 'list_catalog': {
-        const items = listCatalogItems(
-          typeof args.category === 'string'
+        const items = listCatalogItems({
+          ...(typeof args.category === 'string'
             ? {
                 category: args.category as Parameters<typeof listCatalogItems>[0] extends infer F
                   ? F extends { category?: infer C }
@@ -481,15 +535,25 @@ function executeLocalTool(
                     : never
                   : never,
               }
-            : undefined,
-        ).map((d) => ({
+            : {}),
+          ...(typeof args.maxWidth === 'number' ? { maxWidth: args.maxWidth } : {}),
+          ...(typeof args.maxDepth === 'number' ? { maxDepth: args.maxDepth } : {}),
+        }).map((d) => ({
           id: d.id,
           name: d.name,
+          category: d.category,
           placementType: d.placementType,
           defaultDimensions: d.defaultDimensions,
           aiHint: d.aiHint,
         }))
-        return { output: items, summary: `返回 ${items.length} 个家具原型` }
+        return { output: items, summary: `返回 ${items.length} 个素材原型` }
+      }
+      case 'get_bom_summary': {
+        const bom = engine.getBom()
+        return {
+          output: bom,
+          summary: `核算套内 ${bom.totalFloorAreaSqm}㎡、墙面净面积 ${bom.totalNetWallAreaSqm}㎡`,
+        }
       }
       case 'place_against_wall': {
         const item = engine.placeAgainstWall(PlaceAgainstWallInputSchema.parse(args))
@@ -541,12 +605,16 @@ function executeLocalTool(
       case 'add_wall': {
         const input = AddWallInputSchema.parse(args)
         const res = engine.addWall(input.x1, input.y1, input.x2, input.y2, {
+          kind: input.kind,
           thickness: input.thickness,
           isStructural: input.isStructural,
         })
         return {
           output: { ...res, digest: engine.getDigest() },
-          summary: `已绘制墙体 ${res.wallId}`,
+          summary:
+            input.kind === 'divider'
+              ? `已绘制虚拟分区线 ${res.wallId}`
+              : `已绘制墙体 ${res.wallId}`,
         }
       }
       case 'modify_wall': {

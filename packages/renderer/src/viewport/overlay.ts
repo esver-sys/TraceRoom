@@ -26,6 +26,7 @@ import {
   type SelectionMeasurements,
   type ViewMode,
   isOpeningPlacementTool,
+  isWallDrawTool,
 } from './types.js'
 
 export class OverlayLayer {
@@ -178,7 +179,7 @@ export class OverlayLayer {
       edgeGeom.translate(0, boxY, 0)
       group.add(createWideEdges(edgeGeom, color, 2.4, this.resolution, Boolean(preview)))
       edgeGeom.dispose()
-      if (op.catalogId === 'door_single') {
+      if (op.catalogId === 'door_single' || op.catalogId === 'door_double') {
         this.walls.symbols.addDoorSwingArcLocal(group, { ...op, offsetCm: 0 }, thickness, palette)
       }
       this.group.add(group)
@@ -188,7 +189,13 @@ export class OverlayLayer {
     if (preview) {
       const backing = new THREE.BoxGeometry(op.width, 0.1, thickness)
       group.add(new THREE.Mesh(backing, new THREE.MeshBasicMaterial({ color: palette.background })))
-      this.walls.symbols.addPlan2DOpeningSymbol(group, { ...op, offsetCm: 0 }, thickness, palette)
+      this.walls.symbols.addPlan2DOpeningSymbol(
+        group,
+        { ...op, offsetCm: 0 },
+        thickness,
+        palette,
+        this.walls.getBayOutSign(op.wallId),
+      )
     }
     const a = -op.width / 2
     const b = op.width / 2
@@ -608,7 +615,7 @@ export class OverlayLayer {
       this.group.add(ring)
     }
 
-    if (this.tool === 'draw_wall' && this.drawWallStart && this.drawWallCurrent) {
+    if (isWallDrawTool(this.tool) && this.drawWallStart && this.drawWallCurrent) {
       const lineColor = this.drawClosing ? palette.diffAdded : palette.selectionAccent
       const verts = [
         this.drawWallStart.x,
@@ -618,7 +625,15 @@ export class OverlayLayer {
         4,
         this.drawWallCurrent.y,
       ]
-      this.group.add(createWideLineFromSegments(verts, lineColor, 2.6, this.resolution, true))
+      this.group.add(
+        createWideLineFromSegments(
+          verts,
+          lineColor,
+          this.tool === 'draw_divider' ? 1.8 : 2.6,
+          this.resolution,
+          true,
+        ),
+      )
       if (this.drawChainOrigin && this.drawClosing) {
         const ox = this.drawChainOrigin.x
         const oy = this.drawChainOrigin.y

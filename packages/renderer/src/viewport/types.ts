@@ -9,6 +9,7 @@ import type {
   Opening,
   PlaceAtPositionInput,
   SceneItem,
+  WallKind,
 } from '@traceroom/schema'
 
 export type ViewMode = '2d' | '3d'
@@ -29,9 +30,14 @@ export interface ItemPlacementTool {
 export type InteractionTool =
   | 'select'
   | 'draw_wall'
+  | 'draw_divider'
   | 'measure'
   | OpeningPlacementTool
   | ItemPlacementTool
+
+export function isWallDrawTool(tool: InteractionTool): tool is 'draw_wall' | 'draw_divider' {
+  return tool === 'draw_wall' || tool === 'draw_divider'
+}
 
 export function isOpeningPlacementTool(tool: InteractionTool): tool is OpeningPlacementTool {
   return typeof tool === 'object' && tool.kind !== 'item'
@@ -249,6 +255,7 @@ export interface ViewportCallbacks {
     x2: number,
     y2: number,
     precise?: boolean,
+    kind?: WallKind,
   ) => boolean | undefined
   onRoomLabelsChange?: (labels: RoomLabelProjection[]) => void
   onDrawPreviewChange?: (preview: DrawWallPreview | null) => void

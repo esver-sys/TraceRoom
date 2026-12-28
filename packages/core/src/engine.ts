@@ -23,6 +23,7 @@ import type {
   ThemeId,
   UpdateRoomStyleInput,
   ValidationIssue,
+  WallKind,
 } from '@traceroom/schema'
 import { buildBomSummary, buildSceneDigest } from './digest.js'
 import type { CommandResult } from './engine/command.js'
@@ -194,6 +195,7 @@ export class TraceRoomEngine {
     x2: number,
     y2: number,
     options?: {
+      kind?: WallKind | undefined
       thickness?: number | undefined
       isStructural?: boolean | undefined
       precise?: boolean

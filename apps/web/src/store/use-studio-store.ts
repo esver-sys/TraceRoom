@@ -1,9 +1,11 @@
 import {
   type HistoryTimelineEntry,
+  STARTER_TEMPLATES,
+  type StarterTemplateId,
   TraceRoomEngine,
   type VariantSummary,
-  createBlankRoomDoc,
   createStarterStudioDoc,
+  createStarterTemplateDoc,
   getCollinearWallIds,
   getOrientedBoxCorners,
   getRoomPolygon,
@@ -129,7 +131,7 @@ interface StudioState extends ObjectSelection {
   mergeVariantRoom: (sourceVariantId: string, roomId: string, includeRoomStyle?: boolean) => boolean
 
   // Projects & Auto-save
-  loadTemplate: (kind: 'studio' | 'blank') => void
+  loadTemplate: (kind: StarterTemplateId) => void
   importProjectDocument: (raw: unknown, fileName: string) => void
   saveCurrentProject: (thumbnail?: string) => Promise<void>
   saveProjectAsCopy: (newTitle?: string, thumbnail?: string) => Promise<void>
@@ -736,10 +738,12 @@ export const useStudioStore = create<StudioState>((set, get) => {
 
     loadTemplate: (kind) => {
       void remote.stop()
-      const nextDoc = kind === 'studio' ? createStarterStudioDoc() : createBlankRoomDoc()
+      const meta = STARTER_TEMPLATES.find((t) => t.id === kind)
+      const label = meta ? `加载 ${meta.name}` : '加载模板'
+      const nextDoc = createStarterTemplateDoc(kind)
       suppressAutosave = true
       try {
-        engine.loadDocument(nextDoc, kind === 'studio' ? '加载 45㎡ 示范户型' : '新建空白房间')
+        engine.loadDocument(nextDoc, label)
       } finally {
         suppressAutosave = false
       }
@@ -751,7 +755,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
         autosavedAt: null,
         recoverableDraft: null,
       })
-      get().showToast(kind === 'studio' ? '已载入 45㎡ 示范户型' : '已新建空白白描房间')
+      get().showToast(meta ? `已载入「${meta.name}」` : '已载入户型模板')
     },
 
     importProjectDocument: (raw, fileName) => {

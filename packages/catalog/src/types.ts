@@ -2,6 +2,7 @@ import type { ColorSlots, Dimensions, PlacementType, ThemeId } from '@traceroom/
 
 export type CatalogCategory =
   | 'openings'
+  | 'structure'
   | 'living'
   | 'bedroom'
   | 'dining'

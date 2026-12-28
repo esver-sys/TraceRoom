@@ -293,4 +293,18 @@ describe('Studio selection and editing', () => {
     expect(state().selectedWallIds).toEqual([wallId])
     state().loadTemplate('studio')
   })
+
+  it('loads expanded starter templates and switches draw_divider tool cleanly', () => {
+    for (const id of ['two_bedroom', 'three_bedroom', 'open_l_plan', 'compact_loft'] as const) {
+      state().loadTemplate(id)
+      expect(state().issues.filter((i) => i.severity === 'error')).toEqual([])
+      expect(state().doc.floorplan.rooms.length).toBeGreaterThanOrEqual(3)
+    }
+    state().setTool('draw_divider')
+    expect(state().viewMode).toBe('2d')
+    expect(state().tool).toBe('draw_divider')
+    state().setViewMode('3d')
+    expect(state().tool).toBe('select')
+    state().loadTemplate('studio')
+  })
 })

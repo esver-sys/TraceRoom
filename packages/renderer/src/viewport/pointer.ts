@@ -39,6 +39,7 @@ import {
   type ViewportCallbacks,
   type WallSelectOptions,
   isItemPlacementTool,
+  isWallDrawTool,
 } from './types.js'
 
 type Pending3DPick =
@@ -1005,7 +1006,7 @@ export class ViewportPointer {
       if (pt) this.handleMeasureClick(pt, e.shiftKey)
       return
     }
-    if (this.overlay.tool === 'draw_wall') {
+    if (isWallDrawTool(this.overlay.tool)) {
       if (pt) this.plan.drawPoint(pt, e.shiftKey)
       return
     }
@@ -1456,7 +1457,7 @@ export class ViewportPointer {
       return
     }
 
-    if (this.camera.mode === '2d' && this.overlay.tool !== 'draw_wall' && !this.draggingItemId) {
+    if (this.camera.mode === '2d' && !isWallDrawTool(this.overlay.tool) && !this.draggingItemId) {
       const resizeHover = this.pickSelectedItemResizeHandle(e)
       if (resizeHover) {
         this.dom.style.cursor = resizeHover.handle.cursor
@@ -1471,7 +1472,7 @@ export class ViewportPointer {
       if (pt) this.plan.hover(pt)
       return
     }
-    if (this.overlay.tool === 'draw_wall' && this.overlay.drawWallStart) {
+    if (isWallDrawTool(this.overlay.tool) && this.overlay.drawWallStart) {
       const pt = this.castPointer(e)
       if (pt) this.plan.previewDraw(pt, e.shiftKey)
       return
@@ -1734,7 +1735,7 @@ export class ViewportPointer {
       this.isOrbiting = false
       this.orbitMoved = false
       this.pending3DPick = null
-      dom.style.cursor = this.overlay.tool === 'draw_wall' ? 'crosshair' : 'default'
+      dom.style.cursor = isWallDrawTool(this.overlay.tool) ? 'crosshair' : 'default'
       if (wasClick && pick) {
         if (pick.kind === 'opening') {
           this.lastWallClick3D = null

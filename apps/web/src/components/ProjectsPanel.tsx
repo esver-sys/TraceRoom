@@ -1,3 +1,4 @@
+import { STARTER_TEMPLATES } from '@traceroom/core'
 import {
   Check,
   Copy,
@@ -363,24 +364,21 @@ export function ProjectsPanel({ onCapturePng }: ProjectsPanelProps) {
 
       {/* Section 3: Starter Templates & JSON Import */}
       <div className="space-y-2 border-t border-[#E6DFD1] pt-3">
-        <div className="text-[11px] font-medium text-[#7B746A]">内置起稿模板</div>
+        <div className="text-[11px] font-medium text-[#7B746A]">
+          内置起稿模板 ({STARTER_TEMPLATES.length})
+        </div>
         <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => loadTemplate('studio')}
-            className="rounded-lg border border-[#DDD5C5] bg-white p-2 text-left text-xs hover:border-[#3D7A68]"
-          >
-            <div className="font-medium text-[#2A2723]">45㎡ 一居示范</div>
-            <div className="text-[10px] text-[#867E72] mt-0.5">起居室 + 静谧主卧</div>
-          </button>
-          <button
-            type="button"
-            onClick={() => loadTemplate('blank')}
-            className="rounded-lg border border-[#DDD5C5] bg-white p-2 text-left text-xs hover:border-[#3D7A68]"
-          >
-            <div className="font-medium text-[#2A2723]">空白标准房</div>
-            <div className="text-[10px] text-[#867E72] mt-0.5">5m × 4m 毛坯起点</div>
-          </button>
+          {STARTER_TEMPLATES.map((tpl) => (
+            <button
+              key={tpl.id}
+              type="button"
+              onClick={() => loadTemplate(tpl.id)}
+              className="rounded-lg border border-[#DDD5C5] bg-white p-2 text-left text-xs hover:border-[#3D7A68]"
+            >
+              <div className="font-medium text-[#2A2723] truncate">{tpl.name}</div>
+              <div className="text-[10px] text-[#867E72] mt-0.5 truncate">{tpl.subtitle}</div>
+            </button>
+          ))}
         </div>
 
         <div>

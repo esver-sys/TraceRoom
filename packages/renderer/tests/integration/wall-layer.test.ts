@@ -1,5 +1,5 @@
 import { getThemePalette } from '@traceroom/catalog'
-import { createBlankRoomDoc } from '@traceroom/core'
+import { createBlankRoomDoc, createOpenLPlanDoc, createThreeBedroomDoc } from '@traceroom/core'
 import { Mesh, ShaderMaterial, Vector2 } from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import { disposeObject3D } from '../../src/materials.js'
@@ -26,6 +26,23 @@ describe('Wall layer', () => {
     layer.build(doc, palette)
     expect(release).toHaveBeenCalledOnce()
     expect(layer.entries).toHaveLength(doc.floorplan.walls.length)
+    disposeObject3D(layer.group)
+  })
+
+  it('renders virtual dividers at floor height and builds double door, archway and bay window symbols cleanly', () => {
+    const layer = new WallLayer(new Vector2(1024, 768))
+    const openPlan = createOpenLPlanDoc()
+    layer.build(openPlan, getThemePalette(openPlan.meta.theme))
+    const dividerWall = openPlan.floorplan.walls.find((w) => w.kind === 'divider')
+    expect(dividerWall).toBeDefined()
+    if (dividerWall) {
+      expect(layer.getWallDisplayHeight(dividerWall.id, dividerWall.height)).toBe(0.5)
+      expect(layer.entries.find((e) => e.wallId === dividerWall.id)?.exteriorNormal).toBeNull()
+    }
+
+    const threeBed = createThreeBedroomDoc()
+    layer.build(threeBed, getThemePalette(threeBed.meta.theme))
+    expect(layer.entries).toHaveLength(threeBed.floorplan.walls.length)
     disposeObject3D(layer.group)
   })
 })

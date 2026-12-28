@@ -407,4 +407,64 @@ describe('T junctions and wall editing', () => {
     expect(coveredPreview.wallIds).toHaveLength(1)
     expect(getWallGeometry(coveredPreview.doc, coveredPreview.wallIds[0] ?? '')?.length).toBe(300)
   })
+
+  it('supports virtual room dividers without wall area, openings, joints or passage obstruction', () => {
+    const engine = new TraceRoomEngine()
+    engine.createRectRoom({
+      name: '客餐厅',
+      role: 'living_room',
+      x: 0,
+      y: 0,
+      widthCm: 600,
+      depthCm: 400,
+      clearExisting: true,
+    })
+    const bomBefore = engine.getBom()
+
+    const { wallId: dividerId } = engine.addWall(300, 0, 300, 400, { kind: 'divider' })
+    const doc = engine.getDocument()
+    expect(doc.floorplan.rooms).toHaveLength(2)
+    expect(doc.floorplan.walls.find((w) => w.id === dividerId)?.kind).toBe('divider')
+
+    // Virtual divider adds zero net wall area and never joins solid wall corners or hosts openings
+    const bomAfter = engine.getBom()
+    expect(bomAfter.totalFloorAreaSqm).toBeCloseTo(bomBefore.totalFloorAreaSqm, 1)
+    expect(bomAfter.totalNetWallAreaSqm).toBeCloseTo(bomBefore.totalNetWallAreaSqm, 1)
+    expect(() =>
+      engine.addOpening({ wallId: dividerId, catalogId: 'door_single', offsetCm: 200 }),
+    ).toThrow('虚拟分区线')
+
+    const roomA = engine.getDigest().rooms[0]
+    expect(roomA).toBeDefined()
+    if (!roomA) throw new Error('Expected roomA')
+    expect(() =>
+      engine.placeAgainstWall({
+        catalogId: 'sofa_3seat',
+        roomId: roomA.id,
+        wallId: dividerId,
+        align: 'center',
+      }),
+    ).toThrow('虚拟分区线')
+
+    // Furniture straddling a shared virtual divider does not trigger ERR_OUT_OF_BOUNDS
+    engine.placeAtPosition({
+      catalogId: 'dining_table',
+      roomId: roomA.id,
+      x: 295,
+      y: 200,
+      rotationDeg: 0,
+      dimensions: { width: 120, depth: 80, height: 75 },
+    })
+    expect(engine.validate().filter((i) => i.code === 'ERR_OUT_OF_BOUNDS')).toEqual([])
+
+    // Converting a solid wall with an opening into a divider is rejected; without openings it succeeds
+    const northWall = roomA.walls.find((w) => w.direction === 'N')?.wallId
+    if (!northWall) throw new Error('Expected north wall')
+    engine.addOpening({ wallId: northWall, catalogId: 'window_standard', offsetCm: 150 })
+    expect(() => engine.modifyWall({ wallId: northWall, kind: 'divider' })).toThrow('先删除门窗')
+
+    engine.modifyWall({ wallId: dividerId, kind: 'wall' })
+    expect(engine.getDocument().floorplan.walls.find((w) => w.id === dividerId)?.kind).toBe('wall')
+    expect(engine.getBom().totalNetWallAreaSqm).toBeGreaterThan(bomBefore.totalNetWallAreaSqm)
+  })
 })

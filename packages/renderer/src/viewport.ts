@@ -16,6 +16,7 @@ import type {
 export {
   isItemPlacementTool,
   isOpeningPlacementTool,
+  isWallDrawTool,
   wallSideLabel,
 } from './viewport/types.js'
 export type {

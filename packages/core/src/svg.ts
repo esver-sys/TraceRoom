@@ -7,7 +7,14 @@ import {
   polygonSignedArea,
   quantize,
 } from './math.js'
-import { computeWallJoints, getRoomPolygon, getWallGeometry } from './topology.js'
+import { DEFAULT_BAY_DEPTH_CM } from './openings.js'
+import {
+  computeWallJoints,
+  findRoomContainingPoint,
+  getRoomPolygon,
+  getWallGeometry,
+  isWallDivider,
+} from './topology.js'
 
 /**
  * Headless 2D architectural white-line blueprint SVG exporter.
@@ -72,10 +79,16 @@ export function exportSceneToSvg(doc: SceneDocument, padding = 60): string {
     parts.push(`<polygon points="${ptStr}" fill="${palette.wallTop}" stroke="none" />`)
   }
 
-  // Solid wall segments (excluding openings)
+  // Solid wall segments (excluding openings) & virtual room dividers
   for (const wall of doc.floorplan.walls) {
     const geom = getWallGeometry(doc, wall.id)
     if (!geom) continue
+    if (isWallDivider(wall)) {
+      parts.push(
+        `<line x1="${quantize(geom.start.x, 0.1)}" y1="${quantize(geom.start.y, 0.1)}" x2="${quantize(geom.end.x, 0.1)}" y2="${quantize(geom.end.y, 0.1)}" stroke="${palette.detailLine}" stroke-width="1.5" stroke-dasharray="8 5" />`,
+      )
+      continue
+    }
     const trim = joints.wallTrims.get(wall.id)
     const segStart = trim?.trimStart ?? 0
     const segEnd = geom.length - (trim?.trimEnd ?? 0)
@@ -139,7 +152,39 @@ export function exportSceneToSvg(doc: SceneDocument, padding = 60): string {
         `<line x1="${ePt.x + n.x * halfT}" y1="${ePt.y + n.y * halfT}" x2="${ePt.x - n.x * halfT}" y2="${ePt.y - n.y * halfT}" stroke="${palette.structuralLine}" stroke-width="1.8" />`,
       )
 
-      if (op.placementType === 'in_wall') {
+      if (op.catalogId === 'window_bay') {
+        const mid = {
+          x: geom.start.x + t.x * op.offsetCm,
+          y: geom.start.y + t.y * op.offsetCm,
+        }
+        const frontIn = findRoomContainingPoint(doc, {
+          x: mid.x + geom.frontNormal.x * 24,
+          y: mid.y + geom.frontNormal.y * 24,
+        })
+        const backIn = findRoomContainingPoint(doc, {
+          x: mid.x + geom.backNormal.x * 24,
+          y: mid.y + geom.backNormal.y * 24,
+        })
+        const outN = backIn && !frontIn ? geom.frontNormal : geom.backNormal
+        const inN = { x: -outN.x, y: -outN.y }
+        const bayD = op.bayDepthCm ?? DEFAULT_BAY_DEPTH_CM
+        const outerOff = halfT + bayD
+        const b1 = { x: sPt.x + inN.x * halfT, y: sPt.y + inN.y * halfT }
+        const b2 = { x: ePt.x + inN.x * halfT, y: ePt.y + inN.y * halfT }
+        const b3 = { x: ePt.x + outN.x * outerOff, y: ePt.y + outN.y * outerOff }
+        const b4 = { x: sPt.x + outN.x * outerOff, y: sPt.y + outN.y * outerOff }
+        const gOut = outerOff - 3
+        const g1 = { x: sPt.x + outN.x * halfT + t.x * 3, y: sPt.y + outN.y * halfT + t.y * 3 }
+        const g2 = { x: sPt.x + outN.x * gOut + t.x * 3, y: sPt.y + outN.y * gOut + t.y * 3 }
+        const g3 = { x: ePt.x + outN.x * gOut - t.x * 3, y: ePt.y + outN.y * gOut - t.y * 3 }
+        const g4 = { x: ePt.x + outN.x * halfT - t.x * 3, y: ePt.y + outN.y * halfT - t.y * 3 }
+        parts.push(
+          `<polygon points="${b1.x},${b1.y} ${b2.x},${b2.y} ${b3.x},${b3.y} ${b4.x},${b4.y}" fill="#FFFFFF" fill-opacity="0.88" stroke="${palette.structuralLine}" stroke-width="1.6" />`,
+        )
+        parts.push(
+          `<polyline points="${g1.x},${g1.y} ${g2.x},${g2.y} ${g3.x},${g3.y} ${g4.x},${g4.y}" fill="none" stroke="${palette.primaryLine}" stroke-width="1.2" />`,
+        )
+      } else if (op.placementType === 'in_wall') {
         // Window: crisp 3-line sill + double glass lines
         parts.push(
           `<polygon points="${sPt.x + n.x * halfT},${sPt.y + n.y * halfT} ${ePt.x + n.x * halfT},${ePt.y + n.y * halfT} ${ePt.x - n.x * halfT},${ePt.y - n.y * halfT} ${sPt.x - n.x * halfT},${sPt.y - n.y * halfT}" fill="#FFFFFF" fill-opacity="0.8" />`,
@@ -167,6 +212,34 @@ export function exportSceneToSvg(doc: SceneDocument, padding = 60): string {
         )
         parts.push(
           `<path d="M ${tipX} ${tipY} A ${op.width} ${op.width} 0 0 ${sweepFlag} ${lx} ${ly}" fill="none" stroke="${palette.detailLine}" stroke-width="1.2" stroke-dasharray="4 3" />`,
+        )
+      } else if (op.catalogId === 'door_double') {
+        // Double swing door: two symmetric open leaves + twin 90deg arcs meeting at center
+        const swingNormal = op.swing?.side === 'back' ? geom.backNormal : geom.frontNormal
+        const leafW = op.width / 2
+        const midPt = { x: (sPt.x + ePt.x) / 2, y: (sPt.y + ePt.y) / 2 }
+        const mx = midPt.x + swingNormal.x * halfT
+        const my = midPt.y + swingNormal.y * halfT
+        for (const hingePt of [sPt, ePt]) {
+          const hx = hingePt.x + swingNormal.x * halfT
+          const hy = hingePt.y + swingNormal.y * halfT
+          const tipX = hx + swingNormal.x * leafW
+          const tipY = hy + swingNormal.y * leafW
+          const sweepFlag = (tipX - hx) * (my - hy) - (tipY - hy) * (mx - hx) > 0 ? 1 : 0
+          parts.push(
+            `<line x1="${hx}" y1="${hy}" x2="${tipX}" y2="${tipY}" stroke="${palette.structuralLine}" stroke-width="2.8" />`,
+          )
+          parts.push(
+            `<path d="M ${tipX} ${tipY} A ${leafW} ${leafW} 0 0 ${sweepFlag} ${mx} ${my}" fill="none" stroke="${palette.detailLine}" stroke-width="1.2" stroke-dasharray="4 3" />`,
+          )
+        }
+      } else if (op.catalogId === 'door_arch') {
+        // Cased archway: dashed overhead lintel lines, zero leaf obstruction
+        parts.push(
+          `<line x1="${sPt.x + n.x * halfT}" y1="${sPt.y + n.y * halfT}" x2="${ePt.x + n.x * halfT}" y2="${ePt.y + n.y * halfT}" stroke="${palette.auxLine}" stroke-width="1.1" stroke-dasharray="4 3" />`,
+        )
+        parts.push(
+          `<line x1="${sPt.x - n.x * halfT}" y1="${sPt.y - n.y * halfT}" x2="${ePt.x - n.x * halfT}" y2="${ePt.y - n.y * halfT}" stroke="${palette.auxLine}" stroke-width="1.1" stroke-dasharray="4 3" />`,
         )
       } else {
         // Sliding door: dual overlapping leaves

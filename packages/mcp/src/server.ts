@@ -66,7 +66,16 @@ export function createTraceRoomMcpServer(engine: TraceRoomEngine): McpServer {
     '查询可用的参数化白描家具与门窗原型库（含默认尺寸、伸缩范围、附着类型与摆放常识）。',
     {
       category: z
-        .enum(['openings', 'living', 'bedroom', 'dining', 'study', 'kitchen_bath', 'decor'])
+        .enum([
+          'openings',
+          'structure',
+          'living',
+          'bedroom',
+          'dining',
+          'study',
+          'kitchen_bath',
+          'decor',
+        ])
         .optional(),
       maxWidth: z.number().positive().optional(),
       maxDepth: z.number().positive().optional(),
@@ -137,12 +146,13 @@ export function createTraceRoomMcpServer(engine: TraceRoomEngine): McpServer {
 
   server.tool(
     'add_wall',
-    '按起止点坐标 (cm) 新增一面墙体，自动处理角点吸附、T 型分割与闭合房间识别。',
+    '按起止点坐标 (cm) 新增一面实体墙或虚拟分区线（kind: wall | divider），自动处理角点吸附、T 型分割与闭合房间识别。',
     AddWallInputSchema.shape,
     async (args) => {
       try {
         const input = AddWallInputSchema.parse(args)
         const res = engine.addWall(input.x1, input.y1, input.x2, input.y2, {
+          kind: input.kind,
           thickness: input.thickness,
           isStructural: input.isStructural,
         })
@@ -155,7 +165,7 @@ export function createTraceRoomMcpServer(engine: TraceRoomEngine): McpServer {
 
   server.tool(
     'modify_wall',
-    '精细编辑已有墙体：调整长度、法向平移、移动端点、厚度、高度、承重标记或正背面颜色。',
+    '精细编辑已有墙体：切换实体墙/虚拟分区线，或调整长度、法向平移、移动端点、厚度、高度、承重标记与正背面颜色。',
     ModifyWallBaseInputSchema.shape,
     async (args) => {
       try {
@@ -185,7 +195,7 @@ export function createTraceRoomMcpServer(engine: TraceRoomEngine): McpServer {
 
   server.tool(
     'add_opening',
-    '在指定墙面上开设门洞或窗户（支持平开门、推拉门、标准窗、落地窗）。',
+    '在指定实体墙面上开设门洞或窗户（支持单开门、双开门、推拉门、哑口门洞、标准窗、落地窗、外挑飘窗）。',
     AddOpeningInputSchema.shape,
     async (args) => {
       try {

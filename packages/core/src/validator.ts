@@ -1,16 +1,16 @@
 import { getCatalogItem } from '@traceroom/catalog'
-import type { Opening, SceneDocument, SceneItem, ValidationIssue } from '@traceroom/schema'
+import type { SceneDocument, SceneItem, ValidationIssue } from '@traceroom/schema'
 import {
   EPSILON,
   type Vec2,
   convexPolygonsOverlap,
   getOrientedBoxCorners,
   localToWorld2D,
-  pointInPolygon,
   pointToSegmentDistance,
 } from './math.js'
+import { getDoorSwingPolygons } from './openings.js'
 import { checkPassage } from './passage.js'
-import { getRoomPolygon, getWallGeometry } from './topology.js'
+import { getWallGeometry, isPointWithinOpenZone } from './topology.js'
 
 function zRangesOverlap(a: SceneItem, b: SceneItem, tol = 1): boolean {
   const aMin = a.transform.z
@@ -112,36 +112,6 @@ function checkClearances(solids: SceneItem[]): ValidationIssue[] {
   return issues
 }
 
-function getDoorSwingPolygon(doc: SceneDocument, op: Opening): Vec2[] | undefined {
-  if (op.catalogId !== 'door_single') return undefined
-  const geom = getWallGeometry(doc, op.wallId)
-  if (!geom) return undefined
-  const side = op.swing?.side ?? 'front'
-  const normal = side === 'front' ? geom.frontNormal : geom.backNormal
-  const halfW = op.width / 2
-  const halfT = geom.wall.thickness / 2
-  // Sample the sweep from the actual hinge. A bounding rectangle would give
-  // identical interference results for both hinge positions.
-  const direction = op.swing?.hinge === 'end' ? -1 : 1
-  const along = op.offsetCm - direction * halfW
-  const pivot = {
-    x: geom.start.x + geom.tangent.x * along + normal.x * halfT,
-    y: geom.start.y + geom.tangent.y * along + normal.y * halfT,
-  }
-  const polygon = [pivot]
-  const radius = op.width + 2
-  for (let i = 0; i <= 24; i++) {
-    const angle = (i / 24) * (Math.PI / 2)
-    const x = direction * radius * Math.cos(angle)
-    const y = radius * Math.sin(angle)
-    polygon.push({
-      x: pivot.x + geom.tangent.x * x + normal.x * y,
-      y: pivot.y + geom.tangent.y * x + normal.y * y,
-    })
-  }
-  return polygon
-}
-
 /**
  * Deterministic spatial validator covering:
  * - ERR_OVERLAP (3D bounding-box overlap with floor_mat & vertical-layer exemptions)
@@ -218,10 +188,9 @@ export function validateLayout(doc: SceneDocument, filterRoomId?: string): Valid
       }
       continue
     }
-    const roomPoly = getRoomPolygon(doc, room)
     const corners = footprints.get(item.id)
     if (!corners) continue
-    const outCount = corners.filter((c) => !pointInPolygon(c, roomPoly, 3.5)).length
+    const outCount = corners.filter((c) => !isPointWithinOpenZone(doc, room, c, 3.5)).length
     if (outCount > 0) {
       issues.push({
         code: 'ERR_OUT_OF_BOUNDS',
@@ -239,25 +208,26 @@ export function validateLayout(doc: SceneDocument, filterRoomId?: string): Valid
     const geom = getWallGeometry(doc, op.wallId)
     if (!geom) continue
 
-    if (op.catalogId === 'door_single') {
-      const sweepPoly = getDoorSwingPolygon(doc, op)
-      if (sweepPoly) {
-        for (const item of items) {
-          if (item.placementType === 'floor_mat') continue
-          if (item.transform.z >= op.height) continue
-          const polyItem = footprints.get(item.id)
-          if (!polyItem) continue
-          if (convexPolygonsOverlap(sweepPoly, polyItem, 2)) {
-            issues.push({
-              code: 'ERR_DOOR_BLOCKED',
-              severity: 'error',
-              message: `「${item.name}」(${item.id}) 侵入单开门(${op.id})的 90° 开启扫掠区`,
-              suggestion: `请将 ${item.id} 移出门口 ${Math.round(op.width)}cm 净空区域`,
-              roomId: item.roomId,
-              itemIds: [item.id],
-              openingId: op.id,
-            })
-          }
+    const sweepPolys = getDoorSwingPolygons(doc, op)
+    if (sweepPolys.length > 0) {
+      const doorLabel = op.catalogId === 'door_double' ? '双开门' : '单开门'
+      const sweepRadius =
+        op.catalogId === 'door_double' ? Math.round(op.width / 2) : Math.round(op.width)
+      for (const item of items) {
+        if (item.placementType === 'floor_mat') continue
+        if (item.transform.z >= op.height) continue
+        const polyItem = footprints.get(item.id)
+        if (!polyItem) continue
+        if (sweepPolys.some((sweepPoly) => convexPolygonsOverlap(sweepPoly, polyItem, 2))) {
+          issues.push({
+            code: 'ERR_DOOR_BLOCKED',
+            severity: 'error',
+            message: `「${item.name}」(${item.id}) 侵入${doorLabel}(${op.id})的 90° 开启扫掠区`,
+            suggestion: `请将 ${item.id} 移出门口 ${sweepRadius}cm 净空区域`,
+            roomId: item.roomId,
+            itemIds: [item.id],
+            openingId: op.id,
+          })
         }
       }
     }

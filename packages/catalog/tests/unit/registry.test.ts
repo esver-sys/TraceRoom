@@ -15,8 +15,13 @@ describe('Catalog registry', () => {
     expect(items.map((item) => item.id)).toEqual([
       'door_single',
       'door_sliding',
+      'door_double',
+      'door_arch',
       'window_standard',
       'window_floor',
+      'window_bay',
+      'structural_pillar',
+      'pipe_shaft',
       'sofa_3seat',
       'sofa_l',
       'armchair',

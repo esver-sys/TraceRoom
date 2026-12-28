@@ -1,5 +1,5 @@
 import { getCatalogItem } from '@traceroom/catalog'
-import type { Opening, PlacementType, SceneDocument, SceneItem } from '@traceroom/schema'
+import type { PlacementType, SceneDocument, SceneItem } from '@traceroom/schema'
 import {
   EPSILON,
   type Vec2,
@@ -9,17 +9,18 @@ import {
   getOrientedBoxCorners,
   localToWorld2D,
   normalizeAngleDeg,
-  pointInPolygon,
   pointToSegmentDistance,
   quantize,
   radToDeg,
 } from './math.js'
+import { getDoorSwingPolygons } from './openings.js'
 import {
   type WallGeometry,
   computeWallJoints,
   findRoomContainingPoint,
-  getRoomPolygon,
   getWallGeometry,
+  isPointWithinOpenZone,
+  isWallDivider,
 } from './topology.js'
 import { surfaceOffset } from './walls.js'
 
@@ -138,34 +139,6 @@ function projectedHalfExtent(
   return maxProj
 }
 
-function getDoorSwingPolygon(doc: SceneDocument, op: Opening): Vec2[] | undefined {
-  if (op.catalogId !== 'door_single') return undefined
-  const geom = getWallGeometry(doc, op.wallId)
-  if (!geom) return undefined
-  const side = op.swing?.side ?? 'front'
-  const normal = side === 'front' ? geom.frontNormal : geom.backNormal
-  const halfW = op.width / 2
-  const halfT = geom.wall.thickness / 2
-  const direction = op.swing?.hinge === 'end' ? -1 : 1
-  const along = op.offsetCm - direction * halfW
-  const pivot = {
-    x: geom.start.x + geom.tangent.x * along + normal.x * halfT,
-    y: geom.start.y + geom.tangent.y * along + normal.y * halfT,
-  }
-  const polygon = [pivot]
-  const radius = op.width + 2
-  for (let i = 0; i <= 16; i++) {
-    const angle = (i / 16) * (Math.PI / 2)
-    const x = direction * radius * Math.cos(angle)
-    const y = radius * Math.sin(angle)
-    polygon.push({
-      x: pivot.x + geom.tangent.x * x + normal.x * y,
-      y: pivot.y + geom.tangent.y * x + normal.y * y,
-    })
-  }
-  return polygon
-}
-
 function getWallFaceSegments(
   geom: WallGeometry,
 ): Array<{ a: Vec2; b: Vec2; side: 'front' | 'back' }> {
@@ -274,11 +247,16 @@ export function checkPlacementIssues(
   // 2. Door swing interference
   if (draft.placementType !== 'floor_mat') {
     for (const op of doc.openings) {
-      if (op.catalogId !== 'door_single') continue
       if (draft.z >= op.height) continue
-      const sweep = getDoorSwingPolygon(doc, op)
-      if (sweep && convexPolygonsOverlap(sweep, footprint, 2)) {
-        return { error: '侵入单开门 90° 开启净空区', blockingError: false }
+      const sweeps = getDoorSwingPolygons(doc, op)
+      if (sweeps.some((sweep) => convexPolygonsOverlap(sweep, footprint, 2))) {
+        return {
+          error:
+            op.catalogId === 'door_double'
+              ? '侵入双开门 90° 开启净空区'
+              : '侵入单开门 90° 开启净空区',
+          blockingError: false,
+        }
       }
     }
   }
@@ -289,8 +267,7 @@ export function checkPlacementIssues(
     if (!room) {
       return { error: '位置超出闭合房间范围', blockingError: false }
     }
-    const poly = getRoomPolygon(doc, room)
-    if (footprint.some((pt) => !pointInPolygon(pt, poly, 3.5))) {
+    if (footprint.some((pt) => !isPointWithinOpenZone(doc, room, pt, 3.5))) {
       return { error: `超出房间「${room.name}」边界或穿墙`, blockingError: false }
     }
   }
@@ -537,6 +514,7 @@ export function snapItemPlacement(
 
   const wallGeoms: WallGeometry[] = []
   for (const w of doc.floorplan.walls) {
+    if (isWallDivider(w)) continue
     const g = getWallGeometry(doc, w.id)
     if (g) wallGeoms.push(g)
   }
@@ -965,6 +943,7 @@ export function measureItemClearances(
     }
   } else {
     for (const wall of doc.floorplan.walls) {
+      if (isWallDivider(wall)) continue
       const geom = getWallGeometry(doc, wall.id)
       if (!geom) continue
       for (const face of getWallFaceSegments(geom)) {

@@ -1,5 +1,6 @@
 import { CATALOG_ITEMS, type CatalogCategory, type CatalogItemDef } from '@traceroom/catalog'
 import { isSurfaceHostItem } from '@traceroom/core'
+import { isWallDrawTool } from '@traceroom/renderer'
 import { AddOpeningInputSchema, type FloorPattern, type RoomRole } from '@traceroom/schema'
 import {
   AlertCircle,
@@ -29,6 +30,7 @@ const CATEGORY_LABELS: Record<'all' | CatalogCategory, string> = {
   kitchen_bath: '厨卫',
   decor: '软装',
   openings: '门窗',
+  structure: '结构',
 }
 
 const PLACEMENT_BADGES: Partial<Record<CatalogItemDef['placementType'], string>> = {
@@ -165,7 +167,7 @@ export function LeftSidebar({ onCapturePng }: LeftSidebarProps) {
             )
           }}
           className={`flex-1 flex items-center justify-center gap-1 rounded-md border px-2 py-1.5 text-xs font-medium whitespace-nowrap transition ${
-            tool === 'draw_wall'
+            isWallDrawTool(tool)
               ? 'border-[#3D7A68] bg-[#EDF6F2] text-[#2B6251]'
               : 'border-[#D8D0C0] bg-white text-[#524C44] hover:bg-[#F4EFE6]'
           }`}

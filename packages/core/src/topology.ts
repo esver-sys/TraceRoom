@@ -22,6 +22,10 @@ export interface WallGeometry {
   backNormal: Vec2
 }
 
+export function isWallDivider(wall: Pick<Wall, 'kind'>): boolean {
+  return wall.kind === 'divider'
+}
+
 export function classifyWallDirection(
   inwardX: number,
   inwardY: number,
@@ -138,6 +142,52 @@ export function getRoomWalls(doc: SceneDocument, room: RoomMeta): Wall[] {
   return doc.floorplan.walls.filter((w) => pairSet.has(`${w.startId}|${w.endId}`))
 }
 
+/**
+ * Checks whether a point lies inside a room or inside an adjacent open zone
+ * connected strictly through virtual room dividers (kind === 'divider').
+ */
+export function isPointWithinOpenZone(
+  doc: SceneDocument,
+  room: RoomMeta,
+  pt: Vec2,
+  tol = 3.5,
+): boolean {
+  if (pointInPolygon(pt, getRoomPolygon(doc, room), tol)) return true
+  const dividerIds = (r: RoomMeta) =>
+    new Set(
+      getRoomWalls(doc, r)
+        .filter(isWallDivider)
+        .map((w) => w.id),
+    )
+  const initialDividers = dividerIds(room)
+  if (initialDividers.size === 0) return false
+
+  const visited = new Set<string>([room.id])
+  const queue: Array<{ room: RoomMeta; dividers: Set<string> }> = [
+    { room, dividers: initialDividers },
+  ]
+  while (queue.length > 0) {
+    const curr = queue.shift()
+    if (!curr) break
+    for (const candidate of doc.floorplan.rooms) {
+      if (visited.has(candidate.id)) continue
+      const candidateDividers = dividerIds(candidate)
+      let sharesDivider = false
+      for (const id of curr.dividers) {
+        if (candidateDividers.has(id)) {
+          sharesDivider = true
+          break
+        }
+      }
+      if (!sharesDivider) continue
+      visited.add(candidate.id)
+      if (pointInPolygon(pt, getRoomPolygon(doc, candidate), tol)) return true
+      queue.push({ room: candidate, dividers: candidateDividers })
+    }
+  }
+  return false
+}
+
 // Insert one shared vertex for each crossing before splitting any wall.
 // T junctions and collinear overlaps already have endpoints to cut at.
 function insertCrossings(doc: SceneDocument, corners: Corner[], cornerMap: Map<string, Corner>) {
@@ -231,6 +281,14 @@ function splitWalls(doc: SceneDocument, corners: Corner[], cornerMap: Map<string
         hasOwnSegment = true
         seen.set(key, segment)
         walls.push(segment)
+      } else if (isWallDivider(segment) && !isWallDivider(wall)) {
+        // Solid wall overrides an overlapping virtual divider segment.
+        segment.kind = 'wall'
+        segment.thickness = wall.thickness
+        segment.height = wall.height
+        segment.isStructural = wall.isStructural
+        segment.frontSurface = { ...wall.frontSurface }
+        segment.backSurface = { ...wall.backSurface }
       }
       pieces.push({ wall: segment, start, end: hit.along, reversed: segment.startId !== startId })
       startId = endId
@@ -258,10 +316,15 @@ function splitWalls(doc: SceneDocument, corners: Corner[], cornerMap: Map<string
     )
     const result = { ...op, wallId: piece.wall.id, offsetCm }
     // A coincident segment may already exist in the opposite direction.
-    if (piece.reversed && op.catalogId === 'door_single') {
+    if (piece.reversed && (op.catalogId === 'door_single' || op.catalogId === 'door_double')) {
       result.swing = {
         side: op.swing?.side === 'back' ? 'front' : 'back',
-        hinge: op.swing?.hinge === 'end' ? 'start' : 'end',
+        hinge:
+          op.catalogId === 'door_single'
+            ? op.swing?.hinge === 'end'
+              ? 'start'
+              : 'end'
+            : (op.swing?.hinge ?? 'start'),
       }
     }
     return result
@@ -503,7 +566,7 @@ export function computeWallFreeSegments(
   wallId: string,
 ): WallFreeSegment[] {
   const geom = getWallGeometry(doc, wallId)
-  if (!geom) return []
+  if (!geom || isWallDivider(geom.wall)) return []
 
   const margin = geom.wall.thickness / 2
   const usableStart = margin
@@ -658,6 +721,7 @@ export function computeWallJoints(doc: SceneDocument): WallJointSolution {
   for (const corner of doc.floorplan.corners) {
     const incident: IncidentWall[] = []
     for (const wall of doc.floorplan.walls) {
+      if (isWallDivider(wall)) continue
       if (wall.startId !== corner.id && wall.endId !== corner.id) continue
       const otherId = wall.startId === corner.id ? wall.endId : wall.startId
       const other = cornerMap.get(otherId)

@@ -30,7 +30,7 @@ describe('Opening placement and editing', () => {
     expect(() => engine.modifyOpening({ openingId: id, width: 5 })).toThrow('宽度')
     expect(() => engine.modifyOpening({ openingId: id, sillHeight: -1 })).toThrow()
     expect(() => engine.modifyOpening({ openingId: door.id, sillHeight: 1 })).toThrow('落地')
-    expect(() => engine.modifyOpening({ openingId: id, swing: door.swing })).toThrow('单开门')
+    expect(() => engine.modifyOpening({ openingId: id, swing: door.swing })).toThrow('平开门')
     expect(() => engine.modifyOpening({ openingId: 'missing', height: 150 })).toThrow('未找到')
     engine.modifyOpening({ openingId: id, offsetCm: 225 })
     expect(engine.getRevision()).toBe(before)
@@ -76,5 +76,60 @@ describe('Opening placement and editing', () => {
     expect(blocked()).toBe(true)
     engine.modifyOpening({ openingId: id, swing: { side: 'back', hinge: 'end' } })
     expect(blocked()).toBe(false)
+  })
+
+  it('supports double swing doors, archways and outward bay windows with validation and SVG export', () => {
+    const engine = new TraceRoomEngine()
+    engine.createRectRoom({ name: '厅堂', widthCm: 600, depthCm: 450, clearExisting: true })
+    const room = engine.getDigest().rooms[0]
+    const northId = room?.walls.find((w) => w.direction === 'N')?.wallId
+    const southId = room?.walls.find((w) => w.direction === 'S')?.wallId
+    const eastId = room?.walls.find((w) => w.direction === 'E')?.wallId
+    if (!northId || !southId || !eastId) throw new Error('Missing walls')
+
+    const doubleDoor = engine.addOpening({
+      wallId: northId,
+      catalogId: 'door_double',
+      offsetCm: 300,
+      width: 160,
+      swing: { side: 'front', hinge: 'start' },
+    })
+    expect(doubleDoor.swing?.side).toBe('front')
+
+    // Blocking either leaf of the double door triggers ERR_DOOR_BLOCKED
+    const plant = engine.placeAtPosition({
+      catalogId: 'plant_pot',
+      x: 355,
+      y: 55,
+      rotationDeg: 0,
+      dimensions: { width: 24, depth: 24 },
+    })
+    expect(engine.validate().some((i) => i.code === 'ERR_DOOR_BLOCKED')).toBe(true)
+    engine.modifyOpening({
+      openingId: doubleDoor.id,
+      swing: { side: 'back', hinge: 'start' },
+    })
+    expect(engine.validate().some((i) => i.code === 'ERR_DOOR_BLOCKED')).toBe(false)
+    engine.removeItem(plant.id)
+
+    // Archway has no swing leaf interference and rejects swing property
+    const arch = engine.addOpening({ wallId: eastId, catalogId: 'door_arch', offsetCm: 225 })
+    expect(arch.swing).toBeUndefined()
+    expect(() =>
+      engine.modifyOpening({ openingId: arch.id, swing: { side: 'front', hinge: 'start' } }),
+    ).toThrow('平开门')
+
+    // Bay window defaults to 55 cm depth, allows editing 30-90 cm and rejects out-of-range values
+    const bay = engine.addOpening({ wallId: southId, catalogId: 'window_bay', offsetCm: 300 })
+    expect(bay.bayDepthCm).toBe(55)
+    expect(bay.sillHeight).toBe(50)
+    const updatedBay = engine.modifyOpening({ openingId: bay.id, bayDepthCm: 70 })
+    expect(updatedBay.bayDepthCm).toBe(70)
+    expect(() => engine.modifyOpening({ openingId: bay.id, bayDepthCm: 20 })).toThrow('外挑深度')
+    expect(() => engine.modifyOpening({ openingId: arch.id, bayDepthCm: 50 })).toThrow('外挑飘窗')
+
+    const svg = engine.toSvg()
+    expect(svg).toContain('<polyline points=')
+    expect(svg.match(/<path d="M /g)?.length).toBe(2)
   })
 })

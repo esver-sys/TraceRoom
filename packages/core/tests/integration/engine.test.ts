@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  STARTER_TEMPLATES,
   TraceRoomEngine,
   createBlankRoomDoc,
   createStarterStudioDoc,
+  createStarterTemplateDoc,
   runLocalSmartLayout,
 } from '../../src/index.js'
 
@@ -130,5 +132,20 @@ describe('TraceRoomEngine', () => {
     // Single undo reverts the entire AI layout batch
     expect(engine.undo()).toBe(true)
     expect(engine.getDocument()).toEqual(initialSnap)
+  })
+
+  it('validates all built-in starter templates with zero blocking errors', () => {
+    expect(STARTER_TEMPLATES).toHaveLength(6)
+    const failures: Array<{ id: string; errors: unknown[] }> = []
+    for (const template of STARTER_TEMPLATES) {
+      const doc = createStarterTemplateDoc(template.id)
+      const engine = new TraceRoomEngine(doc)
+      const errors = engine.validate().filter((i) => i.severity === 'error')
+      if (errors.length > 0) failures.push({ id: template.id, errors })
+      expect(engine.getDigest().rooms.length, `template ${template.id} rooms`).toBeGreaterThan(0)
+      expect(engine.getBom().totalFloorAreaSqm, `template ${template.id} area`).toBeGreaterThan(15)
+      expect(engine.toSvg()).toContain('</svg>')
+    }
+    expect(failures).toEqual([])
   })
 })

@@ -12,6 +12,7 @@ import {
   type WallSelectionProjection,
   isItemPlacementTool,
   isOpeningPlacementTool,
+  isWallDrawTool,
 } from '@traceroom/renderer'
 import { Magnet, Maximize2, PanelLeftOpen, PanelRightOpen, ZoomIn, ZoomOut } from 'lucide-react'
 import { useEffect, useImperativeHandle, useRef, useState } from 'react'
@@ -194,11 +195,15 @@ export function CanvasStage({ ref }: CanvasStageProps) {
         useStudioStore.getState().setMeasureProjection(m)
       },
       onCancelTool: () => useStudioStore.getState().setTool('select'),
-      onAddWallCommit: (x1, y1, x2, y2, precise = false) => {
+      onAddWallCommit: (x1, y1, x2, y2, precise = false, kind = 'wall') => {
         const s = useStudioStore.getState()
         try {
-          s.engine.addWall(x1, y1, x2, y2, { precise })
-          s.showToast('已绘制新墙体并自动更新闭合空间')
+          s.engine.addWall(x1, y1, x2, y2, { precise, kind })
+          s.showToast(
+            kind === 'divider'
+              ? '已绘制虚拟分区线并自动更新开放功能区'
+              : '已绘制新墙体并自动更新闭合空间',
+          )
           return true
         } catch (err) {
           s.showToast(err instanceof Error ? err.message : '绘制墙体失败')
@@ -233,7 +238,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
 
   useEffect(() => {
     viewportRef.current?.setTool(tool)
-    if (tool !== 'draw_wall') setFixedLength(null)
+    if (!isWallDrawTool(tool)) setFixedLength(null)
   }, [tool])
 
   useEffect(() => {
@@ -280,7 +285,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
         }
         return
       }
-      if (e.key === 'Enter' && useStudioStore.getState().tool === 'draw_wall') {
+      if (e.key === 'Enter' && isWallDrawTool(useStudioStore.getState().tool)) {
         e.preventDefault()
         viewportRef.current?.finishWallDrawing()
         return
@@ -690,9 +695,35 @@ export function CanvasStage({ ref }: CanvasStageProps) {
         </div>
       )}
 
-      {tool === 'draw_wall' && (
+      {isWallDrawTool(tool) && (
         <div className="absolute top-3 left-1/2 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-lg border border-[#9DC6B6] bg-white/95 px-3 py-1.5 text-xs text-[#2B6251] shadow-xs">
-          <label className="flex items-center gap-1">
+          <div className="flex items-center rounded border border-[#CBE0D6] bg-[#F4F9F6] p-0.5 text-[11px]">
+            <button
+              type="button"
+              aria-pressed={tool === 'draw_wall'}
+              onClick={() => setTool('draw_wall')}
+              className={`rounded px-2 py-0.5 transition ${
+                tool === 'draw_wall'
+                  ? 'bg-[#3D7A68] text-white font-medium'
+                  : 'text-[#4C655C] hover:text-[#2B6251]'
+              }`}
+            >
+              实体墙
+            </button>
+            <button
+              type="button"
+              aria-pressed={tool === 'draw_divider'}
+              onClick={() => setTool('draw_divider')}
+              className={`rounded px-2 py-0.5 transition ${
+                tool === 'draw_divider'
+                  ? 'bg-[#3D7A68] text-white font-medium'
+                  : 'text-[#4C655C] hover:text-[#2B6251]'
+              }`}
+            >
+              虚拟分区线
+            </button>
+          </div>
+          <label className="flex items-center gap-1 border-l border-[#D8E7E0] pl-2">
             预定长度
             <input
               key={fixedLength ?? 'free'}

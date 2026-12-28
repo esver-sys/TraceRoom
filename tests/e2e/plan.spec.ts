@@ -453,3 +453,43 @@ test('门窗支持 2D 与 3D 可视化拉宽及 3D 窗户底边调高，支持�
   await expect(heightInput).toHaveValue('145')
   await expect(sillInput).toHaveValue('90')
 })
+
+test('支持绘制虚拟分区线、放置外挑飘窗调深与切换新增起稿模板', async ({ page }) => {
+  const plan = await openPlan(page)
+
+  // 1. 绘制虚拟分区线将起居客厅拆成两个开放功能区，并可在属性栏切回实体墙
+  await page.getByRole('button', { name: '绘制墙体' }).click()
+  await page.getByRole('button', { name: '虚拟分区线' }).click()
+  await plan.click(0, 180)
+  await plan.click(520, 180)
+  await expect(page.getByText('已绘制虚拟分区线并自动更新开放功能区')).toBeVisible()
+
+  await page.keyboard.press('Escape')
+  await plan.click(260, 180)
+  await expect(page.getByRole('heading', { name: /虚拟分区线/ })).toBeVisible()
+  const solidBtn = page.getByRole('button', { name: '实体墙', exact: true })
+  await solidBtn.click()
+  await expect(page.getByRole('heading', { name: /墙体 w/ })).toBeVisible()
+  await page.keyboard.press('Control+z')
+  await expect(page.getByRole('heading', { name: /虚拟分区线/ })).toBeVisible()
+
+  // 2. 在北墙空段放置外挑飘窗并修改外挑深度
+  await page.getByRole('button', { name: /外挑飘窗/ }).click()
+  await plan.click(340, 0)
+  await expect(page.getByRole('heading', { name: '外挑飘窗' })).toBeVisible()
+  const bayDepth = page.getByLabel('外挑深度')
+  await expect(bayDepth).toHaveValue('55')
+  await bayDepth.fill('70')
+  await bayDepth.press('Enter')
+  await expect(bayDepth).toHaveValue('70')
+
+  // 3. 在家具库筛选结构分类并在项目面板载入 L 型开放客餐厅模板
+  await page.getByRole('button', { name: '结构', exact: true }).click()
+  await expect(page.getByRole('button', { name: /承重柱/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /管道井/ })).toBeVisible()
+
+  await page.getByRole('button', { name: '项目' }).click()
+  await page.getByRole('button', { name: /62㎡ L 型客餐厅/ }).click()
+  await expect(page.getByText(/L 型客餐厅 · \d+\.\d+㎡/)).toBeVisible()
+  await expect(page.getByText(/开放书房角 · \d+\.\d+㎡/)).toBeVisible()
+})
