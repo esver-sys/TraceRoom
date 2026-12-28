@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   TraceRoomEngine,
+  checkPlacementIssues,
   createBlankRoomDoc,
   createStarterStudioDoc,
   getCollinearChainGeometry,
@@ -13,6 +14,37 @@ import {
 } from '../../src/index.js'
 
 describe('T junctions and wall editing', () => {
+  it.each([
+    { y: 100, rotationDeg: 0, crossesWall: true },
+    { y: 230, rotationDeg: 45, crossesWall: true },
+    { y: 300, rotationDeg: 0, crossesWall: false },
+    { y: 240, rotationDeg: 0, crossesWall: false },
+  ])(
+    'checks finite solid segments next to a divider at y=$y, angle=$rotationDeg',
+    ({ y, rotationDeg, crossesWall }) => {
+      const e = new TraceRoomEngine()
+      e.createRectRoom({ name: '客餐厅', widthCm: 600, depthCm: 400 })
+      e.addWall(300, 0, 300, 200)
+      e.addWall(300, 200, 300, 400, { kind: 'divider' })
+      const before = e.getDocument()
+      const item = e.placeAtPosition({
+        catalogId: 'dining_table',
+        x: 295,
+        y,
+        rotationDeg,
+        dimensions: { width: 120, depth: 80 },
+      })
+      const preview = checkPlacementIssues(
+        before,
+        { ...item, ...item.transform },
+        item.host,
+        item.roomId,
+      )
+      expect(Boolean(preview.error)).toBe(crossesWall)
+      expect(e.validate().some((i) => i.code === 'ERR_OUT_OF_BOUNDS')).toBe(crossesWall)
+    },
+  )
+
   it('splits every crossing once, retains opening centres, and restores the whole stroke on undo', () => {
     const e = new TraceRoomEngine()
     const { wallId } = e.addWall(0, 0, 600, 0)

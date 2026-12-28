@@ -10,7 +10,7 @@ import {
 } from './math.js'
 import { getDoorSwingPolygons } from './openings.js'
 import { checkPassage } from './passage.js'
-import { getWallGeometry, isPointWithinOpenZone } from './topology.js'
+import { getWallGeometry, isFootprintWithinOpenZone } from './topology.js'
 
 function zRangesOverlap(a: SceneItem, b: SceneItem, tol = 1): boolean {
   const aMin = a.transform.z
@@ -190,8 +190,7 @@ export function validateLayout(doc: SceneDocument, filterRoomId?: string): Valid
     }
     const corners = footprints.get(item.id)
     if (!corners) continue
-    const outCount = corners.filter((c) => !isPointWithinOpenZone(doc, room, c, 3.5)).length
-    if (outCount > 0) {
+    if (!isFootprintWithinOpenZone(doc, room, corners)) {
       issues.push({
         code: 'ERR_OUT_OF_BOUNDS',
         severity: 'error',

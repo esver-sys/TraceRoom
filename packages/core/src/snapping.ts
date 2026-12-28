@@ -19,7 +19,7 @@ import {
   computeWallJoints,
   findRoomContainingPoint,
   getWallGeometry,
-  isPointWithinOpenZone,
+  isFootprintWithinOpenZone,
   isWallDivider,
 } from './topology.js'
 import { surfaceOffset } from './walls.js'
@@ -267,7 +267,7 @@ export function checkPlacementIssues(
     if (!room) {
       return { error: '位置超出闭合房间范围', blockingError: false }
     }
-    if (footprint.some((pt) => !isPointWithinOpenZone(doc, room, pt, 3.5))) {
+    if (!isFootprintWithinOpenZone(doc, room, footprint)) {
       return { error: `超出房间「${room.name}」边界或穿墙`, blockingError: false }
     }
   }

@@ -188,6 +188,43 @@ export function isPointWithinOpenZone(
   return false
 }
 
+// Adjacent rooms can share both a divider and a solid wall. Clip each finite
+// wall centreline to the inside of the CCW footprint, allowing boundary contact.
+export function isFootprintWithinOpenZone(
+  doc: SceneDocument,
+  room: RoomMeta,
+  footprint: readonly Vec2[],
+  tol = 3.5,
+): boolean {
+  if (!footprint.every((p) => isPointWithinOpenZone(doc, room, p, tol))) return false
+  const corners = getCornerMap(doc)
+  for (const wall of doc.floorplan.walls) {
+    if (isWallDivider(wall)) continue
+    const start = corners.get(wall.startId)
+    const end = corners.get(wall.endId)
+    if (!start || !end) continue
+    let enter = 0
+    let exit = 1
+    for (const [i, a] of footprint.entries()) {
+      const b = footprint[(i + 1) % footprint.length]
+      if (!b) continue
+      const dx = b.x - a.x
+      const dy = b.y - a.y
+      const inset = tol * Math.hypot(dx, dy)
+      const from = dx * (start.y - a.y) - dy * (start.x - a.x) - inset
+      const to = dx * (end.y - a.y) - dy * (end.x - a.x) - inset
+      if (from <= EPSILON && to <= EPSILON) {
+        exit = 0
+        break
+      }
+      if (from <= EPSILON) enter = Math.max(enter, from / (from - to))
+      if (to <= EPSILON) exit = Math.min(exit, from / (from - to))
+    }
+    if (exit > enter + EPSILON) return false
+  }
+  return true
+}
+
 // Insert one shared vertex for each crossing before splitting any wall.
 // T junctions and collinear overlaps already have endpoints to cut at.
 function insertCrossings(doc: SceneDocument, corners: Corner[], cornerMap: Map<string, Corner>) {
