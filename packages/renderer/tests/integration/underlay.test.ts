@@ -56,7 +56,7 @@ const SAMPLE_UNDERLAY: FloorplanUnderlay = {
   showIn3D: false,
 }
 
-function mount(callbacks: ViewportCallbacks) {
+function mount(callbacks: ViewportCallbacks, doc = createBlankRoomDoc()) {
   vi.stubGlobal('window', { devicePixelRatio: 1 })
   vi.stubGlobal('requestAnimationFrame', (cb: () => void) => {
     frame = cb
@@ -72,7 +72,7 @@ function mount(callbacks: ViewportCallbacks) {
   )
   const vp = new TraceRoomViewport(host as unknown as HTMLElement, callbacks)
   viewport = vp
-  vp.setDocument(createBlankRoomDoc(), true)
+  vp.setDocument(doc, true)
   vp.setViewMode('2d')
   frame()
   const canvas: HTMLCanvasElement = host.appendChild.mock.calls[0]?.[0]
@@ -128,6 +128,34 @@ describe('Floorplan underlay layer & viewport interactions', () => {
 
     layer.dispose()
     expect(layer.group.children).toHaveLength(0)
+  })
+
+  it('keeps calibration across unit changes but clears it for a different image or project', () => {
+    const doc = createBlankRoomDoc()
+    const onUnderlayCalibrationChange = vi.fn()
+    const { vp, pointer } = mount({ onUnderlayCalibrationChange }, doc)
+    vp.setUnderlay(SAMPLE_UNDERLAY)
+    vp.setTool('calibrate_underlay')
+    const click = (x: number) => {
+      pointer('pointerdown', x, 100)
+      pointer('pointerup', x, 100)
+    }
+    click(100)
+    vp.setDocument({ ...doc, meta: { ...doc.meta, unit: 'mm' } })
+    click(340)
+    vp.setDocument(doc)
+    expect(onUnderlayCalibrationChange.mock.lastCall?.[0]).toMatchObject({
+      locked: true,
+      currentCm: 240,
+      pixelDistance: 300,
+    })
+    vp.setUnderlay({ ...SAMPLE_UNDERLAY, imageDataUrl: 'data:image/png;base64,AAAA' })
+    expect(onUnderlayCalibrationChange.mock.lastCall?.[0]).toBeNull()
+    click(100)
+    click(340)
+    expect(onUnderlayCalibrationChange.mock.lastCall?.[0]?.locked).toBe(true)
+    vp.setDocument({ ...doc, meta: { ...doc.meta, id: 'another-project' } })
+    expect(onUnderlayCalibrationChange.mock.lastCall?.[0]).toBeNull()
   })
 
   it('supports 2-point scale calibration and unlocked drag positioning with cancel', () => {

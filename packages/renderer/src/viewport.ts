@@ -99,7 +99,13 @@ export class TraceRoomViewport {
   }
 
   public setDocument(doc: SceneDocument, fitCamera = false): void {
-    this.pointer.cancelItemInteraction()
+    // Calibration points belong to the project's image, independent of display units.
+    if (
+      this.layers.overlay.tool !== 'calibrate_underlay' ||
+      this.layers.doc?.meta.id !== doc.meta.id
+    ) {
+      this.pointer.cancelItemInteraction()
+    }
     this.cancelWallInteraction()
     this.cancelOpeningInteraction()
     this.layers.build(doc, this.camera.mode)
@@ -156,6 +162,9 @@ export class TraceRoomViewport {
   }
 
   public setUnderlay(underlay: FloorplanUnderlay | null): void {
+    if (this.layers.underlay.underlay?.imageDataUrl !== underlay?.imageDataUrl) {
+      this.pointer.clearUnderlayCalibration()
+    }
     this.layers.underlay.setUnderlay(underlay, () => {
       if (!this.disposed) this.renderer.render(this.layers.scene, this.camera.active)
     })

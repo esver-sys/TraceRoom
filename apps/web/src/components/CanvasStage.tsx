@@ -16,6 +16,7 @@ import {
   isOpeningPlacementTool,
   isWallDrawTool,
 } from '@traceroom/renderer'
+import type { Unit } from '@traceroom/schema'
 import {
   Image as ImageIcon,
   Magnet,
@@ -60,7 +61,9 @@ export function CanvasStage({ ref }: CanvasStageProps) {
   const [measureProjection, setMeasureProjectionLocal] = useState<MeasureProjection | null>(null)
   const [calibrationProjection, setCalibrationProjection] =
     useState<UnderlayCalibrationProjection | null>(null)
-  const [calibrationInput, setCalibrationInput] = useState('')
+  const [calibrationDraft, setCalibrationDraft] = useState<{ text: string; unit: Unit } | null>(
+    null,
+  )
   const [drawPreview, setDrawPreview] = useState<DrawWallPreview | null>(null)
 
   const {
@@ -93,6 +96,12 @@ export function CanvasStage({ ref }: CanvasStageProps) {
 
   const live = useMeasurements((s) => s.projection?.values)
   const unit = doc.meta.unit
+  // Keep the original typed value so repeated unit changes never compound rounding.
+  const calibrationInput = !calibrationDraft
+    ? String(cmToUnit(calibrationProjection?.currentCm ?? 0, unit))
+    : calibrationDraft.unit === unit || !calibrationDraft.text
+      ? calibrationDraft.text
+      : String(cmToUnit(unitToCm(Number(calibrationDraft.text), calibrationDraft.unit), unit))
   const [fixedLength, setFixedLength] = useState<number | null>(null)
   const measurements = openingPreview?.opening.wallId
     ? openingMeasurements(doc, openingPreview.opening, unit)
@@ -217,14 +226,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
       onUnderlayCalibrationChange: (cal) => {
         setCalibrationProjection(cal)
         useStudioStore.getState().setUnderlayCalibration(cal)
-        if (cal?.locked) {
-          const curUnit = useStudioStore.getState().doc.meta.unit
-          setCalibrationInput((prev) =>
-            prev ? prev : String(cmToUnit(Math.round(cal.currentCm), curUnit)),
-          )
-        } else if (!cal) {
-          setCalibrationInput('')
-        }
+        if (!cal?.locked) setCalibrationDraft(null)
       },
       onUnderlayMoveCommit: (offsetX, offsetY) => {
         useStudioStore.getState().updateUnderlay({ offsetX, offsetY })
@@ -568,7 +570,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
                     max={cmToUnit(10000, unit)}
                     step={getUnitStep(unit, 0.1)}
                     value={calibrationInput}
-                    onChange={(e) => setCalibrationInput(e.target.value)}
+                    onChange={(e) => setCalibrationDraft({ text: e.target.value, unit })}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
                         applyUnderlayCalibration(unitToCm(Number(calibrationInput), unit))
