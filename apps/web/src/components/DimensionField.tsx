@@ -1,3 +1,4 @@
+import { cmToUnit, getUnitStep, unitToCm } from '@traceroom/core'
 import { useStudioStore } from '../store/use-studio-store.js'
 
 interface DimensionFieldProps {
@@ -35,7 +36,7 @@ export function DimensionField({
     <label className="block space-y-1 text-[11px] text-[#686056]">
       <span>{label}</span>
       <input
-        key={value}
+        key={`${unit}:${value}`}
         type="number"
         disabled={disabled}
         min={min}
@@ -57,5 +58,42 @@ export function DimensionField({
         className="w-full rounded border border-[#DFD7C8] px-2 py-1.5 text-xs font-mono text-[#2A2723] focus:outline-[#3D7A68] disabled:bg-[#F4EFE6] disabled:text-[#8E867B]"
       />
     </label>
+  )
+}
+
+interface LengthFieldProps {
+  label: string
+  valueCm: number
+  minCm?: number | undefined
+  maxCm?: number | undefined
+  stepCm?: number
+  disabled?: boolean | undefined
+  onCommitCm: (valueCm: number) => void
+}
+
+/**
+ * Unit-aware length input backed by internal centimeters (`doc.meta.unit`).
+ */
+export function LengthField({
+  label,
+  valueCm,
+  minCm,
+  maxCm,
+  stepCm = 0.5,
+  disabled = false,
+  onCommitCm,
+}: LengthFieldProps) {
+  const unit = useStudioStore((s) => s.doc.meta.unit)
+  return (
+    <DimensionField
+      label={label}
+      value={cmToUnit(valueCm, unit)}
+      min={minCm !== undefined ? cmToUnit(minCm, unit) : undefined}
+      max={maxCm !== undefined ? cmToUnit(maxCm, unit) : undefined}
+      step={getUnitStep(unit, stepCm)}
+      unit={unit}
+      disabled={disabled}
+      onCommit={(nextVal) => onCommitCm(unitToCm(nextVal, unit))}
+    />
   )
 }

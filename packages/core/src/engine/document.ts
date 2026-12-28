@@ -3,6 +3,8 @@ import {
   type SceneDocument,
   SceneDocumentSchema,
   type ThemeId,
+  type Unit,
+  UnitSchema,
   type UpdateRoomStyleInput,
   UpdateRoomStyleInputSchema,
 } from '@traceroom/schema'
@@ -85,6 +87,14 @@ export function setTheme(doc: SceneDocument, theme: ThemeId): CommandResult<void
   const next = structuredClone(doc)
   next.meta.theme = theme
   return { next, label: `切换主题为 ${theme}`, value: undefined }
+}
+
+export function setUnit(doc: SceneDocument, rawUnit: Unit): CommandResult<void> {
+  const unit = UnitSchema.parse(rawUnit)
+  if (doc.meta.unit === unit) return { value: undefined }
+  const next = structuredClone(doc)
+  next.meta.unit = unit
+  return { next, label: `切换单位制为 ${unit}`, value: undefined }
 }
 
 export function withSunSettings(

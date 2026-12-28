@@ -1,4 +1,4 @@
-import { normalizeAngleDeg } from '@traceroom/core'
+import { formatLength, formatLengthValue, normalizeAngleDeg } from '@traceroom/core'
 import {
   Eye,
   EyeOff,
@@ -97,7 +97,8 @@ export function UnderlayPanel() {
         <div className="space-y-2.5">
           <div className="flex items-center justify-between rounded-md bg-[#F2EDE3] px-2 py-1.5 text-[11px]">
             <span className="font-mono text-[#4C4740]">
-              约 {widthCm} × {heightCm} cm
+              约 {formatLengthValue(widthCm, doc.meta.unit)} ×{' '}
+              {formatLength(heightCm, doc.meta.unit)}
             </span>
             <span className="text-[10px] text-[#7D756A]">
               {underlay.naturalWidth}×{underlay.naturalHeight}px

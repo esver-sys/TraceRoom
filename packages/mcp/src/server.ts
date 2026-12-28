@@ -16,6 +16,7 @@ import {
   PlaceRelativeToInputSchema,
   RemoveOpeningInputSchema,
   RemoveWallInputSchema,
+  SetUnitInputSchema,
   SwitchVariantInputSchema,
   ThemeIdSchema,
   UpdateRoomStyleInputSchema,
@@ -123,10 +124,12 @@ export function createTraceRoomMcpServer(engine: TraceRoomEngine): McpServer {
 
   server.tool(
     'export_svg',
-    '在无头模式下直接导出当前户型的 2D 白描蓝图 SVG 矢量字符串。',
-    {},
-    async () => ({
-      content: [{ type: 'text' as const, text: engine.toSvg() }],
+    '在无头模式下直接导出当前户型的 2D 建筑白描蓝图 SVG 矢量字符串（默认 blueprint 含尺寸标注/比例尺/指北针/图签，compact 为精简平面图）。',
+    {
+      preset: z.enum(['blueprint', 'compact']).optional(),
+    },
+    async ({ preset }) => ({
+      content: [{ type: 'text' as const, text: engine.toSvg(preset ? { preset } : undefined) }],
     }),
   )
 
@@ -259,6 +262,21 @@ export function createTraceRoomMcpServer(engine: TraceRoomEngine): McpServer {
     async ({ theme }) => {
       engine.setTheme(theme)
       return okJson({ theme })
+    },
+  )
+
+  server.tool(
+    'set_unit',
+    '切换工程显示与图纸标注的长度单位制（mm / cm / m），内部几何坐标保持厘米不变。',
+    SetUnitInputSchema.shape,
+    async (args) => {
+      try {
+        const { unit } = SetUnitInputSchema.parse(args)
+        engine.setUnit(unit)
+        return okJson({ unit })
+      } catch (e) {
+        return errText(e)
+      }
     },
   )
 

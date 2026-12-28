@@ -3,19 +3,25 @@ import {
   DEFAULT_BAY_DEPTH_CM,
   MAX_BAY_DEPTH_CM,
   MIN_BAY_DEPTH_CM,
+  formatLength,
+  formatLengthValue,
   getRoomWalls,
   getWallGeometry,
   getWallRoomSide,
   quantize,
 } from '@traceroom/core'
-import type { ModifyOpeningInput, Opening, SceneDocument } from '@traceroom/schema'
+import type { ModifyOpeningInput, Opening, SceneDocument, Unit } from '@traceroom/schema'
 import { Trash2 } from 'lucide-react'
 import { useStudioStore } from '../store/use-studio-store.js'
 
-import { DimensionField } from './DimensionField.js'
+import { LengthField } from './DimensionField.js'
 
 // Use the same screen directions for the dimensions, the hinge and the offset origin.
-export function openingMeasurements(doc: SceneDocument, opening: Opening) {
+export function openingMeasurements(
+  doc: SceneDocument,
+  opening: Opening,
+  unit: Unit = doc.meta.unit,
+) {
   const geom = getWallGeometry(doc, opening.wallId)
   if (!geom) return null
   const { x, y } = geom.tangent
@@ -25,10 +31,12 @@ export function openingMeasurements(doc: SceneDocument, opening: Opening) {
   const last = horizontal ? '右' : '下'
   const fromStart = quantize(opening.offsetCm - opening.width / 2)
   const fromEnd = quantize(geom.length - opening.offsetCm - opening.width / 2)
+  const d1 = forward ? fromStart : fromEnd
+  const d2 = forward ? fromEnd : fromStart
   return {
     start: forward ? first : last,
     end: forward ? last : first,
-    label: `${first}距 ${forward ? fromStart : fromEnd} · ${last}距 ${forward ? fromEnd : fromStart} cm`,
+    label: `${first}距 ${formatLengthValue(d1, unit)} · ${last}距 ${formatLength(d2, unit)}`,
   }
 }
 
@@ -53,12 +61,12 @@ export function OpeningInspector({ opening }: { opening: Opening }) {
     min: number,
     max?: number,
   ) => (
-    <DimensionField
+    <LengthField
       label={label}
-      value={opening[key]}
-      min={min}
-      max={max}
-      onCommit={(value) => update({ [key]: value })}
+      valueCm={opening[key]}
+      minCm={min}
+      maxCm={max}
+      onCommitCm={(value) => update({ [key]: value })}
     />
   )
 
@@ -81,7 +89,7 @@ export function OpeningInspector({ opening }: { opening: Opening }) {
         <div>
           <h3 className="text-sm font-semibold text-[#2A2723]">{def.name}</h3>
           <p className="mt-1 text-[11px] text-[#787066]">
-            墙体 {wall.id} · 墙高 {wall.height} cm
+            墙体 {wall.id} · 墙高 {formatLength(wall.height, doc.meta.unit)}
           </p>
         </div>
         <button
@@ -95,32 +103,33 @@ export function OpeningInspector({ opening }: { opening: Opening }) {
         </button>
       </div>
       <div className="space-y-2 rounded-lg border border-[#E2DACB] bg-white p-3">
-        <div className="text-xs font-medium">沿墙位置（cm）</div>
+        <div className="text-xs font-medium">沿墙位置（{doc.meta.unit}）</div>
         <div className="rounded bg-[#EDF6F2] px-2 py-2 text-center text-xs text-[#2B6251] tabular-nums">
           {measurements.label}
         </div>
         {field('offsetCm', `中心距${measurements.start}端墙角`, 0)}
         <p className="text-[11px] text-[#787066]">
           两侧距离从洞口边缘量到墙角，沿墙拖动可调整位置；在 2D/3D
-          中可拖动门窗左右手柄直接调宽度（默认 5 cm 步进，按住 Shift 1 cm 微调）；3D
+          中可拖动门窗左右手柄直接调宽度（默认 {formatLength(5, doc.meta.unit)} 步进，按住 Shift{' '}
+          {formatLength(1, doc.meta.unit)} 微调）；3D
           全高墙下可拖顶部手柄调高度、拖窗户底边或窗体调窗台高度。
         </p>
       </div>
       <div className="space-y-2 rounded-lg border border-[#E2DACB] bg-white p-3">
-        <div className="text-xs font-medium">洞口尺寸（cm）</div>
+        <div className="text-xs font-medium">洞口尺寸（{doc.meta.unit}）</div>
         <div className="grid grid-cols-2 gap-2">
           {field('width', '宽度', minWidth, maxWidth)}
           {field('height', '高度', minHeight, maxHeight)}
           {opening.placementType === 'in_wall' &&
             field('sillHeight', '窗台高度', 0, wall.height - opening.height)}
           {opening.catalogId === 'window_bay' && (
-            <DimensionField
+            <LengthField
               label="外挑深度"
-              value={opening.bayDepthCm ?? DEFAULT_BAY_DEPTH_CM}
-              min={MIN_BAY_DEPTH_CM}
-              max={MAX_BAY_DEPTH_CM}
-              step={1}
-              onCommit={(bayDepthCm) => update({ bayDepthCm })}
+              valueCm={opening.bayDepthCm ?? DEFAULT_BAY_DEPTH_CM}
+              minCm={MIN_BAY_DEPTH_CM}
+              maxCm={MAX_BAY_DEPTH_CM}
+              stepCm={1}
+              onCommitCm={(bayDepthCm) => update({ bayDepthCm })}
             />
           )}
         </div>

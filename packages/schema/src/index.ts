@@ -511,6 +511,11 @@ export const UpdateRoomStyleInputSchema = z.object({
 })
 export type UpdateRoomStyleInput = z.input<typeof UpdateRoomStyleInputSchema>
 
+export const SetUnitInputSchema = z.object({
+  unit: UnitSchema,
+})
+export type SetUnitInput = z.input<typeof SetUnitInputSchema>
+
 export const CreateVariantInputSchema = z.object({
   name: z.string().min(1),
   baseVariantId: z.string().min(1).optional(),

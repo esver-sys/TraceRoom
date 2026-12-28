@@ -256,6 +256,29 @@ describe('TraceRoom MCP server', () => {
     ) as { opening: { id: string; bayDepthCm: number } }
     expect(opening.bayDepthCm).toBe(65)
 
+    // Switch display/annotation unit via MCP and verify blueprint vs compact SVG presets
+    const unitRes = await client.callTool({
+      name: 'set_unit',
+      arguments: { unit: 'mm' },
+    })
+    expect(unitRes.isError).toBeFalsy()
+    expect(engine.getDocument().meta.unit).toBe('mm')
+
+    const bpSvgRes = await client.callTool({
+      name: 'export_svg',
+      arguments: { preset: 'blueprint' },
+    })
+    const bpSvg = (bpSvgRes.content as Array<{ text: string }>)[0]?.text ?? ''
+    expect(bpSvg).toContain('data-layer="title-block"')
+    expect(bpSvg).toContain('单位：mm')
+
+    const compactSvgRes = await client.callTool({
+      name: 'export_svg',
+      arguments: { preset: 'compact' },
+    })
+    const compactSvg = (compactSvgRes.content as Array<{ text: string }>)[0]?.text ?? ''
+    expect(compactSvg).not.toContain('data-layer="title-block"')
+
     await client.close()
     await server.close()
   })

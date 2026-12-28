@@ -53,7 +53,7 @@ flowchart TD
 ## 3. 核心模块架构说明
 
 ### 3.1 无头空间内核（`@traceroom/core`）
-- **数学与容差基元（`math.ts`）**：统一使用 `cm` 作为内部物理单位，引入 `EPSILON = 1e-4` 容差与坐标量化函数 `quantize()`，杜绝浮点误差导致的半边不闭合。
+- **数学、容差与单位制（`math.ts`、`units.ts`）**：内部物理几何与持久化统一使用 `cm`、`EPSILON = 1e-4` 与 `quantize()`；`units.ts` 提供无损展示/输入换算（`cmToUnit`、`unitToCm`、`formatLength`、`getUnitStep`），配合 `TraceRoomEngine.setUnit()` 支持 `mm / cm / m` 全局切换。
 - **半边拓扑引擎（`topology.ts`）**：
   - 维护 `Corner → Wall → HalfEdge` 平面图。
   - 采用最小内角右转（Minimal Cycle）平面图找环算法，自动识别所有闭合房间多边形并剔除最外围负面积外边界。
@@ -70,10 +70,10 @@ flowchart TD
   - `WARN_WINDOW_BLOCKED`：高度超过窗台的家具遮挡窗户沿墙投影区间检查。
   - `WARN_PASSAGE_NARROW`（`passage.ts`）。以半径 30 cm 的圆检查距墙内缘和旋转家具轮廓的净距。常规采样间距约 10 cm，每轴最多 120 点，另补最多 120 个边界相切位置，以覆盖正好 60 cm 的水平或垂直通道。按四邻域判断连通性，检查平开门和推拉门内侧是否存在可通行落点。忽略不连通任何门口且常规采样点不足 6 个的小块，保留拥挤度提示。四墙矩形房间与家具均沿坐标轴时，若某个截面上最宽的缝隙也不足 60 cm，按实际轮廓报告该处净距。大场景、斜向与极窄路径仅作近似判断。
   - `WARN_CLEARANCE_CONFLICT`。根据素材的 `clearance` 和局部朝向生成使用区域，检查其他家具是否侵入。排除垂向分离和素材建议的配套摆放，实体重叠独立检测。
-- **语义摘要与 BOM（`digest.ts`）**：
+- **语义摘要与 BOM 导出（`digest.ts`、`bom-export.ts`）**：
   - 编译低 Token、信息完备的 `SceneDigest`（房间尺寸、可用墙段、物品真实长宽高、当前体检问题）。
-  - 精确核算房间地面净面积、扣除门窗洞口后的墙面净面积及家具采购清单（BOM）。
-- **无头矢量投影（`svg.ts`）**：无浏览器环境下也能输出干净的 2D 白描蓝图 SVG，供无头 MCP 预览与导出。
+  - 精确核算房间地面净面积、扣除门窗洞口后的墙面净面积及家具采购清单（BOM），并通过 `exportBomToCsv()`（含 UTF-8 BOM 头）与 `exportBomToMarkdown()` 输出工程量与采购明细表。
+- **建筑级无头矢量投影（`svg.ts`）**：无浏览器环境下基于 `@traceroom/catalog` `buildParts()` 俯视投影生成参数化家具线稿与门窗建筑符号；支持 `blueprint`（含外墙尺寸标注链、指北针、比例尺与工程图签，跟随 `doc.meta.unit`）与 `compact`（精简平面，用于 AI 草稿与分支对比缩略图）两种预设。
 
 #### 命令执行与历史记录
 
@@ -82,7 +82,7 @@ flowchart TD
 | 内部模块（相对 `packages/core/src/`） | 职责 |
 | --- | --- |
 | `engine/command.ts` | 定义 `CommandResult<T>` 和短 ID 分配规则。返回 `{ next, label, value }` 表示有草稿要提交，只有 `{ value }` 时直接返回结果 |
-| `engine/document.ts` | 创建文档、导入校验、房间识别、房间样式、标题、主题和日光设置 |
+| `engine/document.ts` | 创建文档、导入校验、房间识别、房间样式、标题、主题、单位制和日光设置 |
 | `engine/floorplan.ts` | 创建矩形房间、绘制和编辑墙体、删除墙体及处理附着关系，复用 `walls.ts` 和 `topology.ts` |
 | `engine/openings.ts` | 增删改门窗，复用上一级 `openings.ts` 的洞口约束和吸附规则 |
 | `engine/items.ts` | 靠墙、相对与定点摆放，合并颜色和尺寸，处理锁定、房间归属及台面联动。台面物品通过 `on_top_of` 或 `surfaceHostId` 绑定，修改时校验完整轮廓并同步局部偏移。宿主移动时按旋转增量联动子物品 |

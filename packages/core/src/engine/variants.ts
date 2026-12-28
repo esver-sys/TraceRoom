@@ -408,7 +408,7 @@ function summarizeSide(doc: SceneDocument, variant: SceneVariant): VariantCompar
     itemCount: doc.items.length,
     errorCount: issues.filter((i) => i.severity === 'error').length,
     warningCount: issues.filter((i) => i.severity === 'warning').length,
-    svg: exportSceneToSvg(doc),
+    svg: exportSceneToSvg(doc, { preset: 'compact' }),
   }
 }
 

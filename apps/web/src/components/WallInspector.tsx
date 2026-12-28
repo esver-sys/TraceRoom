@@ -12,7 +12,7 @@ import { AddOpeningInputSchema, type ModifyWallGroupInput } from '@traceroom/sch
 import { Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useStudioStore } from '../store/use-studio-store.js'
-import { DimensionField } from './DimensionField.js'
+import { LengthField } from './DimensionField.js'
 import { WallDistances } from './SelectionMeasurements.js'
 
 const card = 'space-y-2 rounded-lg border border-[#E2DACB] bg-white p-3'
@@ -242,39 +242,39 @@ export function WallInspector({ wallId }: { wallId: string }) {
         <div className="flex items-center justify-between">
           <span className="font-medium">
             {allDivider
-              ? '分区线尺寸（cm）'
+              ? `分区线尺寸（${doc.meta.unit}）`
               : isMulti && chain
-                ? '共线墙尺寸（cm）'
-                : '墙体尺寸（cm）'}
+                ? `共线墙尺寸（${doc.meta.unit}）`
+                : `墙体尺寸（${doc.meta.unit}）`}
           </span>
           {!allDivider && (mixedThickness || mixedHeight) && (
             <span className="text-[10px] text-[#8B6B2E]">各段不同，输入将统一</span>
           )}
         </div>
         {(!isMulti || chain) && (
-          <DimensionField
+          <LengthField
             label="长度 A → B"
-            value={quantize(chain ? chain.length : length)}
-            min={10}
-            step={0.1}
-            onCommit={(lengthCm) => update({ lengthCm })}
+            valueCm={quantize(chain ? chain.length : length)}
+            minCm={10}
+            stepCm={0.1}
+            onCommitCm={(lengthCm) => update({ lengthCm })}
           />
         )}
         {!allDivider && (
           <div className="grid grid-cols-2 gap-2">
-            <DimensionField
+            <LengthField
               label="厚度"
-              value={wall.thickness}
-              min={0.1}
-              step={0.1}
-              onCommit={(thickness) => update({ thickness })}
+              valueCm={wall.thickness}
+              minCm={0.1}
+              stepCm={0.1}
+              onCommitCm={(thickness) => update({ thickness })}
             />
-            <DimensionField
+            <LengthField
               label="高度"
-              value={wall.height}
-              min={0.1}
-              step={0.1}
-              onCommit={(height) => update({ height })}
+              valueCm={wall.height}
+              minCm={0.1}
+              stepCm={0.1}
+              onCommitCm={(height) => update({ height })}
             />
           </div>
         )}

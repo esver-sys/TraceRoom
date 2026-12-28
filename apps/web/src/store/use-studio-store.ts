@@ -6,6 +6,7 @@ import {
   type VariantSummary,
   createStarterStudioDoc,
   createStarterTemplateDoc,
+  formatLength,
   getCollinearWallIds,
   getOrientedBoxCorners,
   getRoomPolygon,
@@ -36,6 +37,7 @@ import type {
   SceneDocument,
   SceneItem,
   ThemeId,
+  Unit,
   ValidationIssue,
 } from '@traceroom/schema'
 import { create } from 'zustand'
@@ -74,6 +76,7 @@ interface StudioState extends ObjectSelection {
   underlay: FloorplanUnderlay | null
   underlayPanelOpen: boolean
   underlayCalibration: UnderlayCalibrationProjection | null
+  printPreviewOpen: boolean
   selectedWallId: string | null
   selectedOpeningId: string | null
   selectedItemId: string | null
@@ -107,6 +110,7 @@ interface StudioState extends ObjectSelection {
   setMeasureProjection: (measure: MeasureProjection | null) => void
   setUnderlayPanelOpen: (open: boolean) => void
   toggleUnderlayPanel: () => void
+  setPrintPreviewOpen: (open: boolean) => void
   setUnderlayCalibration: (cal: UnderlayCalibrationProjection | null) => void
   setUnderlay: (underlay: FloorplanUnderlay | null) => void
   updateUnderlay: (patch: Partial<FloorplanUnderlay>) => void
@@ -133,6 +137,7 @@ interface StudioState extends ObjectSelection {
   showToast: (msg: string) => void
 
   setTheme: (theme: ThemeId) => void
+  setUnit: (unit: Unit) => void
   undo: () => void
   redo: () => void
   jumpHistory: (delta: number) => void
@@ -341,6 +346,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
     underlay: null,
     underlayPanelOpen: false,
     underlayCalibration: null,
+    printPreviewOpen: false,
     ...selection(),
     highlightedAddedIds: [],
 
@@ -396,6 +402,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
     setMeasureProjection: (measureProjection) => set({ measureProjection }),
     setUnderlayPanelOpen: (underlayPanelOpen) => set({ underlayPanelOpen }),
     toggleUnderlayPanel: () => set((s) => ({ underlayPanelOpen: !s.underlayPanelOpen })),
+    setPrintPreviewOpen: (printPreviewOpen) => set({ printPreviewOpen }),
     setUnderlayCalibration: (underlayCalibration) => set({ underlayCalibration }),
     setUnderlay: (underlay) => {
       const projectId = get().doc.meta.id
@@ -444,7 +451,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
           tool: 'select',
         })
         get().showToast(
-          `已完成底图比例尺标定（实测 ${realDistanceCm} cm）并锁定底图，可直接照图画墙`,
+          `已完成底图比例尺标定（实测 ${formatLength(realDistanceCm, get().doc.meta.unit)}）并锁定底图，可直接照图画墙`,
         )
         return true
       } catch (err) {
@@ -767,6 +774,10 @@ export const useStudioStore = create<StudioState>((set, get) => {
 
     setTheme: (theme) => {
       engine.setTheme(theme)
+    },
+
+    setUnit: (unit) => {
+      engine.setUnit(unit)
     },
 
     undo: () => {

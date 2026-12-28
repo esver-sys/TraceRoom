@@ -61,6 +61,7 @@ export function startAiDraft(engine: TraceRoomEngine, label: string) {
       }
     }
     if (before.meta.theme !== doc.meta.theme) changes.push('切换纸张主题')
+    if (before.meta.unit !== doc.meta.unit) changes.push('切换长度单位')
     if (JSON.stringify(before.floorplan) !== JSON.stringify(doc.floorplan))
       changes.push('调整房间或墙体')
     if (JSON.stringify(before.openings) !== JSON.stringify(doc.openings)) changes.push('调整门窗')
@@ -70,7 +71,7 @@ export function startAiDraft(engine: TraceRoomEngine, label: string) {
       diff,
       changes,
       issues: draftEngine.validate(),
-      previewUrl: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(draftEngine.toSvg())}`,
+      previewUrl: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(draftEngine.toSvg({ preset: 'compact' }))}`,
     }
   }
   return { draftEngine, finish }

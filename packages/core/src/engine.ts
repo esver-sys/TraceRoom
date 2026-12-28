@@ -21,10 +21,12 @@ import type {
   SceneVariant,
   SwitchVariantInput,
   ThemeId,
+  Unit,
   UpdateRoomStyleInput,
   ValidationIssue,
   WallKind,
 } from '@traceroom/schema'
+import { exportBomToCsv, exportBomToMarkdown } from './bom-export.js'
 import { buildBomSummary, buildSceneDigest } from './digest.js'
 import type { CommandResult } from './engine/command.js'
 import * as scene from './engine/document.js'
@@ -39,7 +41,7 @@ import * as items from './engine/items.js'
 import * as openings from './engine/openings.js'
 import { previewSelectionMove } from './engine/selection.js'
 import * as variants from './engine/variants.js'
-import { exportSceneToSvg } from './svg.js'
+import { type SvgExportOptions, exportSceneToSvg } from './svg.js'
 import { validateLayout } from './validator.js'
 
 export { createEmptyDocument } from './engine/document.js'
@@ -245,6 +247,10 @@ export class TraceRoomEngine {
     this.apply(scene.setTheme(this.doc, theme))
   }
 
+  public setUnit(unit: Unit): void {
+    this.apply(scene.setUnit(this.doc, unit))
+  }
+
   public setSunSettings(sunTime: number, showSunPatch: boolean): void {
     // Daylight changes are published immediately, even in a batch, without a separate undo step.
     this.doc = scene.withSunSettings(this.doc, sunTime, showSunPatch)
@@ -322,8 +328,16 @@ export class TraceRoomEngine {
     return buildBomSummary(this.doc)
   }
 
-  public toSvg(): string {
-    return exportSceneToSvg(this.doc)
+  public toBomCsv(unit?: Unit): string {
+    return exportBomToCsv(this.doc, unit ? { unit } : undefined)
+  }
+
+  public toBomMarkdown(unit?: Unit): string {
+    return exportBomToMarkdown(this.doc, unit ? { unit } : undefined)
+  }
+
+  public toSvg(options?: number | SvgExportOptions): string {
+    return exportSceneToSvg(this.doc, options)
   }
 
   public listCatalog(filter?: Parameters<typeof listCatalogItems>[0]) {

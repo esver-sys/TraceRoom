@@ -1,16 +1,18 @@
 import { THEME_PALETTES } from '@traceroom/catalog'
 import type { WallCutawayMode } from '@traceroom/renderer'
-import type { ThemeId } from '@traceroom/schema'
+import type { ThemeId, Unit } from '@traceroom/schema'
 import {
   AlertTriangle,
   Box,
   CheckCircle2,
   Download,
   FileCode2,
+  FileSpreadsheet,
   GitBranch,
   History,
   Image as ImageIcon,
   Layers,
+  Printer,
   Redo2,
   RotateCcw,
   RotateCw,
@@ -42,6 +44,8 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
     setViewMode,
     setWallCutawayMode,
     setTheme,
+    setUnit,
+    setPrintPreviewOpen,
     setLeftTab,
     undo,
     redo,
@@ -98,10 +102,19 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
   const handleExportSvg = () => {
     triggerDownload(
       `${doc.meta.title || 'traceroom'}.svg`,
-      engine.toSvg(),
+      engine.toSvg({ preset: 'blueprint' }),
       'image/svg+xml;charset=utf-8',
     )
-    showToast('已导出 2D 建筑白描 SVG 矢量图')
+    showToast('已导出 2D 建筑白描蓝图 SVG 矢量图')
+  }
+
+  const handleExportBomCsv = () => {
+    triggerDownload(
+      `${doc.meta.title || 'traceroom'}-BOM.csv`,
+      engine.toBomCsv(),
+      'text/csv;charset=utf-8',
+    )
+    showToast('已导出 Excel 兼容 BOM 算量清单 (CSV)')
   }
 
   const handleExportJson = () => {
@@ -242,6 +255,19 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
               {p.name}
             </option>
           ))}
+        </select>
+
+        {/* Global Length Unit Switcher */}
+        <select
+          value={doc.meta.unit}
+          onChange={(e) => setUnit(e.target.value as Unit)}
+          className="rounded-md border border-[#D8D0C0] bg-white px-1.5 py-1 font-mono text-xs text-[#4C4740] focus:outline-none cursor-pointer"
+          aria-label="长度单位"
+          title="切换全局显示与标注长度单位（mm / cm / m）"
+        >
+          <option value="mm">mm</option>
+          <option value="cm">cm</option>
+          <option value="m">m</option>
         </select>
 
         {/* Sun Patch */}
@@ -422,6 +448,22 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
             className="p-1.5 text-[#4C4740] hover:bg-[#F3EEE4] border-l border-[#E6DFD1]"
           >
             <FileCode2 className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={handleExportBomCsv}
+            title="导出 BOM 算量清单 (CSV)"
+            className="p-1.5 text-[#4C4740] hover:bg-[#F3EEE4] border-l border-[#E6DFD1]"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setPrintPreviewOpen(true)}
+            title="打印 / 导出 PDF 建筑图纸"
+            className="p-1.5 text-[#4C4740] hover:bg-[#F3EEE4] border-l border-[#E6DFD1]"
+          >
+            <Printer className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"

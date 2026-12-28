@@ -1,3 +1,4 @@
+import { cmToUnit, formatLength, formatLengthValue, getUnitStep, unitToCm } from '@traceroom/core'
 import {
   type ClearanceLabelProjection,
   type DrawWallPreview,
@@ -90,9 +91,10 @@ export function CanvasStage({ ref }: CanvasStageProps) {
   } = useStudioStore()
 
   const live = useMeasurements((s) => s.projection?.values)
+  const unit = doc.meta.unit
   const [fixedLength, setFixedLength] = useState<number | null>(null)
   const measurements = openingPreview?.opening.wallId
-    ? openingMeasurements(doc, openingPreview.opening)
+    ? openingMeasurements(doc, openingPreview.opening, unit)
     : null
 
   useImperativeHandle(ref, () => ({
@@ -215,7 +217,10 @@ export function CanvasStage({ ref }: CanvasStageProps) {
         setCalibrationProjection(cal)
         useStudioStore.getState().setUnderlayCalibration(cal)
         if (cal?.locked) {
-          setCalibrationInput((prev) => (prev ? prev : String(Math.round(cal.currentCm))))
+          const curUnit = useStudioStore.getState().doc.meta.unit
+          setCalibrationInput((prev) =>
+            prev ? prev : String(cmToUnit(Math.round(cal.currentCm), curUnit)),
+          )
         } else if (!cal) {
           setCalibrationInput('')
         }
@@ -476,7 +481,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
                   lbl.tight ? 'bg-[#FFF8EB]/95 text-[#9C6112]' : 'bg-white/90 text-[#24654F]'
                 }`}
               >
-                {lbl.distanceCm} cm
+                {formatLength(lbl.distanceCm, unit)}
               </div>
             ))}
         </div>
@@ -489,11 +494,11 @@ export function CanvasStage({ ref }: CanvasStageProps) {
           className={`pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-lg border bg-white/95 px-3 py-2 text-xs font-medium tabular-nums text-center whitespace-nowrap shadow-xs ${openingPreview?.error ? 'border-[#C44938] text-[#A83838]' : 'border-[#3D7A68] text-[#2B6251]'}`}
         >
           {measurements
-            ? `${measurements.label} · 宽 ${openingPreview?.opening.width} cm${
+            ? `${measurements.label} · 宽 ${formatLength(openingPreview?.opening.width ?? 0, unit)}${
                 viewMode === '3d' && openingPreview
-                  ? ` · 高 ${openingPreview.opening.height} cm${
+                  ? ` · 高 ${formatLength(openingPreview.opening.height, unit)}${
                       openingPreview.opening.placementType === 'in_wall'
-                        ? ` · 窗台 ${openingPreview.opening.sillHeight} cm`
+                        ? ` · 窗台 ${formatLength(openingPreview.opening.sillHeight, unit)}`
                         : ''
                     }`
                   : ''
@@ -553,14 +558,14 @@ export function CanvasStage({ ref }: CanvasStageProps) {
                   <input
                     type="number"
                     aria-label="底图标定实测长度"
-                    min={10}
-                    max={10000}
-                    step={0.1}
+                    min={cmToUnit(10, unit)}
+                    max={cmToUnit(10000, unit)}
+                    step={getUnitStep(unit, 0.1)}
                     value={calibrationInput}
                     onChange={(e) => setCalibrationInput(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
-                        applyUnderlayCalibration(Number(calibrationInput))
+                        applyUnderlayCalibration(unitToCm(Number(calibrationInput), unit))
                       } else if (e.key === 'Escape') {
                         viewportRef.current?.clearUnderlayCalibration()
                         setTool('select')
@@ -568,11 +573,11 @@ export function CanvasStage({ ref }: CanvasStageProps) {
                     }}
                     className="w-20 rounded border border-[#E5B08C] px-1.5 py-0.5 font-mono text-[#2A2723] tabular-nums focus:outline-[#D96B27]"
                   />
-                  cm
+                  {unit}
                 </label>
                 <button
                   type="button"
-                  onClick={() => applyUnderlayCalibration(Number(calibrationInput))}
+                  onClick={() => applyUnderlayCalibration(unitToCm(Number(calibrationInput), unit))}
                   className="rounded bg-[#D96B27] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#B8571C]"
                 >
                   应用比例
@@ -629,11 +634,15 @@ export function CanvasStage({ ref }: CanvasStageProps) {
             {measureProjection ? (
               <>
                 <span className="font-mono font-semibold">
-                  {measureProjection.distanceCm} cm (
-                  {(measureProjection.distanceCm / 100).toFixed(2)} m)
+                  {formatLength(measureProjection.distanceCm, unit)} (
+                  {unit === 'm'
+                    ? `${Math.round(measureProjection.distanceCm)} cm`
+                    : `${(measureProjection.distanceCm / 100).toFixed(2)} m`}
+                  )
                 </span>
                 <span className="font-mono text-[11px] text-[#5B7A6F]">
-                  ΔX {measureProjection.dxCm} · ΔY {measureProjection.dyCm} cm
+                  ΔX {formatLengthValue(measureProjection.dxCm, unit)} · ΔY{' '}
+                  {formatLength(measureProjection.dyCm, unit)}
                 </span>
                 <button
                   type="button"
@@ -659,7 +668,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
               }}
               className="pointer-events-none absolute rounded bg-[#2B6251] px-2 py-0.5 font-mono text-xs font-semibold text-white tabular-nums whitespace-nowrap shadow-sm"
             >
-              {measureProjection.distanceCm} cm
+              {formatLength(measureProjection.distanceCm, unit)}
             </div>
           )}
         </>
@@ -704,7 +713,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
                   : 'border-[#347862] text-[#24654F]'
               }`}
             >
-              ↕ 墙高 {wallSelection.heightHandle.heightCm} cm
+              ↕ 墙高 {formatLength(wallSelection.heightHandle.heightCm, unit)}
             </span>
           )}
           {wallSelection.angleDeg !== undefined && (
@@ -712,7 +721,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
               style={{ left: wallSelection.label.x, top: wallSelection.label.y }}
               className="absolute -translate-x-1/2 -translate-y-1/2 rounded bg-[#2B6251] px-2 py-1 text-white font-mono text-xs shadow-sm whitespace-nowrap"
             >
-              {wallSelection.start && `${wallSelection.lengthCm} cm · `}
+              {wallSelection.start && `${formatLength(wallSelection.lengthCm, unit)} · `}
               {wallSelection.angleDeg}°{wallSelection.snapped ? ' 吸附' : ''}
             </div>
           )}
@@ -758,8 +767,10 @@ export function CanvasStage({ ref }: CanvasStageProps) {
                     : 'border-[#347862] bg-white text-[#24654F]'
               }`}
             >
-              ↕ 高 {openingSelection.heightHandle.heightCm} cm
-              {openingSelection.isWindow ? ` · 窗台 ${openingSelection.sillHeightCm}` : ''}
+              ↕ 高 {formatLength(openingSelection.heightHandle.heightCm, unit)}
+              {openingSelection.isWindow
+                ? ` · 窗台 ${formatLengthValue(openingSelection.sillHeightCm, unit)}`
+                : ''}
             </span>
           )}
         </div>
@@ -793,17 +804,19 @@ export function CanvasStage({ ref }: CanvasStageProps) {
                   : 'bg-white text-[#24654F]'
               }`}
             >
-              ↕ {itemSelection.mode === 'elevation' ? '离地' : '高'} {itemSelection.handle.valueCm}{' '}
-              cm
+              ↕ {itemSelection.mode === 'elevation' ? '离地' : '高'}{' '}
+              {formatLength(itemSelection.handle.valueCm, unit)}
             </span>
           )}
           {itemSelection.resizing && (
             <div className="absolute top-3 left-1/2 -translate-x-1/2 rounded-full border border-[#3D7A68] bg-white/95 px-3 py-1 font-mono text-xs font-medium text-[#2B6251] whitespace-nowrap shadow-xs">
-              宽 {itemSelection.dimensions.width} × 深 {itemSelection.dimensions.depth} × 高{' '}
-              {itemSelection.dimensions.height} cm
-              {itemSelection.elevationCm > 0 && ` · 离地 ${itemSelection.elevationCm} cm`}
+              宽 {formatLengthValue(itemSelection.dimensions.width, unit)} × 深{' '}
+              {formatLengthValue(itemSelection.dimensions.depth, unit)} × 高{' '}
+              {formatLength(itemSelection.dimensions.height, unit)}
+              {itemSelection.elevationCm > 0 &&
+                ` · 离地 ${formatLength(itemSelection.elevationCm, unit)}`}
               <span className="ml-1.5 font-sans text-[11px] text-[#5B7A6F]">
-                · Shift 1 cm 微调 · Esc 取消
+                · Shift {formatLength(1, unit)} 微调 · Esc 取消
               </span>
             </div>
           )}
@@ -841,30 +854,33 @@ export function CanvasStage({ ref }: CanvasStageProps) {
           <label className="flex items-center gap-1 border-l border-[#D8E7E0] pl-2">
             预定长度
             <input
-              key={fixedLength ?? 'free'}
+              key={`${unit}:${fixedLength ?? 'free'}`}
               aria-label="预定长度"
               type="number"
-              min={10}
-              step={0.1}
+              min={cmToUnit(10, unit)}
+              step={getUnitStep(unit, 0.1)}
               placeholder="自由"
-              defaultValue={fixedLength ?? ''}
+              defaultValue={fixedLength === null ? '' : cmToUnit(fixedLength, unit)}
               className="w-20 rounded border border-[#B6D5C8] px-1.5 py-1 tabular-nums focus:outline-[#3D7A68]"
               onKeyDown={(e) => {
                 if (e.key === 'Escape')
-                  e.currentTarget.value = fixedLength === null ? '' : String(fixedLength)
+                  e.currentTarget.value =
+                    fixedLength === null ? '' : String(cmToUnit(fixedLength, unit))
                 if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur()
               }}
               onBlur={(e) => {
                 const field = e.currentTarget
                 if (!field.checkValidity()) {
-                  useStudioStore.getState().showToast('预定长度至少 10 cm，保留一位小数')
-                  field.value = fixedLength === null ? '' : String(fixedLength)
+                  useStudioStore
+                    .getState()
+                    .showToast(`预定长度至少 ${formatLength(10, unit)}，请按合法步长输入`)
+                  field.value = fixedLength === null ? '' : String(cmToUnit(fixedLength, unit))
                   return
                 }
-                setFixedLength(field.value ? field.valueAsNumber : null)
+                setFixedLength(field.value ? unitToCm(field.valueAsNumber, unit) : null)
               }}
             />{' '}
-            cm
+            {unit}
           </label>
           {fixedLength !== null ? (
             <button
@@ -890,10 +906,10 @@ export function CanvasStage({ ref }: CanvasStageProps) {
         >
           {drawPreview.angleDeg !== undefined && `夹角 ${drawPreview.angleDeg}° · `}
           {drawPreview.closing
-            ? `点击闭合空间 · 墙体长度：${drawPreview.lengthCm} cm（Esc 退出）`
+            ? `点击闭合空间 · 墙体长度：${formatLength(drawPreview.lengthCm, unit)}（Esc 退出）`
             : drawPreview.chained
-              ? `连续画墙 · 长度：${drawPreview.lengthCm} cm（双击终点 / 右键 / Enter 结束 · Shift 自由角度）`
-              : `墙体长度：${drawPreview.lengthCm} cm（0°/45°/90° 吸附 · 按住 Shift 自由角度 / Esc 取消）`}
+              ? `连续画墙 · 长度：${formatLength(drawPreview.lengthCm, unit)}（双击终点 / 右键 / Enter 结束 · Shift 自由角度）`
+              : `墙体长度：${formatLength(drawPreview.lengthCm, unit)}（0°/45°/90° 吸附 · 按住 Shift 自由角度 / Esc 取消）`}
         </div>
       )}
 

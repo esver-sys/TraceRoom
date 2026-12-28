@@ -18,6 +18,7 @@ import {
   RemoveOpeningInputSchema,
   RemoveWallInputSchema,
   RoomRoleSchema,
+  SetUnitInputSchema,
   SwitchVariantInputSchema,
   ThemeIdSchema,
   UpdateRoomStyleInputSchema,
@@ -287,6 +288,20 @@ const TOOL_DECLARATIONS = [
         required: ['theme'],
         properties: {
           theme: { type: 'string', enum: ['paper_oak', 'blueprint', 'pure_ink'] },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'set_unit',
+      description: '切换工程界面与图纸标注的长度单位制（mm / cm / m）。',
+      parameters: {
+        type: 'object',
+        required: ['unit'],
+        properties: {
+          unit: { type: 'string', enum: ['mm', 'cm', 'm'] },
         },
       },
     },
@@ -597,6 +612,11 @@ function executeLocalTool(
         const theme = ThemeIdSchema.parse(args.theme)
         engine.setTheme(theme)
         return { output: { theme }, summary: `已切换主题 ${theme}` }
+      }
+      case 'set_unit': {
+        const { unit } = SetUnitInputSchema.parse(args)
+        engine.setUnit(unit)
+        return { output: { unit }, summary: `已切换单位制 ${unit}` }
       }
       case 'create_rect_room': {
         const res = engine.createRectRoom(CreateRectRoomInputSchema.parse(args))
