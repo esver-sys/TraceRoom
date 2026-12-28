@@ -137,14 +137,14 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
   }
 
   return (
-    <header className="h-12 shrink-0 border-b border-[#DED7C8] bg-[#FBF9F4]/95 px-3 flex items-center justify-between gap-2 select-none">
+    <header className="h-12 shrink-0 border-b border-[#DED7C8] bg-[#FBF9F4]/95 px-3 flex items-center justify-between gap-2 select-none whitespace-nowrap max-[1250px]:h-auto max-[1250px]:flex-wrap max-[1250px]:py-2">
       {/* Left: Brand & Title */}
-      <div className="flex items-center gap-2.5 min-w-0">
-        <div className="flex items-center gap-1.5 font-semibold tracking-tight text-[#2A2723]">
+      <div className="flex items-center gap-2.5 min-w-0 max-[1250px]:flex-1">
+        <div className="flex shrink-0 items-center gap-1.5 font-semibold tracking-tight text-[#2A2723]">
           <img src="/traceroom.svg" alt="" width="24" height="24" />
-          <span className="text-sm">TraceRoom</span>
+          <span className="text-sm max-[1400px]:sr-only">TraceRoom</span>
         </div>
-        <span className="text-[#C8BFA8]">/</span>
+        <span className="text-[#C8BFA8] max-[1400px]:hidden">/</span>
         <input
           key={doc.meta.title}
           type="text"
@@ -167,7 +167,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
               engine.setTitle(trimmed)
             }
           }}
-          className="w-40 truncate rounded px-1.5 py-0.5 text-xs font-medium text-[#3A352E] bg-transparent hover:bg-[#EFEAE0] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#3D7A68]"
+          className="w-40 min-w-0 truncate rounded px-1.5 py-0.5 text-xs font-medium text-[#3A352E] bg-transparent hover:bg-[#EFEAE0] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#3D7A68]"
           aria-label="项目名称"
         />
         {variants.length > 1 && activeVariant && (
@@ -178,13 +178,13 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
             className="hidden sm:inline-flex items-center gap-1 rounded-full border border-[#B6D5C8] bg-[#EDF6F2] px-2 py-0.5 text-[11px] font-medium text-[#2B6251] hover:bg-[#DCEEE6] shrink-0"
           >
             <GitBranch className="h-3 w-3" />
-            <span className="max-w-24 truncate">{activeVariant.name}</span>
+            <span className="max-w-24 truncate max-[1536px]:sr-only">{activeVariant.name}</span>
           </button>
         )}
       </div>
 
       {/* Center: Camera, Cutaway, Theme, Sun */}
-      <div className="flex items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-1.5 max-[1250px]:order-last max-[1250px]:basis-full max-[1250px]:justify-center max-[760px]:flex-wrap">
         {/* 2D / 2.5D Segmented */}
         <div className="flex items-center rounded-md border border-[#D8D0C0] bg-[#F2EDE3] p-0.5 text-xs">
           <button
@@ -196,7 +196,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
                 : 'text-[#6D665C] hover:text-[#2A2723]'
             }`}
           >
-            <Square className="h-3.5 w-3.5" />
+            <Square className="h-3.5 w-3.5 max-[1400px]:hidden" />
             2D 平面
           </button>
           <button
@@ -208,7 +208,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
                 : 'text-[#6D665C] hover:text-[#2A2723]'
             }`}
           >
-            <Box className="h-3.5 w-3.5" />
+            <Box className="h-3.5 w-3.5 max-[1400px]:hidden" />
             3D 视图
           </button>
         </div>
@@ -259,7 +259,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
 
         {/* Wall Cutaway Mode */}
         <div className="flex items-center gap-1 rounded-md border border-[#D8D0C0] bg-white px-2 py-1 text-xs text-[#4C4740]">
-          <Layers className="h-3.5 w-3.5 text-[#7C756A]" />
+          <Layers className="h-3.5 w-3.5 text-[#7C756A] max-[1400px]:hidden" />
           <select
             value={wallCutawayMode}
             onChange={(e) => setWallCutawayMode(e.target.value as WallCutawayMode)}
@@ -324,7 +324,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
             title="开关伪日光投射色块"
           >
             <Sun className="h-3.5 w-3.5" />
-            <span>日光</span>
+            <span className="max-[1400px]:sr-only">日光</span>
           </button>
           {doc.meta.showSunPatch && (
             <input
@@ -342,7 +342,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
       </div>
 
       {/* Right: Undo/Redo + History, Audit Pill, Save & Export */}
-      <div className="flex items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-1.5">
         <div
           ref={historyWrapRef}
           className="relative flex items-center rounded-md border border-[#D8D0C0] bg-white"

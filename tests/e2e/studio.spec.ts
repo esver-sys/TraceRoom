@@ -39,6 +39,41 @@ test('生产页面加载的入口和预加载脚本均不超过 500 kB', async (
   }
 })
 
+test('常用桌面宽度下顶部工具栏保持一行，轴测和方案分支不会挤出按钮', async ({ page }) => {
+  await page.getByRole('button', { name: '项目', exact: true }).click()
+  await page.getByRole('button', { name: '新建分支' }).click()
+  await page.getByLabel('新分支名称').fill('极简客厅与餐厅组合方案')
+  await page.getByRole('button', { name: '创建并切换' }).click()
+  await expect(page.getByTitle('管理方案分支')).toBeVisible()
+  await page.getByRole('button', { name: '轴测', exact: true }).click()
+  await expect(page.getByRole('button', { name: '正交轴测', exact: true })).toBeVisible()
+  const toolbar = page.locator('header')
+  for (const width of [1280, 1366, 1440, 1580]) {
+    await page.setViewportSize({ width, height: 950 })
+    await renderFrame(page)
+    const layout = await toolbar.evaluate((header) => {
+      const bounds = header.getBoundingClientRect()
+      const controls = [...header.querySelectorAll('button, input, select')].map((el) =>
+        el.getBoundingClientRect(),
+      )
+      return {
+        height: bounds.height,
+        fits:
+          header.scrollWidth <= header.clientWidth &&
+          controls.every(
+            (r, i) =>
+              r.width > 0 &&
+              r.top >= bounds.top &&
+              r.bottom <= bounds.bottom &&
+              r.height <= 36 &&
+              (i === 0 || r.left >= (controls[i - 1]?.right ?? 0)),
+          ),
+      }
+    })
+    expect(layout, `toolbar at ${width}px`).toEqual({ height: 48, fits: true })
+  }
+})
+
 test('2D 框选和 Shift 混选，批量删除后一次撤销恢复', async ({ page }) => {
   const plan = await openPlan(page)
   await plan.drag(-30, -30, 550, 120)
