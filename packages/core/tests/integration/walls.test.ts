@@ -46,24 +46,20 @@ describe('T junctions and wall editing', () => {
   )
 
   it.each([false, true])(
-    'detaches furniture across variants when converting walls (group=%s)',
+    'detaches hosted furniture when converting walls to dividers (group=%s)',
     (group) => {
       const e = new TraceRoomEngine()
       const { roomId } = e.createRectRoom({ name: '客餐厅', widthCm: 600, depthCm: 400 })
       const { wallId } = e.addWall(300, 0, 300, 400)
       const { wallId: other } = e.addWall(700, 0, 700, 400)
       const sofa = e.placeAgainstWall({ roomId, wallId, catalogId: 'sofa_3seat' })
-      const original = e.listVariants()[0]
-      if (!original) throw new Error('Missing primary variant')
-      e.createVariant({ name: '开放方案' })
       const before = e.getDocument()
       if (group) e.modifyWalls({ wallIds: [wallId, other], kind: 'divider' })
       else e.modifyWall({ wallId, kind: 'divider' })
-      expect(e.getDocument().variants?.every((v) => v.items[0]?.host.type === 'none')).toBe(true)
+      expect(e.getDocument().items[0]?.host.type).toBe('none')
       e.undo()
       expect(e.getDocument()).toEqual(before)
       e.redo()
-      e.switchVariant({ variantId: original.id })
       e.modifyWall({ wallId, shiftCm: 60 })
       expect(e.getDocument().items[0]).toMatchObject({
         host: { type: 'none' },

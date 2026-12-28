@@ -11,7 +11,6 @@ export interface SavedProjectRecord {
   areaSqm?: number
   roomCount?: number
   itemCount?: number
-  variantCount?: number
   document: SceneDocument
 }
 
@@ -30,6 +29,8 @@ export interface UnderlayRecord {
 }
 
 const AUTOSAVE_FLAG_KEY = 'traceroom:has_autosave_v1'
+const AUTO_SAVE_PREF_KEY = 'traceroom:auto_save_v1'
+const LAST_PROJECT_ID_KEY = 'traceroom:last_project_id_v1'
 
 class TraceRoomDatabase extends Dexie {
   projects!: Table<SavedProjectRecord, string>
@@ -55,7 +56,7 @@ class TraceRoomDatabase extends Dexie {
 
 export const db = new TraceRoomDatabase()
 
-function makeUniqueProjectId(): string {
+export function makeUniqueProjectId(): string {
   const rand = Math.random().toString(36).slice(2, 6)
   return `proj_${Date.now()}_${rand}`
 }
@@ -70,26 +71,45 @@ function buildRecord(doc: SceneDocument, thumbnailDataUrl?: string): SavedProjec
     areaSqm: bom.totalFloorAreaSqm,
     roomCount: doc.floorplan.rooms.length,
     itemCount: doc.items.length,
-    variantCount: doc.variants?.length ?? 1,
     document: structuredClone(doc),
   }
 }
 
-export function setAutosaveFlag(present: boolean): void {
+export function loadAutoSaveEnabled(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return true
+    return localStorage.getItem(AUTO_SAVE_PREF_KEY) !== '0'
+  } catch {
+    return true
+  }
+}
+
+export function saveAutoSaveEnabled(enabled: boolean): void {
   try {
     if (typeof localStorage === 'undefined') return
-    if (present) localStorage.setItem(AUTOSAVE_FLAG_KEY, '1')
-    else localStorage.removeItem(AUTOSAVE_FLAG_KEY)
+    localStorage.setItem(AUTO_SAVE_PREF_KEY, enabled ? '1' : '0')
   } catch {
     // ignore storage quota / privacy mode errors
   }
 }
 
-export function hasAutosaveFlag(): boolean {
+export function loadLastActiveProjectId(): string | null {
   try {
-    return typeof localStorage !== 'undefined' && localStorage.getItem(AUTOSAVE_FLAG_KEY) === '1'
+    if (typeof localStorage === 'undefined') return null
+    const id = localStorage.getItem(LAST_PROJECT_ID_KEY)
+    return id?.trim() ? id : null
   } catch {
-    return false
+    return null
+  }
+}
+
+export function saveLastActiveProjectId(id: string | null): void {
+  try {
+    if (typeof localStorage === 'undefined') return
+    if (id) localStorage.setItem(LAST_PROJECT_ID_KEY, id)
+    else localStorage.removeItem(LAST_PROJECT_ID_KEY)
+  } catch {
+    // ignore storage quota / privacy mode errors
   }
 }
 
@@ -100,6 +120,11 @@ export async function saveProjectToDb(
   const record = buildRecord(doc, thumbnailDataUrl)
   await db.projects.put(record)
   return record
+}
+
+export async function loadSavedProjectFromDb(id: string): Promise<SavedProjectRecord | null> {
+  const record = await db.projects.get(id)
+  return record ?? null
 }
 
 export async function saveProjectAsNewToDb(
@@ -195,25 +220,16 @@ export async function deleteUnderlayFromDb(projectId: string): Promise<void> {
   await db.underlays.delete(projectId)
 }
 
-export async function saveAutosaveDraft(doc: SceneDocument): Promise<AutosaveDraftRecord> {
-  const record: AutosaveDraftRecord = {
-    key: 'current',
-    projectId: doc.meta.id,
-    title: doc.meta.title,
-    updatedAt: Date.now(),
-    document: structuredClone(doc),
+export async function consumeLegacyAutosaveDraft(): Promise<AutosaveDraftRecord | null> {
+  try {
+    const hasFlag =
+      typeof localStorage !== 'undefined' && localStorage.getItem(AUTOSAVE_FLAG_KEY) === '1'
+    if (!hasFlag) return null
+    const draft = await db.autosave.get('current')
+    await db.autosave.delete('current')
+    localStorage.removeItem(AUTOSAVE_FLAG_KEY)
+    return draft ?? null
+  } catch {
+    return null
   }
-  await db.autosave.put(record)
-  setAutosaveFlag(true)
-  return record
-}
-
-export async function loadAutosaveDraft(): Promise<AutosaveDraftRecord | null> {
-  const record = await db.autosave.get('current')
-  return record ?? null
-}
-
-export async function clearAutosaveDraft(): Promise<void> {
-  await db.autosave.delete('current')
-  setAutosaveFlag(false)
 }

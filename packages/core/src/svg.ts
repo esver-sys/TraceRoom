@@ -33,7 +33,7 @@ export interface SvgExportOptions {
    * - `blueprint`: full architectural sheet with outer wall dimension lines, north arrow,
    *   graphic scale bar, and bottom title block.
    * - `compact`: clean plan-only drawing without title block or outer dimension chains,
-   *   suited for AI draft previews and side-by-side variant thumbnails.
+   *   suited for AI draft previews.
    */
   preset?: 'blueprint' | 'compact'
   padding?: number
@@ -343,10 +343,9 @@ function renderTitleBlockSvg(
   height: number,
 ): string {
   const bom = buildBomSummary(doc)
-  const activeVariant = doc.variants?.find((v) => v.id === doc.activeVariantId)
   const col1 = x + width * 0.44
   const col2 = x + width * 0.78
-  const titleText = activeVariant ? `${doc.meta.title} · ${activeVariant.name}` : doc.meta.title
+  const titleText = doc.meta.title
 
   return [
     '<g data-layer="title-block">',

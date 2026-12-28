@@ -39,12 +39,7 @@ test('生产页面加载的入口和预加载脚本均不超过 500 kB', async (
   }
 })
 
-test('常用桌面宽度下顶部工具栏保持一行，轴测和方案分支不会挤出按钮', async ({ page }) => {
-  await page.getByRole('button', { name: '项目', exact: true }).click()
-  await page.getByRole('button', { name: '新建分支' }).click()
-  await page.getByLabel('新分支名称').fill('极简客厅与餐厅组合方案')
-  await page.getByRole('button', { name: '创建并切换' }).click()
-  await expect(page.getByTitle('管理方案分支')).toBeVisible()
+test('常用桌面宽度下顶部工具栏保持一行，切换正交轴测不会挤出按钮', async ({ page }) => {
   await page.getByRole('button', { name: '轴测', exact: true }).click()
   await expect(page.getByRole('button', { name: '正交轴测', exact: true })).toBeVisible()
   const toolbar = page.locator('header')
@@ -154,8 +149,10 @@ test('本地方案刷新后可重新打开，JSON 文件可导出和导入', asy
     mimeType: 'application/json',
     buffer,
   })
+  await expect(page.getByText(`已导入并保存为新方案「${name}」`)).toBeVisible()
   await expect(title).toHaveValue(name)
   await expect(page.getByLabel('纸张白描主题')).toHaveValue('blueprint')
+  await expect(page.getByText('本地已保存方案 (2)')).toBeVisible()
 })
 
 test('家具属性编辑与复制按次入栈，MCP 示例不含本机盘符路径', async ({ page }) => {
@@ -472,55 +469,6 @@ test('左右侧栏支持按钮与快捷键折叠展开并自适应画布宽度',
   expect(Math.abs((restoredBox?.width ?? 0) - initialBox.width)).toBeLessThan(4)
 })
 
-test('多方案分支支持新建、切换、并排对比与按房间局部合并并可一次撤销', async ({ page }) => {
-  const plan = await openPlan(page)
-  await page.getByRole('button', { name: '项目', exact: true }).click()
-
-  // Create an empty branch "极简客厅版"
-  await page.getByRole('button', { name: '新建分支' }).click()
-  await page.getByLabel('新分支名称').fill('极简客厅版')
-  await page.getByLabel('从毛坯开始').check()
-  await page.getByRole('button', { name: '创建并切换' }).click()
-  await expect(page.getByText(/已新建并切换至分支「极简客厅版」/)).toBeVisible()
-  await expect(page.getByTitle('管理方案分支')).toContainText('极简客厅版')
-
-  // Place a single bookshelf in the living room of the new branch
-  await page.getByRole('button', { name: '家具库' }).click()
-  await page.getByRole('button', { name: /开放书架/ }).click()
-  await plan.click(240, 220)
-  await expect(page.getByLabel('家具名称')).toHaveValue('开放书架')
-
-  // Switch back to primary branch and open side-by-side compare modal
-  await page.getByRole('button', { name: '项目', exact: true }).click()
-  await page.getByRole('button', { name: /^主方案/ }).click()
-  await expect(page.getByText(/已切换至方案分支「主方案」/)).toBeVisible()
-  await page.getByRole('button', { name: '对比合并' }).click()
-
-  const modal = page.getByRole('dialog', { name: '方案分支对比与局部合并' })
-  await expect(modal).toBeVisible()
-  await expect(modal.getByAltText('主方案 平面预览')).toBeVisible()
-  await expect(modal.getByAltText('极简客厅版 平面预览')).toBeVisible()
-  await expect(modal).toContainText('开放书架')
-
-  // Merge ONLY the living room layout from 极简客厅版 into 主方案
-  await modal.getByRole('button', { name: '合并「起居客厅」布局' }).click()
-  await expect(modal).toContainText('两套方案此房间布局一致')
-  await modal.getByRole('button', { name: '关闭分支对比' }).click()
-  await expect(modal).toBeHidden()
-
-  // Verify BOM: living room's 实木餐桌 was replaced by 开放书架, while bedroom's 双人床 stayed intact
-  await page.getByRole('button', { name: '体检', exact: true }).click()
-  const leftAside = page.getByLabel('左侧工具与素材栏')
-  await expect(leftAside.getByText('开放书架', { exact: true })).toBeVisible()
-  await expect(leftAside.getByText('双人床', { exact: true })).toBeVisible()
-  await expect(leftAside.getByText('实木餐桌', { exact: true })).toBeHidden()
-
-  // One Ctrl+Z reverts the entire partial room merge atomically
-  await page.keyboard.press('Control+z')
-  await expect(leftAside.getByText('实木餐桌', { exact: true })).toBeVisible()
-  await expect(leftAside.getByText('开放书架', { exact: true })).toBeHidden()
-})
-
 test('方案库支持 Ctrl+S、另存为、复制、重命名、搜索与二次确认删除，以及操作历史跳转', async ({
   page,
 }) => {
@@ -572,25 +520,66 @@ test('方案库支持 Ctrl+S、另存为、复制、重命名、搜索与二次�
   await expect(theme).toHaveValue('paper_oak')
 })
 
-test('未保存修改自动暂存到 IndexedDB，刷新后可通过恢复横幅还原', async ({ page }) => {
+test('编辑后自动保存到本地方案库并在刷新后自动恢复，支持开关自动保存，导入 JSON 自动为新方案', async ({
+  page,
+}) => {
   const title = page.getByLabel('项目名称')
-  await title.fill('未保存自动暂存户型')
+  const theme = page.getByLabel('纸张白描主题')
+
+  // 1. 不点击手动保存，编辑后自动写入本地方案库并在刷新后自动恢复
+  await title.fill('自动保存测试户型')
   await title.press('Enter')
-  await page.getByLabel('纸张白描主题').selectOption('pure_ink')
+  await theme.selectOption('pure_ink')
 
   await page.getByRole('button', { name: '项目', exact: true }).click()
-  await expect(page.getByText(/已自动暂存/)).toBeVisible()
+  await expect(page.getByText(/已自动保存/)).toBeVisible()
+  await expect(page.getByText('本地已保存方案 (1)')).toBeVisible()
+  await expect(page.getByText('自动保存测试户型', { exact: true })).toBeVisible()
 
-  page.on('dialog', (dialog) => dialog.accept())
   await page.reload()
+  await expect(title).toHaveValue('自动保存测试户型')
+  await expect(theme).toHaveValue('pure_ink')
 
-  const banner = page.getByRole('region', { name: '自动保存草稿恢复' })
-  await expect(banner).toBeVisible()
-  await expect(banner).toContainText('未保存自动暂存户型')
-  await banner.getByRole('button', { name: '恢复草稿' }).click()
-  await expect(banner).toBeHidden()
-  await expect(title).toHaveValue('未保存自动暂存户型')
-  await expect(page.getByLabel('纸张白描主题')).toHaveValue('pure_ink')
+  // 2. 导出 JSON 后改名，再重新导入同一份 JSON（含相同原始 ID 与旧版 variants 字段），不覆盖原方案
+  const downloading = page.waitForEvent('download')
+  await page.getByTitle('导出 Scene DSL JSON').click()
+  const file = await downloading
+  const exportedRaw = JSON.parse(await readFile(await file.path(), 'utf8')) as Record<
+    string,
+    unknown
+  >
+  const legacyWithVariants = Buffer.from(
+    JSON.stringify({ ...exportedRaw, activeVariantId: 'v1', variants: [] }),
+    'utf8',
+  )
+
+  await title.fill('已修改的原方案')
+  await title.press('Enter')
+  await page.getByRole('button', { name: '项目', exact: true }).click()
+  await expect(page.getByText(/已自动保存/)).toBeVisible()
+  await expect(page.getByText('已修改的原方案', { exact: true })).toBeVisible()
+
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'imported-copy.traceroom.json',
+    mimeType: 'application/json',
+    buffer: legacyWithVariants,
+  })
+  await expect(page.getByText('已导入并保存为新方案「自动保存测试户型」')).toBeVisible()
+  await expect(page.getByText('本地已保存方案 (2)')).toBeVisible()
+  await expect(page.getByText('已修改的原方案', { exact: true })).toBeVisible()
+  await expect(page.getByText('自动保存测试户型', { exact: true })).toBeVisible()
+
+  // 3. 关闭自动保存后，编辑显示「有未保存修改」；重新开启后立即同步自动保存
+  const autoSaveToggle = page.getByLabel('开启自动保存')
+  await expect(autoSaveToggle).toBeChecked()
+  await autoSaveToggle.uncheck()
+  await theme.selectOption('blueprint')
+  await expect(page.getByText('有未保存修改')).toBeVisible()
+
+  await autoSaveToggle.check()
+  await expect(page.getByText(/已自动保存/)).toBeVisible()
+  await page.reload()
+  await expect(theme).toHaveValue('blueprint')
 })
 
 test('扩展家具库支持按分类与关键词搜索，并可将意式咖啡机吸附到餐边柜台面', async ({ page }) => {

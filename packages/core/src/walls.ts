@@ -217,18 +217,16 @@ function moveAttachments(doc: SceneDocument, before: WallGeometry, after: WallGe
   }
 }
 
-// All variants share this boundary. Detach even inactive snapshots so switching
-// back or converting the divider back to a wall cannot revive an old attachment.
+// Detach hosted items when a solid wall becomes a virtual divider so converting
+// it back to a wall cannot revive an old attachment.
 function detachDividerHosts(doc: SceneDocument, wallId: string): void {
-  for (const { items } of [doc, ...(doc.variants ?? [])]) {
-    for (const item of items) {
-      const { host } = item
-      if (
-        (host.type === 'wall' && host.wallId === wallId) ||
-        (host.type === 'corner' && host.primaryWallId === wallId)
-      )
-        item.host = { type: 'none' }
-    }
+  for (const item of doc.items) {
+    const { host } = item
+    if (
+      (host.type === 'wall' && host.wallId === wallId) ||
+      (host.type === 'corner' && host.primaryWallId === wallId)
+    )
+      item.host = { type: 'none' }
   }
 }
 

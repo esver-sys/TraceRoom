@@ -248,32 +248,38 @@ describe('Studio selection and editing', () => {
     expect(state().rightSidebarCollapsed).toBe(false)
   })
 
-  it('tracks unsaved changes, manages variants and jumps along the history timeline', () => {
+  it('tracks unsaved changes, toggles auto-save, imports as a new project ID and jumps history timeline', async () => {
     const { engine } = state()
     state().loadTemplate('studio')
     expect(state().hasUnsavedChanges).toBe(false)
+    expect(state().autoSaveEnabled).toBe(true)
 
-    expect(state().createVariant('办公方案', true)).toBe(true)
+    state().setAutoSaveEnabled(false)
+    expect(state().autoSaveEnabled).toBe(false)
+
+    engine.setTitle('测试项目 A')
+    engine.setTheme('blueprint')
     expect(state().hasUnsavedChanges).toBe(true)
-    expect(state().variants).toHaveLength(2)
-    expect(state().doc.items).toHaveLength(0)
 
-    const livingId = state().doc.floorplan.rooms[0]?.id
-    if (!livingId) throw new Error('Expected living room')
-    engine.placeAtPosition({ catalogId: 'desk', roomId: livingId, x: 240, y: 200, rotationDeg: 0 })
-    state().switchVariant('v1')
-    expect(state().doc.items.length).toBeGreaterThan(1)
-
-    expect(state().mergeVariantRoom('v2', livingId)).toBe(true)
-    expect(state().doc.items.filter((i) => i.roomId === livingId)).toHaveLength(1)
+    const exported = state().doc
+    const originalId = exported.meta.id
 
     // Timeline reflects recent operations and supports multi-step jumping
-    expect(state().historyTimeline.length).toBeGreaterThanOrEqual(4)
+    expect(state().historyTimeline.length).toBeGreaterThanOrEqual(2)
     state().jumpHistory(-1)
-    expect(state().doc.items.filter((i) => i.roomId === livingId).length).toBeGreaterThan(1)
+    expect(state().doc.meta.theme).toBe('paper_oak')
 
-    state().deleteVariant('v2')
-    expect(state().variants).toHaveLength(1)
+    // Importing JSON (even with legacy variants) always creates a brand-new project ID
+    await state().importProjectDocument(
+      { ...exported, activeVariantId: 'v1', variants: [] },
+      'exported.traceroom.json',
+    )
+    expect(state().doc.meta.id).not.toBe(originalId)
+    expect(state().doc.meta.title).toBe('测试项目 A')
+    expect(state().doc.meta.theme).toBe('blueprint')
+    expect(state().hasUnsavedChanges).toBe(false)
+
+    state().setAutoSaveEnabled(true)
     state().loadTemplate('studio')
   })
 

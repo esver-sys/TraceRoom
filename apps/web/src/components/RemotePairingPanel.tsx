@@ -110,8 +110,7 @@ export function RemotePairingPanel() {
             让外部 AI 直接读取和修改当前画布。客户端需支持 Streamable HTTP 和自定义请求头。
           </p>
           <div className="rounded-md bg-[#F7F4ED] p-2.5 text-[11px] leading-relaxed text-[#655F54]">
-            配对会将当前项目（含所有方案分支）临时上传至云端。{REMOTE_PAIRING_MINUTES}{' '}
-            分钟后自动删除，也可随时结束。
+            配对会将当前项目临时上传至云端。{REMOTE_PAIRING_MINUTES} 分钟后自动删除，也可随时结束。
           </div>
           <button
             type="button"

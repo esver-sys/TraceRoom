@@ -45,7 +45,6 @@ export interface BomExportItemRow {
 
 export interface BomExportData {
   title: string
-  variantName: string | undefined
   themeName: string
   unit: Unit
   totalFloorAreaSqm: number
@@ -62,7 +61,6 @@ export function buildBomExportData(doc: SceneDocument, options?: { unit?: Unit }
   const unit = options?.unit ?? doc.meta.unit
   const summary = buildBomSummary(doc)
   const palette = getThemePalette(doc.meta.theme)
-  const activeVariant = doc.variants?.find((v) => v.id === doc.activeVariantId)
   const roleByRoomId = new Map(doc.floorplan.rooms.map((r) => [r.id, r.role]))
 
   const rooms: BomExportRoomRow[] = summary.rooms.map((r) => {
@@ -113,7 +111,6 @@ export function buildBomExportData(doc: SceneDocument, options?: { unit?: Unit }
 
   return {
     title: doc.meta.title,
-    variantName: activeVariant?.name,
     themeName: palette.name,
     unit,
     totalFloorAreaSqm: summary.totalFloorAreaSqm,
@@ -150,7 +147,6 @@ export function exportBomToCsv(doc: SceneDocument, options?: { unit?: Unit }): s
     ['[工程概览]'],
     ['指标', '数值'],
     ['项目名称', data.title],
-    ...(data.variantName ? [['方案分支', data.variantName]] : []),
     ['纸张主题', data.themeName],
     ['长度单位', unit],
     ['套内总地面面积 (㎡)', data.totalFloorAreaSqm],
@@ -205,7 +201,7 @@ export function exportBomToMarkdown(doc: SceneDocument, options?: { unit?: Unit 
   const lines: string[] = [
     `# ${data.title} — 装修算量与采购清单 (BOM)`,
     '',
-    `- **项目主题**：${data.themeName}${data.variantName ? ` · 方案分支：${data.variantName}` : ''}`,
+    `- **项目主题**：${data.themeName}`,
     `- **长度单位**：${unit}（示例基准：${formatLength(100, unit)}）`,
     `- **套内总地面面积**：${data.totalFloorAreaSqm} ㎡`,
     `- **墙面总净面积（扣门窗洞口）**：${data.totalNetWallAreaSqm} ㎡`,

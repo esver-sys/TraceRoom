@@ -10,7 +10,6 @@ import {
   Feather,
   FileCode2,
   FileSpreadsheet,
-  GitBranch,
   History,
   Image as ImageIcon,
   Layers,
@@ -36,11 +35,12 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
     engine,
     doc,
     issues,
-    variants,
     historyTimeline,
     canUndo,
     canRedo,
     hasUnsavedChanges,
+    autoSaveEnabled,
+    isAutoSaving,
     viewMode,
     projectionMode,
     wallCutawayMode,
@@ -61,7 +61,6 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
 
   const [historyOpen, setHistoryOpen] = useState(false)
   const historyWrapRef = useRef<HTMLDivElement | null>(null)
-  const activeVariant = variants.find((v) => v.isActive)
 
   useEffect(() => {
     if (!historyOpen) return
@@ -170,17 +169,6 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
           className="w-40 min-w-0 truncate rounded px-1.5 py-0.5 text-xs font-medium text-[#3A352E] bg-transparent hover:bg-[#EFEAE0] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#3D7A68]"
           aria-label="项目名称"
         />
-        {variants.length > 1 && activeVariant && (
-          <button
-            type="button"
-            onClick={() => setLeftTab('projects')}
-            title="管理方案分支"
-            className="hidden sm:inline-flex items-center gap-1 rounded-full border border-[#B6D5C8] bg-[#EDF6F2] px-2 py-0.5 text-[11px] font-medium text-[#2B6251] hover:bg-[#DCEEE6] shrink-0"
-          >
-            <GitBranch className="h-3 w-3" />
-            <span className="max-w-24 truncate max-[1536px]:sr-only">{activeVariant.name}</span>
-          </button>
-        )}
       </div>
 
       {/* Center: Camera, Cutaway, Theme, Sun */}
@@ -464,7 +452,15 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
         <button
           type="button"
           onClick={handleSave}
-          title={hasUnsavedChanges ? '保存方案 (Ctrl+S) · 有未保存修改' : '保存方案 (Ctrl+S)'}
+          title={
+            isAutoSaving
+              ? '正在自动保存…'
+              : hasUnsavedChanges
+                ? '保存方案 (Ctrl+S) · 有未保存修改'
+                : autoSaveEnabled
+                  ? '保存方案 (Ctrl+S) · 自动保存已开启'
+                  : '保存方案 (Ctrl+S)'
+          }
           className="relative flex items-center gap-1 rounded-md border border-[#3D7A68] bg-[#3D7A68] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#326757]"
         >
           <Save className="h-3.5 w-3.5" />
