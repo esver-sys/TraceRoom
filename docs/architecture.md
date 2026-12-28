@@ -53,7 +53,7 @@ flowchart TD
 ## 3. 核心模块架构说明
 
 ### 3.1 无头空间内核（`@traceroom/core`）
-- **数学与容差基元（`math.ts`）**：统一使用 `cm` 作为内部物理单位，引入 `EPSILON = 1e-4` 容差与坐标量化函数 `quantize()`，杜绝浮点误差导致的半边不闭合。
+- **数学、容差与单位制（`math.ts`、`units.ts`）**：内部物理几何与持久化统一使用 `cm`、`EPSILON = 1e-4` 与 `quantize()`；`units.ts` 提供无损展示/输入换算（`cmToUnit`、`unitToCm`、`formatLength`、`getUnitStep`），配合 `TraceRoomEngine.setUnit()` 支持 `mm / cm / m` 全局切换。
 - **半边拓扑引擎（`topology.ts`）**：
   - 维护 `Corner → Wall → HalfEdge` 平面图。
   - 采用最小内角右转（Minimal Cycle）平面图找环算法，自动识别所有闭合房间多边形并剔除最外围负面积外边界。
@@ -70,10 +70,10 @@ flowchart TD
   - `WARN_WINDOW_BLOCKED`：高度超过窗台的家具遮挡窗户沿墙投影区间检查。
   - `WARN_PASSAGE_NARROW`（`passage.ts`）。以半径 30 cm 的圆检查距墙内缘和旋转家具轮廓的净距。常规采样间距约 10 cm，每轴最多 120 点，另补最多 120 个边界相切位置，以覆盖正好 60 cm 的水平或垂直通道。按四邻域判断连通性，检查平开门和推拉门内侧是否存在可通行落点。忽略不连通任何门口且常规采样点不足 6 个的小块，保留拥挤度提示。四墙矩形房间与家具均沿坐标轴时，若某个截面上最宽的缝隙也不足 60 cm，按实际轮廓报告该处净距。大场景、斜向与极窄路径仅作近似判断。
   - `WARN_CLEARANCE_CONFLICT`。根据素材的 `clearance` 和局部朝向生成使用区域，检查其他家具是否侵入。排除垂向分离和素材建议的配套摆放，实体重叠独立检测。
-- **语义摘要与 BOM（`digest.ts`）**：
+- **语义摘要与 BOM 导出（`digest.ts`、`bom-export.ts`）**：
   - 编译低 Token、信息完备的 `SceneDigest`（房间尺寸、可用墙段、物品真实长宽高、当前体检问题）。
-  - 精确核算房间地面净面积、扣除门窗洞口后的墙面净面积及家具采购清单（BOM）。
-- **无头矢量投影（`svg.ts`）**：无浏览器环境下也能输出干净的 2D 白描蓝图 SVG，供无头 MCP 预览与导出。
+  - 精确核算房间地面净面积、扣除门窗洞口后的墙面净面积及家具采购清单（BOM），并通过 `exportBomToCsv()`（含 UTF-8 BOM 头）与 `exportBomToMarkdown()` 输出工程量与采购明细表。
+- **建筑级无头矢量投影（`svg.ts`）**：无浏览器环境下基于 `@traceroom/catalog` `buildParts()` 俯视投影生成参数化家具线稿与门窗建筑符号；支持 `blueprint`（含外墙尺寸标注链、指北针、比例尺与工程图签，跟随 `doc.meta.unit`）与 `compact`（精简平面，用于 AI 草稿与分支对比缩略图）两种预设。
 
 #### 命令执行与历史记录
 
@@ -82,7 +82,7 @@ flowchart TD
 | 内部模块（相对 `packages/core/src/`） | 职责 |
 | --- | --- |
 | `engine/command.ts` | 定义 `CommandResult<T>` 和短 ID 分配规则。返回 `{ next, label, value }` 表示有草稿要提交，只有 `{ value }` 时直接返回结果 |
-| `engine/document.ts` | 创建文档、导入校验、房间识别、房间样式、标题、主题和日光设置 |
+| `engine/document.ts` | 创建文档、导入校验、房间识别、房间样式、标题、主题、单位制和日光设置 |
 | `engine/floorplan.ts` | 创建矩形房间、绘制和编辑墙体、删除墙体及处理附着关系，复用 `walls.ts` 和 `topology.ts` |
 | `engine/openings.ts` | 增删改门窗，复用上一级 `openings.ts` 的洞口约束和吸附规则 |
 | `engine/items.ts` | 靠墙、相对与定点摆放，合并颜色和尺寸，处理锁定、房间归属及台面联动。台面物品通过 `on_top_of` 或 `surfaceHostId` 绑定，修改时校验完整轮廓并同步局部偏移。宿主移动时按旋转增量联动子物品 |
@@ -110,7 +110,7 @@ flowchart TD
 | `geometry/` | 复用生成部件的纯函数，例如 `legs.ts`（四角支脚与桌底围框）和 `cabinet.ts`（柜门分格、抽屉堆叠与书架陈列） |
 | `themes/` | 每个主题独立定义，`index.ts` 汇总 `THEME_PALETTES` 并提供 `getThemePalette` |
 
-当前内置 51 种参数化白描素材，覆盖门窗、客厅、餐厅、卧室、书房、厨卫与软装。例如，餐椅的默认宽度为 46 cm，最小宽度为 40 cm。查询 `listCatalogItems({ category: 'dining', maxWidth: 40 })` 时仍可找到餐椅与吧台椅，因为筛选依据是可缩放到的最小尺寸。调用方确定实际尺寸后，`buildParts(dimensions)` 生成以厘米为单位的长方体、圆柱体或圆台体（支持可选顶径 `topWidth`、径向分段 `radialSegments` 及局部三轴旋转 `rotXDeg`/`rotYDeg`/`rotZDeg`），附带颜色槽和描边层级。Three.js 网格由 renderer 创建。
+当前内置 56 种参数化白描素材，覆盖门窗（含单/双开平开门、推拉门、哑口门洞、标准窗、落地窗、外挑飘窗）、建筑结构（承重柱、管道井/包管）、客厅、餐厅、卧室、书房、厨卫与软装。例如，餐椅的默认宽度为 46 cm，最小宽度为 40 cm。查询 `listCatalogItems({ category: 'dining', maxWidth: 40 })` 时仍可找到餐椅与吧台椅，因为筛选依据是可缩放到的最小尺寸。调用方确定实际尺寸后，`buildParts(dimensions)` 生成以厘米为单位的长方体、圆柱体或圆台体（支持可选顶径 `topWidth`、径向分段 `radialSegments` 及局部三轴旋转 `rotXDeg`/`rotYDeg`/`rotZDeg`），附带颜色槽和描边层级。Three.js 网格由 renderer 创建。
 
 ### 3.3 2D/3D 白描渲染引擎（`@traceroom/renderer`）
 
@@ -120,10 +120,10 @@ flowchart TD
 | --- | --- |
 | `viewport.ts`、`viewport/types.ts` | 公开方法与回调类型、WebGL 画布、帧循环、尺寸监听和销毁 |
 | `viewport/camera.ts`、`viewport/labels.ts`、`viewport/item-handles.ts`、`viewport/opening-handles.ts` | 双相机取景、平移、缩放、环绕和插值，将房间名称、面积、墙端点、门窗与家具缩放手柄投影到屏幕 |
-| `viewport/pointer.ts` | 绑定与解绑事件，计算拾取射线，分发手势，区分家具拖动、房间点选和视角操作 |
-| `viewport/plan-editor.ts`、`plan-interaction.ts` | 画墙吸附、角点与墙身拖动、门窗放置和移动。拾取与拖动投影保留为独立几何函数 |
-| `viewport/scene.ts` | 组合图层，按相机方向联动墙身、角柱、壁挂物品和日光可见性，更新宽线分辨率 |
-| `viewport/floor-layer.ts`、`viewport/item-layer.ts` | 构建网格、地板、日光和家具，维护房间拾取映射与家具渲染副本 |
+| `viewport/pointer.ts`、`viewport/raycast.ts`、`viewport/measure-controller.ts`、`viewport/underlay-controller.ts` | 绑定与解绑事件，封装拾取射线与投影平面，分发家具、标尺测距、底图两点标定/平移、房间点选与视角手势 |
+| `viewport/plan-editor.ts`、`plan-interaction.ts` | 画墙（实体墙与虚拟分区线）吸附、角点与墙身拖动、门窗放置和移动。拾取与拖动投影保留为独立几何函数 |
+| `viewport/scene.ts` | 组合图层，按相机方向联动墙身、角柱、壁挂物品、底图和日光可见性，更新宽线分辨率 |
+| `viewport/floor-layer.ts`、`viewport/underlay-layer.ts`、`viewport/item-layer.ts` | 构建网格、地板、2D/3D 户型底图纹理层、日光和家具，维护房间拾取映射与家具渲染副本 |
 | `wall-layer.ts`、`opening-symbols.ts`、`materials.ts` | 构建墙体与洞口、绘制门窗符号、创建材质和宽线、释放几何体与材质 |
 | `viewport/overlay.ts` | 绘制选中轮廓、增量高亮、编辑预览、家具放置幽灵预览、对齐辅助线、实时净距标尺与测量标尺。同墙移动门窗且错误状态不变时复用符号，只更新位置 |
 
@@ -137,13 +137,13 @@ flowchart TD
 
 各图层重建前调用 `disposeObject3D()` 并清空旧对象和拾取索引。视口尺寸变化时，同步相机投影和所有宽线材质的分辨率。销毁时停止帧循环、断开尺寸监听、解绑事件，释放场景和 WebGL 渲染器并移除画布。
 
-- **双相机视口（`TraceRoomViewport`）**：
+- **多相机视口（`TraceRoomViewport`）**：
   - `2D` 态：`THREE.OrthographicCamera` 正俯视无畸变蓝图，配合独立 `plan2dGroup` 绘制门框、90° 门扇开启弧线与双玻璃窗符号。
-  - `3D` 态：`THREE.PerspectiveCamera` 支持左键空白处 360° 自由环绕与 `12°..84°` 俯仰倾角控制、右键平移、滚轮缩放以及 90° 快捷旋转，与 2D 态自动对齐视口焦距比例。
+  - `3D` 态：支持 `perspective`（透视相机）与 `isometric`（2.5D 正交轴测相机）一键切换，共用 360° 球面环绕、`12°..84°` 俯仰倾角控制、右键平移、滚轮缩放与 90° 四向快切，自动对齐视口焦距比例。
 - **三面明度平涂着色器**：自定义轻量 `ShaderMaterial` 根据世界与视图法线赋予平滑三阶明度阶梯，彻底关闭实时阴影贴图与复杂光照。
-- **四级宽线白描体系**：使用 `three/addons/lines/LineSegments2.js` 与 `LineMaterial` 在 Windows / macOS / Linux WebGL 上稳定绘制精确像素宽度的结构粗线、轮廓中线、结构细线与辅助淡线。
+- **四级宽线白描与手绘笔触体系**：使用 `three/addons/lines/LineSegments2.js` 与 `LineMaterial` 在 Windows / macOS / Linux WebGL 上稳定绘制精确像素宽度的结构粗线、轮廓中线、结构细线与辅助淡线；开启 `sketchyMode` 时通过端点对称哈希对线段进行确定性微扰细分，保证零帧间闪烁且角点紧闭。
 - **无缝墙角与 3D 自动剖切**：通过 `computeWallJoints` 生成无重叠的退让墙段与角柱核心；3D 环绕时实时计算每面外墙朝外法线与相机方向点积，挡住视线的近侧外墙自动降矮为保留门窗示意的 `18cm` 剖切墙，并联动隐藏该侧墙面挂件。
-- **伪日光色块（Sun Patch）**：根据窗户几何与时间参数，在地板平面投射半透明淡暖黄色平行四边形光斑。
+- **凹多边形日光色块（Sun Patch）**：根据窗户几何与时间参数投影淡暖黄色平行四边形光斑，通过 `THREE.ShapeUtils.triangulateShape()` 剖分任意凸/凹房间多边形（如 L 型、U 型空间）并逐片裁剪合并输出单一缓冲几何体，避免凹角越界泄漏与半透明接缝重叠。
 
 ### 3.4 外部 MCP 与本地桥接
 
@@ -219,6 +219,7 @@ flowchart TD
 | 视口交互、回调、尺寸与销毁 | renderer 的 `viewport.ts`、`viewport/{pointer,plan-editor,labels}.ts` | `tests/integration/viewport.test.ts` |
 | 剖切联动与预览资源复用 | renderer 的 `viewport/{scene,overlay}.ts` | `tests/integration/viewport-scene.test.ts` |
 | 墙体材质与资源释放 | renderer 的 `wall-layer.ts` | `tests/integration/wall-layer.test.ts` |
+| 2D 户型底图渲染、纹理释放与标定交互 | renderer 的 `viewport/{underlay-layer,underlay-controller}.ts`、Web 的 `lib/{underlay-image,storage}.ts`、`UnderlayPanel.tsx` | renderer 的 `tests/integration/underlay.test.ts`、Web 的 `use-studio-store.test.ts`、根目录 `tests/e2e/underlay.spec.ts` |
 | 工具状态、复制、分支、自动保存与跨类型选择 | Web 的 `use-studio-store.ts`、`lib/storage.ts`、`ProjectsPanel.tsx`、`VariantCompareModal.tsx` | `tests/integration/store/use-studio-store.test.ts`、根目录 `tests/e2e/studio.spec.ts` |
 | 内置 AI 工具执行与原子事务 | Web 的 `lib/ai-client.ts` | `tests/integration/lib/ai-client.test.ts` |
 | 外部协议与本地桥接 | mcp 的 `server.ts`、`bridge.ts` | `tests/integration/server.test.ts`、`tests/security/bridge.test.ts` |
@@ -261,7 +262,7 @@ flowchart TD
 
 ### 4.3 加载和维护
 
-Vite 将 React、Three.js 基础模块和 WebGL 渲染模块独立缓存。这三部分随工作台启动加载。首次访问本地项目或保存时加载存储模块，使用远程 AI 时加载客户端。评估体积时应合计入口和 HTML 中预加载的 JS，并单独记录按需加载文件。
+Vite 将 React、Three.js 基础模块、WebGL 渲染模块和场景内核（`scene-core`，含 schema、catalog 和 core）分开打包，随工作台启动加载并独立缓存。浏览器回归检查首屏加载的每个 JS 文件解压后均不超过 500 kB。首次访问本地项目或保存时加载存储模块，使用远程 AI 时加载客户端。评估体积时应合计入口和 HTML 中预加载的 JS，并单独记录按需加载文件。
 
 后续拆分工作台状态与左侧栏的项目、体检和素材目录时，先补充对应行为测试，再比较构建体积和交互结果。
 

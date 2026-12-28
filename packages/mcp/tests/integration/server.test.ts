@@ -198,4 +198,99 @@ describe('TraceRoom MCP server', () => {
     await client.close()
     await server.close()
   })
+
+  it('supports virtual dividers, new architectural openings and structure catalog queries via MCP', async () => {
+    const engine = new TraceRoomEngine(createBlankRoomDoc())
+    const server = createTraceRoomMcpServer(engine)
+    const client = new Client({ name: 'arch-client', version: '0.1.0' })
+
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)])
+
+    const structRes = await client.callTool({
+      name: 'list_catalog',
+      arguments: { category: 'structure' },
+    })
+    expect(structRes.isError).toBeFalsy()
+    const structPayload = JSON.parse(
+      (structRes.content as Array<{ text: string }>)[0]?.text ?? '{}',
+    ) as { items: Array<{ id: string }> }
+    expect(structPayload.items.map((i) => i.id)).toEqual(['structural_pillar', 'pipe_shaft'])
+
+    const divRes = await client.callTool({
+      name: 'add_wall',
+      arguments: { x1: 360, y1: 0, x2: 360, y2: 400, kind: 'divider' },
+    })
+    expect(divRes.isError).toBeFalsy()
+    const divPayload = JSON.parse((divRes.content as Array<{ text: string }>)[0]?.text ?? '{}') as {
+      wallId: string
+      digest: { rooms: unknown[] }
+    }
+    expect(divPayload.digest.rooms).toHaveLength(2)
+
+    // Reject opening on virtual divider
+    const badOpeningRes = await client.callTool({
+      name: 'add_opening',
+      arguments: { wallId: divPayload.wallId, catalogId: 'door_arch', offsetCm: 200 },
+    })
+    expect(badOpeningRes.isError).toBe(true)
+
+    // Add outward bay window on solid east wall and adjust bayDepthCm
+    const eastWall = engine
+      .getDigest()
+      .rooms.flatMap((r) => r.walls)
+      .find((w) => w.direction === 'E' && w.kind === 'wall')
+    if (!eastWall) throw new Error('Expected east solid wall')
+    const bayRes = await client.callTool({
+      name: 'add_opening',
+      arguments: {
+        wallId: eastWall.wallId,
+        catalogId: 'window_bay',
+        offsetCm: 200,
+        bayDepthCm: 65,
+      },
+    })
+    expect(bayRes.isError).toBeFalsy()
+    const { opening } = JSON.parse(
+      (bayRes.content as Array<{ text: string }>)[0]?.text ?? '{}',
+    ) as { opening: { id: string; bayDepthCm: number } }
+    expect(opening.bayDepthCm).toBe(65)
+
+    // Switch display/annotation unit via MCP and verify blueprint vs compact SVG presets
+    const unitRes = await client.callTool({
+      name: 'set_unit',
+      arguments: { unit: 'mm' },
+    })
+    expect(unitRes.isError).toBeFalsy()
+    expect(engine.getDocument().meta.unit).toBe('mm')
+
+    const bpSvgRes = await client.callTool({
+      name: 'export_svg',
+      arguments: { preset: 'blueprint' },
+    })
+    const bpSvg = (bpSvgRes.content as Array<{ text: string }>)[0]?.text ?? ''
+    expect(bpSvg).toContain('data-layer="title-block"')
+    expect(bpSvg).toContain('单位：mm')
+
+    const compactSvgRes = await client.callTool({
+      name: 'export_svg',
+      arguments: { preset: 'compact' },
+    })
+    const compactSvg = (compactSvgRes.content as Array<{ text: string }>)[0]?.text ?? ''
+    expect(compactSvg).not.toContain('data-layer="title-block"')
+
+    // Toggle sketchy mode via MCP and confirm SVG reflects sketchy stroke output
+    const sketchyRes = await client.callTool({
+      name: 'set_sketchy_mode',
+      arguments: { enabled: true },
+    })
+    expect(sketchyRes.isError).toBeFalsy()
+    expect(engine.getDocument().meta.sketchyMode).toBe(true)
+    const sketchySvgRes = await client.callTool({ name: 'export_svg', arguments: {} })
+    const sketchySvg = (sketchySvgRes.content as Array<{ text: string }>)[0]?.text ?? ''
+    expect(sketchySvg).toContain('data-sketchy="true"')
+
+    await client.close()
+    await server.close()
+  })
 })

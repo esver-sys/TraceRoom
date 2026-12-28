@@ -7,6 +7,7 @@ import {
   dist,
   getCollinearChainGeometry,
   includedAngleDeg,
+  isWallDivider,
   pointToSegmentDistance,
   previewWallEditResult,
   previewWallGroupEditResult,
@@ -36,6 +37,7 @@ import {
   type OpeningPreview,
   type ViewportCallbacks,
   isOpeningPlacementTool,
+  isWallDrawTool,
 } from './types.js'
 
 interface SnappedDrawPoint {
@@ -193,7 +195,7 @@ export class PlanEditor {
   }
 
   get isDrawingChain() {
-    return this.overlay.tool === 'draw_wall' && this.overlay.drawWallStart !== null
+    return isWallDrawTool(this.overlay.tool) && this.overlay.drawWallStart !== null
   }
 
   public setTool(tool: InteractionTool): void {
@@ -202,17 +204,22 @@ export class PlanEditor {
     this.cancelOpeningInteraction()
     this.clearDrawState()
     this.clearMeasureState()
+    this.overlay.calibrationStart = null
+    this.overlay.calibrationEnd = null
+    this.overlay.calibrationLocked = false
     this.overlay.itemPlacementPreview = null
     this.overlay.snapGuides = []
     this.overlay.clearanceRulers = []
-    if (tool !== 'draw_wall') this.fixedLength = null
+    if (!isWallDrawTool(tool)) this.fixedLength = null
     this.overlay.tool = tool
     this.overlay.rebuild(this.scene.doc, this.camera.mode)
     this.callbacks.onDrawPreviewChange?.(null)
     this.callbacks.onItemPlacementPreviewChange?.(null)
     this.callbacks.onClearanceLabelsChange?.([])
     this.callbacks.onMeasureChange?.(null)
-    this.dom.style.cursor = tool === 'select' ? 'default' : 'crosshair'
+    this.callbacks.onUnderlayCalibrationChange?.(null)
+    this.dom.style.cursor =
+      tool === 'select' ? 'default' : tool === 'move_underlay' ? 'grab' : 'crosshair'
   }
 
   private clearMeasureState(): void {
@@ -371,9 +378,18 @@ export class PlanEditor {
     }
 
     const committed =
-      this.fixedLength === null
-        ? this.callbacks.onAddWallCommit?.(start.x, start.y, snapped.x, snapped.y)
-        : this.callbacks.onAddWallCommit?.(start.x, start.y, snapped.x, snapped.y, true)
+      this.overlay.tool === 'draw_divider'
+        ? this.callbacks.onAddWallCommit?.(
+            start.x,
+            start.y,
+            snapped.x,
+            snapped.y,
+            this.fixedLength !== null,
+            'divider',
+          )
+        : this.fixedLength === null
+          ? this.callbacks.onAddWallCommit?.(start.x, start.y, snapped.x, snapped.y)
+          : this.callbacks.onAddWallCommit?.(start.x, start.y, snapped.x, snapped.y, true)
     if (committed === false) {
       this.finishDrawChain()
       return
@@ -956,8 +972,11 @@ export class PlanEditor {
         (point.x - geom.start.x) * geom.tangent.x + (point.y - geom.start.y) * geom.tangent.y
       draft = { ...drag.opening, offsetCm: along - grabOffset }
     } else if (isOpeningPlacementTool(this.overlay.tool)) {
+      const wallCandidates = this.overlay.tool.wallId
+        ? this.scene.walls.entries
+        : this.scene.walls.entries.filter((e) => !isWallDivider(e.geom.wall))
       const hit = nearestWall(
-        this.scene.walls.entries,
+        wallCandidates,
         point,
         14 * this.camera.planCmPerPixel,
         this.overlay.tool.wallId,

@@ -6,6 +6,7 @@ import {
   getCollinearChainGeometry,
   getRoomPolygon,
   getWallGeometry,
+  isWallDivider,
   polygonCentroid,
   polygonSignedArea,
   quantize,
@@ -39,6 +40,7 @@ export class ViewportLabels {
     this.emitItemSelection()
     this.emitClearanceLabels()
     this.emitMeasureProjection()
+    this.emitUnderlayCalibration()
     const doc = this.scene.overlay.wallPreview ?? this.scene.doc
     if (!doc || !this.callbacks.onRoomLabelsChange) return
     const width = this.resolution.x
@@ -126,6 +128,40 @@ export class ViewportLabels {
     })
   }
 
+  emitUnderlayCalibration(): void {
+    if (!this.callbacks.onUnderlayCalibrationChange) return
+    const { overlay } = this.scene
+    const underlay = this.scene.underlay.underlay
+    const start = overlay.calibrationStart
+    const end = overlay.calibrationEnd
+    if (overlay.tool !== 'calibrate_underlay' || !underlay || !start || !end) {
+      this.callbacks.onUnderlayCalibrationChange(null)
+      return
+    }
+    this.camera.active.updateMatrixWorld()
+    const project = (pt: Vec2) => {
+      const v = new THREE.Vector3(pt.x, 8, pt.y).project(this.camera.active)
+      return {
+        x: ((v.x + 1) * this.resolution.x) / 2,
+        y: ((1 - v.y) * this.resolution.y) / 2,
+      }
+    }
+    const mid: Vec2 = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 }
+    const currentCm = quantize(dist(start, end), 0.1)
+    const pixelDistance =
+      underlay.cmPerPixel > 0 ? quantize(currentCm / underlay.cmPerPixel, 0.1) : 0
+    this.callbacks.onUnderlayCalibrationChange({
+      start,
+      end,
+      startScreen: project(start),
+      endScreen: project(end),
+      midScreen: project(mid),
+      currentCm,
+      pixelDistance,
+      locked: overlay.calibrationLocked,
+    })
+  }
+
   private wallSelection: WallSelectionProjection | null = null
 
   emitWallSelection(): void {
@@ -159,12 +195,18 @@ export class ViewportLabels {
       .map((h) => ({ id: h.corner.id, pos: project(h.corner, h.planeY) }))
       .filter((h) => !h.pos.behind)
     if (chain) {
+      const hasSolidWall = chain.wallIds.some((id) => {
+        const w = doc.floorplan.walls.find((wall) => wall.id === id)
+        return w !== undefined && !isWallDivider(w)
+      })
       const fullIds = chain.wallIds.filter((id) => !this.scene.walls.isWallCutaway(id))
       const allCutaway = is3d && fullIds.length === 0
       const displayH = is3d
-        ? allCutaway
-          ? this.scene.walls.getWallDisplayHeight(chain.wallIds[0] ?? '', chain.maxHeight)
-          : Math.max(...handles.map((h) => h.planeY))
+        ? !hasSolidWall
+          ? 0.5
+          : allCutaway
+            ? this.scene.walls.getWallDisplayHeight(chain.wallIds[0] ?? '', chain.maxHeight)
+            : Math.max(...handles.map((h) => h.planeY))
         : 0
       const start = project(chain.start, displayH)
       const end = project(chain.end, displayH)
@@ -177,7 +219,7 @@ export class ViewportLabels {
       let heightHandle: { pos: Vec2; heightCm: number } | undefined
       if (is3d) {
         const midPt = { x: (chain.start.x + chain.end.x) / 2, y: (chain.start.y + chain.end.y) / 2 }
-        if (!allCutaway) {
+        if (hasSolidWall && !allCutaway) {
           const topMid = project(midPt, displayH)
           if (!topMid.behind) {
             heightHandle = {
@@ -228,8 +270,11 @@ export class ViewportLabels {
     }
     const totalLen = geoms.reduce((s, g) => s + g.length, 0)
     const maxH = Math.max(...geoms.map((g) => g.wall.height))
-    const hasFull = geoms.some((g) => !this.scene.walls.isWallCutaway(g.wall.id))
-    const displayH = is3d ? (hasFull ? maxH : 18) : 0
+    const hasSolid = geoms.some((g) => !isWallDivider(g.wall))
+    const hasFull =
+      hasSolid &&
+      geoms.some((g) => !isWallDivider(g.wall) && !this.scene.walls.isWallCutaway(g.wall.id))
+    const displayH = is3d ? (!hasSolid ? 0.5 : hasFull ? maxH : 18) : 0
     const handleProj = is3d && hasFull ? project(midPt, displayH) : null
     const labelProj = project(midPt, is3d ? displayH + (handleProj ? 36 : 18) : 0)
     if (is3d && labelProj.behind) {

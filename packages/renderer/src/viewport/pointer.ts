@@ -14,7 +14,6 @@ import {
   previewSelectionMove,
   quantize,
   snapItemPlacement,
-  snapMeasurePoint,
 } from '@traceroom/core'
 import type {
   ModifyItemInput,
@@ -30,8 +29,10 @@ import { objectsInBox } from './box-selection.js'
 import type { ViewportCamera } from './camera.js'
 import { type ComputedItemResizeHandle, computeItemResizeHandles } from './item-handles.js'
 import type { ViewportLabels } from './labels.js'
+import { MeasureController } from './measure-controller.js'
 import { type ComputedOpeningResizeHandle, computeOpeningResizeHandles } from './opening-handles.js'
 import type { PlanEditor } from './plan-editor.js'
+import { ViewportRaycaster, worldToItemLocal2D } from './raycast.js'
 import type { ViewportScene } from './scene.js'
 import {
   type ItemPlacementPreview,
@@ -39,7 +40,9 @@ import {
   type ViewportCallbacks,
   type WallSelectOptions,
   isItemPlacementTool,
+  isWallDrawTool,
 } from './types.js'
+import { UnderlayController } from './underlay-controller.js'
 
 type Pending3DPick =
   | { kind: 'opening'; id: string }
@@ -89,21 +92,17 @@ interface ItemResizeDrag {
   pointerId: number
 }
 
-function worldToItemLocal2D(item: SceneItem, pt: Vec2): Vec2 {
-  return localToWorld2D(
-    { x: 0, y: 0 },
-    -item.transform.rotationDeg,
-    pt.x - item.transform.x,
-    pt.y - item.transform.y,
-  )
-}
-
 function clampValue(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v))
 }
 
 export class ViewportPointer {
-  private readonly raycaster = new THREE.Raycaster()
+  private readonly ray: ViewportRaycaster
+  private readonly measure: MeasureController
+  private readonly underlayCtrl: UnderlayController
+  private get raycaster(): THREE.Raycaster {
+    return this.ray.raycaster
+  }
   private groupDrag: {
     pointerId: number
     clientX: number
@@ -155,65 +154,35 @@ export class ViewportPointer {
     private readonly callbacks: ViewportCallbacks,
   ) {
     this.overlay = scene.overlay
+    this.ray = new ViewportRaycaster(dom, scene, camera)
+    this.measure = new MeasureController(scene, camera, labels)
+    this.underlayCtrl = new UnderlayController(dom, scene, camera, labels, callbacks)
   }
 
   private setRayFromEvent(e: Pick<PointerEvent, 'clientX' | 'clientY'>): void {
-    const rect = this.dom.getBoundingClientRect()
-    const ndc = new THREE.Vector2(
-      ((e.clientX - rect.left) / rect.width) * 2 - 1,
-      -((e.clientY - rect.top) / rect.height) * 2 + 1,
-    )
-    this.camera.active.updateMatrixWorld()
-    this.scene.scene.updateMatrixWorld()
-    this.raycaster.setFromCamera(ndc, this.camera.active)
+    this.ray.setFromEvent(e)
   }
 
-  // Furniture, floor and plan picking share the same ray for a pointer event.
   private castPointerAtY(e: Pick<PointerEvent, 'clientX' | 'clientY'>, y = 0): Vec2 | null {
-    this.setRayFromEvent(e)
-    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -y)
-    const hit = new THREE.Vector3()
-    if (!this.raycaster.ray.intersectPlane(plane, hit)) return null
-    return { x: hit.x, y: hit.z }
+    return this.ray.castAtY(e, y)
   }
 
   private castPointer(e: Pick<PointerEvent, 'clientX' | 'clientY'>): Vec2 | null {
-    return this.castPointerAtY(e, 0)
+    return this.ray.castGround(e)
   }
 
   private castPointerOnVerticalPlane(
     e: PointerEvent,
     anchor: { x: number; y: number; z: number },
   ): number | null {
-    this.setRayFromEvent(e)
-    const camPos = this.camera.active.position
-    const normal = new THREE.Vector3(camPos.x - anchor.x, 0, camPos.z - anchor.z)
-    if (normal.lengthSq() < 1e-4) normal.set(0, 0, 1)
-    else normal.normalize()
-    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(
-      normal,
-      new THREE.Vector3(anchor.x, anchor.y, anchor.z),
-    )
-    const hit = new THREE.Vector3()
-    if (!this.raycaster.ray.intersectPlane(plane, hit)) return null
-    return hit.y
+    return this.ray.castOnVerticalPlane(e, anchor)
   }
 
   private castPointerOnWallPlane(
     e: PointerEvent,
     geom: WallGeometry,
   ): { along: number; y: number } | null {
-    this.setRayFromEvent(e)
-    const normal = new THREE.Vector3(geom.frontNormal.x, 0, geom.frontNormal.y)
-    if (Math.abs(this.raycaster.ray.direction.dot(normal)) < 0.08) return null
-    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(
-      normal,
-      new THREE.Vector3(geom.start.x, 0, geom.start.y),
-    )
-    const hit = new THREE.Vector3()
-    if (!this.raycaster.ray.intersectPlane(plane, hit)) return null
-    const along = (hit.x - geom.start.x) * geom.tangent.x + (hit.z - geom.start.y) * geom.tangent.y
-    return { along, y: hit.y }
+    return this.ray.castOnWallPlane(e, geom)
   }
 
   private castPointerAlongWall(
@@ -222,27 +191,7 @@ export class ViewportPointer {
     planeY: number,
     useWallPlane: boolean,
   ): number | null {
-    if (useWallPlane) {
-      const wallHit = this.castPointerOnWallPlane(e, geom)
-      if (wallHit) return wallHit.along
-    }
-    const world = this.castPointerAtY(e, planeY)
-    if (!world) return null
-    return (world.x - geom.start.x) * geom.tangent.x + (world.y - geom.start.y) * geom.tangent.y
-  }
-
-  private castPointerOnItemFace(e: PointerEvent, item: SceneItem): Vec2 | null {
-    this.setRayFromEvent(e)
-    const front = localToWorld2D({ x: 0, y: 0 }, item.transform.rotationDeg, 0, 1)
-    const normal = new THREE.Vector3(front.x, 0, front.y)
-    if (Math.abs(this.raycaster.ray.direction.dot(normal)) < 0.08) return null
-    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(
-      normal,
-      new THREE.Vector3(item.transform.x, item.transform.z, item.transform.y),
-    )
-    const hit = new THREE.Vector3()
-    if (!this.raycaster.ray.intersectPlane(plane, hit)) return null
-    return worldToItemLocal2D(item, { x: hit.x, y: hit.z })
+    return this.ray.castAlongWall(e, geom, planeY, useWallPlane)
   }
 
   private castPointerForItemResize(
@@ -251,27 +200,15 @@ export class ViewportPointer {
     planeY: number,
     useWallFacePlane: boolean,
   ): Vec2 | null {
-    if (useWallFacePlane) {
-      const faceLocal = this.castPointerOnItemFace(e, item)
-      if (faceLocal) return faceLocal
-    }
-    const world = this.castPointerAtY(e, planeY)
-    return world ? worldToItemLocal2D(item, world) : null
+    return this.ray.castForItemResize(e, item, planeY, useWallFacePlane)
   }
 
   private screenOffsetToWorld3D(e: PointerEvent, p: THREE.Vector3): Vec2 | null {
-    const rect = this.dom.getBoundingClientRect()
-    this.camera.active.updateMatrixWorld()
-    const v = p.clone().project(this.camera.active)
-    if (v.z > 1) return null
-    const sx = ((v.x + 1) * rect.width) / 2
-    const sy = ((1 - v.y) * rect.height) / 2
-    return { x: e.clientX - rect.left - sx, y: e.clientY - rect.top - sy }
+    return this.ray.screenOffsetToWorld3D(e, p)
   }
 
   private hitHeightPill(e: PointerEvent, p: THREE.Vector3): boolean {
-    const off = this.screenOffsetToWorld3D(e, p)
-    return off !== null && Math.abs(off.x) <= 52 && Math.abs(off.y) <= 16
+    return this.ray.hitHeightPill(e, p)
   }
 
   private pickSelectedWallHeightHandle3D(e: PointerEvent): {
@@ -722,44 +659,8 @@ export class ViewportPointer {
     return preview
   }
 
-  private updateMeasurePreview(pt: Vec2, shiftKey: boolean): void {
-    if (!this.scene.doc || this.overlay.tool !== 'measure') return
-    const anchor =
-      this.overlay.measureStart && !this.overlay.measureLocked ? this.overlay.measureStart : null
-    const snapRadius = Math.max(8, Math.min(20, 12 * this.camera.planCmPerPixel))
-    const snapped = snapMeasurePoint(this.scene.doc, pt, anchor, shiftKey, snapRadius)
-    this.overlay.measureSnapPoint = snapped.snapped ? snapped.point : null
-    this.overlay.measureSnapKind = snapped.snapKind
-    if (anchor) {
-      this.overlay.measureEnd = snapped.point
-    }
-    this.overlay.rebuild(this.scene.doc, this.camera.mode)
-    this.labels.emitMeasureProjection()
-  }
-
-  private handleMeasureClick(pt: Vec2, shiftKey: boolean): void {
-    if (!this.scene.doc || this.overlay.tool !== 'measure') return
-    const anchor =
-      this.overlay.measureStart && !this.overlay.measureLocked ? this.overlay.measureStart : null
-    const snapRadius = Math.max(8, Math.min(20, 12 * this.camera.planCmPerPixel))
-    const snapped = snapMeasurePoint(this.scene.doc, pt, anchor, shiftKey, snapRadius)
-    this.overlay.measureSnapPoint = snapped.snapped ? snapped.point : null
-    this.overlay.measureSnapKind = snapped.snapKind
-
-    if (!this.overlay.measureStart || this.overlay.measureLocked) {
-      this.overlay.measureStart = snapped.point
-      this.overlay.measureEnd = snapped.point
-      this.overlay.measureLocked = false
-    } else if (dist(this.overlay.measureStart, snapped.point) >= 1) {
-      this.overlay.measureEnd = snapped.point
-      this.overlay.measureLocked = true
-    } else {
-      this.overlay.measureStart = null
-      this.overlay.measureEnd = null
-      this.overlay.measureLocked = false
-    }
-    this.overlay.rebuild(this.scene.doc, this.camera.mode)
-    this.labels.emitMeasureProjection()
+  public clearUnderlayCalibration(): void {
+    this.underlayCtrl.clearCalibration()
   }
 
   public cancelBoxSelection(): boolean {
@@ -856,6 +757,7 @@ export class ViewportPointer {
   }
 
   public cancelItemInteraction(): boolean {
+    if (this.underlayCtrl.cancel()) return true
     if (this.groupDrag) {
       this.groupDrag = null
       this.overlay.translation = undefined
@@ -955,6 +857,7 @@ export class ViewportPointer {
 
   private onPointerDown = (e: PointerEvent): void => {
     if (
+      this.underlayCtrl.isDragging ||
       this.groupDrag ||
       this.boxStart ||
       this.draggingItemId ||
@@ -1001,11 +904,19 @@ export class ViewportPointer {
       return
     }
     const pt = this.castPointer(e)
-    if (this.overlay.tool === 'measure') {
-      if (pt) this.handleMeasureClick(pt, e.shiftKey)
+    if (this.overlay.tool === 'calibrate_underlay') {
+      if (pt) this.underlayCtrl.handleCalibrationClick(pt)
       return
     }
-    if (this.overlay.tool === 'draw_wall') {
+    if (this.overlay.tool === 'move_underlay') {
+      if (pt) this.underlayCtrl.beginDrag(e.pointerId, pt)
+      return
+    }
+    if (this.overlay.tool === 'measure') {
+      if (pt) this.measure.handleClick(pt, e.shiftKey)
+      return
+    }
+    if (isWallDrawTool(this.overlay.tool)) {
       if (pt) this.plan.drawPoint(pt, e.shiftKey)
       return
     }
@@ -1212,8 +1123,16 @@ export class ViewportPointer {
   }
 
   private onPointerMove = (e: PointerEvent): void => {
+    if (this.underlayCtrl.isDragging) {
+      const pt = this.castPointer(e)
+      if (pt) this.underlayCtrl.moveDrag(e.pointerId, pt)
+      return
+    }
     if (this.groupDrag) {
       this.moveGroup(e)
+      return
+    }
+    if (this.underlayCtrl.finishDrag(e.pointerId)) {
       return
     }
     if (this.boxStart) {
@@ -1450,13 +1369,23 @@ export class ViewportPointer {
       return
     }
 
-    if (this.overlay.tool === 'measure') {
+    if (this.overlay.tool === 'calibrate_underlay') {
       const pt = this.castPointer(e)
-      if (pt) this.updateMeasurePreview(pt, e.shiftKey)
+      if (pt) this.underlayCtrl.updateCalibrationPreview(pt)
       return
     }
 
-    if (this.camera.mode === '2d' && this.overlay.tool !== 'draw_wall' && !this.draggingItemId) {
+    if (this.overlay.tool === 'move_underlay') {
+      return
+    }
+
+    if (this.overlay.tool === 'measure') {
+      const pt = this.castPointer(e)
+      if (pt) this.measure.updatePreview(pt, e.shiftKey)
+      return
+    }
+
+    if (this.camera.mode === '2d' && !isWallDrawTool(this.overlay.tool) && !this.draggingItemId) {
       const resizeHover = this.pickSelectedItemResizeHandle(e)
       if (resizeHover) {
         this.dom.style.cursor = resizeHover.handle.cursor
@@ -1471,7 +1400,7 @@ export class ViewportPointer {
       if (pt) this.plan.hover(pt)
       return
     }
-    if (this.overlay.tool === 'draw_wall' && this.overlay.drawWallStart) {
+    if (isWallDrawTool(this.overlay.tool) && this.overlay.drawWallStart) {
       const pt = this.castPointer(e)
       if (pt) this.plan.previewDraw(pt, e.shiftKey)
       return
@@ -1600,6 +1529,9 @@ export class ViewportPointer {
         else if (kind === 'opening') this.selectOpening(id)
         else this.selectWall(id)
       } else if (delta && (delta.x || delta.y)) this.callbacks.onMoveSelectionCommit?.(drag.input)
+      return
+    }
+    if (this.underlayCtrl.finishDrag(e.pointerId)) {
       return
     }
     if (this.boxStart) {
@@ -1734,7 +1666,7 @@ export class ViewportPointer {
       this.isOrbiting = false
       this.orbitMoved = false
       this.pending3DPick = null
-      dom.style.cursor = this.overlay.tool === 'draw_wall' ? 'crosshair' : 'default'
+      dom.style.cursor = isWallDrawTool(this.overlay.tool) ? 'crosshair' : 'default'
       if (wasClick && pick) {
         if (pick.kind === 'opening') {
           this.lastWallClick3D = null
@@ -1772,9 +1704,15 @@ export class ViewportPointer {
       this.isPanning = false
       this.panMoved = false
       this.panButton = -1
-      dom.style.cursor = this.overlay.tool === 'select' ? 'default' : 'crosshair'
+      dom.style.cursor =
+        this.overlay.tool === 'select'
+          ? 'default'
+          : this.overlay.tool === 'move_underlay'
+            ? 'grab'
+            : 'crosshair'
       if (wasRightClick) {
         if (this.plan.isDrawingChain) this.plan.finishDrawChain()
+        else if (this.overlay.tool === 'calibrate_underlay') this.underlayCtrl.clearCalibration()
         else if (this.overlay.tool === 'measure') this.plan.clearMeasurement()
         else if (isItemPlacementTool(this.overlay.tool)) {
           this.clearDynamicOverlays()

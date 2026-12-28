@@ -19,7 +19,12 @@ import {
   normalizeAngleDeg,
   quantize,
 } from '../math.js'
-import { findRoomContainingPoint, getWallGeometry, getWallRoomSide } from '../topology.js'
+import {
+  findRoomContainingPoint,
+  getWallGeometry,
+  getWallRoomSide,
+  isWallDivider,
+} from '../topology.js'
 import { surfaceOffset, syncSurfaceChildren } from '../walls.js'
 import { type CommandResult, nextShortId } from './command.js'
 
@@ -75,6 +80,9 @@ export function placeAgainstWall(
   const def = requireItem(input.catalogId)
   const sideInfo = getWallRoomSide(doc, input.wallId, input.roomId)
   if (!sideInfo) throw new Error(`未找到房间 ${input.roomId} 的墙体 ${input.wallId}`)
+  if (isWallDivider(sideInfo.geom.wall)) {
+    throw new Error('虚拟分区线上不能靠墙摆放家具')
+  }
 
   const dims = clampDimensions(def, input.dimensions)
   const { geom, inwardNormal, side } = sideInfo
@@ -273,7 +281,7 @@ function measureWallAttachment(
   item: SceneItem,
 ): number | null {
   const geom = getWallGeometry(doc, wallId)
-  if (!geom) return null
+  if (!geom || isWallDivider(geom.wall)) return null
   const normal = side === 'front' ? geom.frontNormal : geom.backNormal
   const expectedRot = frontVectorToRotationDeg(normal.x, normal.y)
   if (angleDiffDeg(item.transform.rotationDeg, expectedRot) > WALL_ANGLE_TOLERANCE_DEG) {

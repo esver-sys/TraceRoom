@@ -6,8 +6,10 @@ import { PlanEditor } from './viewport/plan-editor.js'
 import { ViewportPointer } from './viewport/pointer.js'
 import { ViewportScene } from './viewport/scene.js'
 import type {
+  FloorplanUnderlay,
   InteractionTool,
   ObjectSelection,
+  ProjectionMode,
   ViewMode,
   ViewportCallbacks,
   WallCutawayMode,
@@ -16,11 +18,13 @@ import type {
 export {
   isItemPlacementTool,
   isOpeningPlacementTool,
+  isWallDrawTool,
   wallSideLabel,
 } from './viewport/types.js'
 export type {
   ClearanceLabelProjection,
   DrawWallPreview,
+  FloorplanUnderlay,
   InteractionTool,
   ItemPlacementPreview,
   ItemPlacementTool,
@@ -37,7 +41,9 @@ export type {
   OpeningResizeHandleId,
   OpeningResizeHandleProjection,
   OpeningSelectionProjection,
+  ProjectionMode,
   RoomLabelProjection,
+  UnderlayCalibrationProjection,
   ViewMode,
   ViewportCallbacks,
   WallCutawayMode,
@@ -93,7 +99,13 @@ export class TraceRoomViewport {
   }
 
   public setDocument(doc: SceneDocument, fitCamera = false): void {
-    this.pointer.cancelItemInteraction()
+    // Calibration points belong to the project's image, independent of display units.
+    if (
+      this.layers.overlay.tool !== 'calibrate_underlay' ||
+      this.layers.doc?.meta.id !== doc.meta.id
+    ) {
+      this.pointer.cancelItemInteraction()
+    }
     this.cancelWallInteraction()
     this.cancelOpeningInteraction()
     this.layers.build(doc, this.camera.mode)
@@ -110,6 +122,12 @@ export class TraceRoomViewport {
     this.camera.setViewMode(mode)
     this.refreshView()
     this.layers.overlay.rebuild(this.layers.doc, mode)
+  }
+
+  public setProjectionMode(mode: ProjectionMode): void {
+    if (this.camera.projection === mode) return
+    this.camera.setProjectionMode(mode)
+    this.refreshView()
   }
 
   public rotateQuarter(deltaSteps: 1 | -1): void {
@@ -141,6 +159,21 @@ export class TraceRoomViewport {
 
   public clearMeasurement(): void {
     this.plan.clearMeasurement()
+  }
+
+  public setUnderlay(underlay: FloorplanUnderlay | null): void {
+    if (this.layers.underlay.underlay?.imageDataUrl !== underlay?.imageDataUrl) {
+      this.pointer.clearUnderlayCalibration()
+    }
+    this.layers.underlay.setUnderlay(underlay, () => {
+      if (!this.disposed) this.renderer.render(this.layers.scene, this.camera.active)
+    })
+    this.layers.underlay.updateVisibility(this.camera.mode)
+    this.labels.emitUnderlayCalibration()
+  }
+
+  public clearUnderlayCalibration(): void {
+    this.pointer.clearUnderlayCalibration()
   }
 
   public setSelection(

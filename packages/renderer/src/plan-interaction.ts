@@ -292,18 +292,32 @@ export function pickOpening(
     const half = geom.wall.thickness / 2
     if (Math.abs(x) > opening.width / 2 + pad) continue
     if (Math.abs(y) <= half + pad) return { opening, geom, grabOffset: x }
-    if (opening.catalogId !== 'door_single') continue
-    // Also pick the visible leaf and arc, without blocking furniture inside the sector.
-    const radius = opening.width - 8
-    const along = radius / 2 + (opening.swing?.hinge === 'end' ? -x : x)
-    const normal = (opening.swing?.side === 'back' ? -y : y) - half
-    if (
-      normal >= 0 &&
-      normal <= radius + pad &&
-      along >= -pad &&
-      (along <= 4 + pad || Math.abs(Math.hypot(along, normal) - radius) <= pad)
-    ) {
-      return { opening, geom, grabOffset: x }
+    if (opening.catalogId === 'door_single') {
+      // Also pick the visible leaf and arc, without blocking furniture inside the sector.
+      const radius = opening.width - 8
+      const along = radius / 2 + (opening.swing?.hinge === 'end' ? -x : x)
+      const normal = (opening.swing?.side === 'back' ? -y : y) - half
+      if (
+        normal >= 0 &&
+        normal <= radius + pad &&
+        along >= -pad &&
+        (along <= 4 + pad || Math.abs(Math.hypot(along, normal) - radius) <= pad)
+      ) {
+        return { opening, geom, grabOffset: x }
+      }
+    } else if (opening.catalogId === 'door_double') {
+      const radius = Math.max(16, (opening.width - 8) / 2)
+      const normal = (opening.swing?.side === 'back' ? -y : y) - half
+      if (normal >= 0 && normal <= radius + pad) {
+        for (const along of [opening.width / 2 - 4 + x, opening.width / 2 - 4 - x]) {
+          if (
+            along >= -pad &&
+            (along <= 4 + pad || Math.abs(Math.hypot(along, normal) - radius) <= pad)
+          ) {
+            return { opening, geom, grabOffset: x }
+          }
+        }
+      }
     }
   }
 }

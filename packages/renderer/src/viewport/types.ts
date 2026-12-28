@@ -9,9 +9,11 @@ import type {
   Opening,
   PlaceAtPositionInput,
   SceneItem,
+  WallKind,
 } from '@traceroom/schema'
 
 export type ViewMode = '2d' | '3d'
+export type ProjectionMode = 'perspective' | 'isometric'
 export type WallCutawayMode = 'auto' | 'half' | 'full'
 
 export interface OpeningPlacementTool {
@@ -26,12 +28,49 @@ export interface ItemPlacementTool {
   preferredSurfaceHostId?: string | undefined
 }
 
+export interface FloorplanUnderlay {
+  imageDataUrl: string
+  naturalWidth: number
+  naturalHeight: number
+  /** Physical centimeters represented by one natural image pixel */
+  cmPerPixel: number
+  /** Center X in cm */
+  offsetX: number
+  /** Center Y in cm */
+  offsetY: number
+  /** Clockwise rotation in degrees */
+  rotationDeg: number
+  /** 0.05..1 */
+  opacity: number
+  visible: boolean
+  locked: boolean
+  showIn3D?: boolean | undefined
+}
+
+export interface UnderlayCalibrationProjection {
+  start: Vec2
+  end: Vec2
+  startScreen: Vec2
+  endScreen: Vec2
+  midScreen: Vec2
+  currentCm: number
+  pixelDistance: number
+  locked: boolean
+}
+
 export type InteractionTool =
   | 'select'
   | 'draw_wall'
+  | 'draw_divider'
   | 'measure'
+  | 'calibrate_underlay'
+  | 'move_underlay'
   | OpeningPlacementTool
   | ItemPlacementTool
+
+export function isWallDrawTool(tool: InteractionTool): tool is 'draw_wall' | 'draw_divider' {
+  return tool === 'draw_wall' || tool === 'draw_divider'
+}
 
 export function isOpeningPlacementTool(tool: InteractionTool): tool is OpeningPlacementTool {
   return typeof tool === 'object' && tool.kind !== 'item'
@@ -242,6 +281,8 @@ export interface ViewportCallbacks {
   onItemPlacementPreviewChange?: (preview: ItemPlacementPreview | null) => void
   onClearanceLabelsChange?: (labels: ClearanceLabelProjection[]) => void
   onMeasureChange?: (measure: MeasureProjection | null) => void
+  onUnderlayCalibrationChange?: (calibration: UnderlayCalibrationProjection | null) => void
+  onUnderlayMoveCommit?: (offsetX: number, offsetY: number) => void
   onCancelTool?: () => void
   onAddWallCommit?: (
     x1: number,
@@ -249,6 +290,7 @@ export interface ViewportCallbacks {
     x2: number,
     y2: number,
     precise?: boolean,
+    kind?: WallKind,
   ) => boolean | undefined
   onRoomLabelsChange?: (labels: RoomLabelProjection[]) => void
   onDrawPreviewChange?: (preview: DrawWallPreview | null) => void

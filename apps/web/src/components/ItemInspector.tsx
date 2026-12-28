@@ -1,10 +1,10 @@
 import { getCatalogItem } from '@traceroom/catalog'
-import { quantize } from '@traceroom/core'
+import { cmToUnit, formatLength, getUnitStep, quantize, unitToCm } from '@traceroom/core'
 import type { SceneItem } from '@traceroom/schema'
 import { Copy, Lock, RotateCw, Trash2, Unlock } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useStudioStore } from '../store/use-studio-store.js'
-import { DimensionField } from './DimensionField.js'
+import { DimensionField, LengthField } from './DimensionField.js'
 import { ItemDistances } from './SelectionMeasurements.js'
 
 const ITEM_SWATCHES = [
@@ -21,7 +21,8 @@ const ITEM_SWATCHES = [
 type AxisKey = 'width' | 'depth' | 'height'
 
 export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
-  const { engine, editItem, setSelectedItemId, duplicateSelectedItem } = useStudioStore()
+  const { engine, doc, editItem, setSelectedItemId, duplicateSelectedItem } = useStudioStore()
+  const unit = doc.meta.unit
   const catalogDef = getCatalogItem(selectedItem.catalogId)
   const [draftDims, setDraftDims] = useState<Partial<Record<AxisKey, number>>>({})
   const draggingAxisRef = useRef<AxisKey | null>(null)
@@ -141,7 +142,7 @@ export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
       <ItemDistances id={selectedItem.id} />
       {/* Parametric Dimensions */}
       <div className="rounded-lg border border-[#E2DACB] bg-white p-2.5 space-y-2.5">
-        <div className="text-[11px] font-medium text-[#524C44]">参数化尺寸（cm）</div>
+        <div className="text-[11px] font-medium text-[#524C44]">参数化尺寸（{unit}）</div>
         {(
           [
             {
@@ -164,21 +165,23 @@ export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
             },
           ] as const
         ).map((axis) => {
-          const displayValue = draftDims[axis.key] ?? selectedItem.dimensions[axis.key]
+          const displayValueCm = draftDims[axis.key] ?? selectedItem.dimensions[axis.key]
           return (
             <div key={axis.key} className="space-y-1">
               <div className="flex items-center justify-between text-[11px]">
                 <span className="text-[#787066]">{axis.label}</span>
-                <span className="font-mono text-[#2A2723]">{Math.round(displayValue)} cm</span>
+                <span className="font-mono text-[#2A2723]">
+                  {formatLength(Math.round(displayValueCm), unit)}
+                </span>
               </div>
               <input
                 type="range"
                 aria-label={axis.label}
                 disabled={selectedItem.locked}
-                min={axis.min}
-                max={axis.max}
-                step={1}
-                value={displayValue}
+                min={cmToUnit(axis.min, unit)}
+                max={cmToUnit(axis.max, unit)}
+                step={getUnitStep(unit, 1)}
+                value={cmToUnit(displayValueCm, unit)}
                 onPointerDown={() => {
                   draggingAxisRef.current = axis.key
                   releaseListenerRef.current?.()
@@ -188,7 +191,7 @@ export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
                     window.removeEventListener('pointerup', onWindowUp)
                 }}
                 onChange={(e) => {
-                  const nextVal = Number(e.target.value)
+                  const nextVal = unitToCm(Number(e.target.value), unit)
                   if (draggingAxisRef.current === axis.key) {
                     draftValuesRef.current[axis.key] = nextVal
                     setDraftDims((prev) => ({ ...prev, [axis.key]: nextVal }))
@@ -217,8 +220,8 @@ export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
           )
         })}
         <p className="text-[11px] leading-relaxed text-[#787066]">
-          未锁定时，也可在 2D/3D 画布直接拖动家具边、角或顶部手柄缩放尺寸（默认 5 cm 步进，按住
-          Shift 1 cm 微调，Esc 取消）。
+          未锁定时，也可在 2D/3D 画布直接拖动家具边、角或顶部手柄缩放尺寸（默认{' '}
+          {formatLength(5, unit)} 步进，按住 Shift {formatLength(1, unit)} 微调，Esc 取消）。
         </p>
       </div>
 
@@ -243,27 +246,27 @@ export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
         </div>
 
         <div className="grid grid-cols-2 gap-2">
-          <DimensionField
-            label="X (cm)"
-            value={quantize(selectedItem.transform.x, 0.1)}
-            step={0.5}
+          <LengthField
+            label={`X (${unit})`}
+            valueCm={quantize(selectedItem.transform.x, 0.1)}
+            stepCm={0.5}
             disabled={selectedItem.locked}
-            onCommit={(x) => editItem({ itemId: selectedItem.id, x })}
+            onCommitCm={(x) => editItem({ itemId: selectedItem.id, x })}
           />
-          <DimensionField
-            label="Y (cm)"
-            value={quantize(selectedItem.transform.y, 0.1)}
-            step={0.5}
+          <LengthField
+            label={`Y (${unit})`}
+            valueCm={quantize(selectedItem.transform.y, 0.1)}
+            stepCm={0.5}
             disabled={selectedItem.locked}
-            onCommit={(y) => editItem({ itemId: selectedItem.id, y })}
+            onCommitCm={(y) => editItem({ itemId: selectedItem.id, y })}
           />
-          <DimensionField
+          <LengthField
             label="离地 Z"
-            value={quantize(selectedItem.transform.z, 0.1)}
-            min={0}
-            step={0.5}
+            valueCm={quantize(selectedItem.transform.z, 0.1)}
+            minCm={0}
+            stepCm={0.5}
             disabled={selectedItem.locked || selectedItem.host.type === 'item'}
-            onCommit={(z) => editItem({ itemId: selectedItem.id, z })}
+            onCommitCm={(z) => editItem({ itemId: selectedItem.id, z })}
           />
           <DimensionField
             label="旋转 (°)"

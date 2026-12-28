@@ -1,4 +1,5 @@
 import { getCatalogItem } from '@traceroom/catalog'
+import { formatLength, formatLengthValue } from '@traceroom/core'
 import { isItemPlacementTool, isOpeningPlacementTool } from '@traceroom/renderer'
 import { PanelRightClose, Plug, RotateCw, Ruler, Sliders, Sparkles, X } from 'lucide-react'
 import { useStudioStore } from '../store/use-studio-store.js'
@@ -49,6 +50,7 @@ export function RightPanel({ onRotatePlacement, onClearMeasurement }: RightPanel
   const selectedOpening = doc.openings.find((op) => op.id === selectedOpeningId)
   const selectedItem = doc.items.find((i) => i.id === selectedItemId) ?? null
   const placingItemDef = isItemPlacementTool(tool) ? getCatalogItem(tool.catalogId) : undefined
+  const unit = doc.meta.unit
 
   return (
     <aside
@@ -156,9 +158,9 @@ export function RightPanel({ onRotatePlacement, onClearMeasurement }: RightPanel
                 <div>
                   <h3 className="font-semibold">放置「{placingItemDef.name}」</h3>
                   <div className="mt-0.5 font-mono text-[11px] opacity-85">
-                    {placingItemDef.defaultDimensions.width} ×{' '}
-                    {placingItemDef.defaultDimensions.depth} ×{' '}
-                    {placingItemDef.defaultDimensions.height} cm
+                    {formatLengthValue(placingItemDef.defaultDimensions.width, unit)} ×{' '}
+                    {formatLengthValue(placingItemDef.defaultDimensions.depth, unit)} ×{' '}
+                    {formatLength(placingItemDef.defaultDimensions.height, unit)}
                   </div>
                 </div>
                 <span className="rounded bg-white/80 px-1.5 py-0.5 text-[10px] font-mono">
@@ -215,21 +217,25 @@ export function RightPanel({ onRotatePlacement, onClearMeasurement }: RightPanel
                     <span className="text-[11px] text-[#787066]">总距离</span>
                     <div className="font-mono">
                       <span className="text-base font-semibold text-[#2B6251]">
-                        {measureProjection.distanceCm} cm
+                        {formatLength(measureProjection.distanceCm, unit)}
                       </span>
                       <span className="ml-1.5 text-[11px] text-[#787066]">
-                        ({(measureProjection.distanceCm / 100).toFixed(2)} m)
+                        (
+                        {unit === 'm'
+                          ? `${Math.round(measureProjection.distanceCm)} cm`
+                          : `${(measureProjection.distanceCm / 100).toFixed(2)} m`}
+                        )
                       </span>
                     </div>
                   </div>
                   <div className="grid grid-cols-3 gap-1.5 text-center font-mono text-[11px]">
                     <div className="rounded bg-[#F6F2EA] px-1.5 py-1">
                       <div className="text-[10px] font-sans text-[#837B70]">水平 ΔX</div>
-                      <div>{measureProjection.dxCm} cm</div>
+                      <div>{formatLength(measureProjection.dxCm, unit)}</div>
                     </div>
                     <div className="rounded bg-[#F6F2EA] px-1.5 py-1">
                       <div className="text-[10px] font-sans text-[#837B70]">垂直 ΔY</div>
-                      <div>{measureProjection.dyCm} cm</div>
+                      <div>{formatLength(measureProjection.dyCm, unit)}</div>
                     </div>
                     <div className="rounded bg-[#F6F2EA] px-1.5 py-1">
                       <div className="text-[10px] font-sans text-[#837B70]">角度</div>

@@ -15,6 +15,7 @@ import {
   getRoomWalls,
   getWallGeometry,
   getWallRoomSide,
+  isWallDivider,
 } from './topology.js'
 
 const PASSAGE_CM = 60
@@ -157,6 +158,7 @@ export function checkPassage(
     const geom = getWallGeometry(doc, wall.id)
     return geom ? [geom] : []
   })
+  const solidWalls = walls.filter(({ wall }) => !isWallDivider(wall))
   const obstacles = solids.map(obstacle)
   const xs: number[] = []
   const ys: number[] = []
@@ -164,15 +166,15 @@ export function checkPassage(
     xs.push(box.minX - RADIUS, box.maxX + RADIUS)
     ys.push(box.minY - RADIUS, box.maxY + RADIUS)
   }
-  for (const { start, end, wall } of walls) {
+  for (const { start, end, wall } of solidWalls) {
     const offset = wall.thickness / 2 + RADIUS
     if (start.x === end.x) xs.push(start.x - offset, start.x + offset)
     if (start.y === end.y) ys.push(start.y - offset, start.y + offset)
   }
-  // A sliding door can be inaccessible without splitting the remaining floor into two regions.
+  // A sliding door or archway can be inaccessible without splitting the remaining floor into two regions.
   const doors = doc.openings.flatMap((op) => {
-    if (op.catalogId !== 'door_single' && op.catalogId !== 'door_sliding') return []
-    if (!walls.some(({ wall }) => wall.id === op.wallId)) return []
+    if (op.placementType !== 'in_wall_floor') return []
+    if (!solidWalls.some(({ wall }) => wall.id === op.wallId)) return []
     const side = getWallRoomSide(doc, op.wallId, room.id)
     if (!side) return []
     const { geom, inwardNormal } = side
@@ -204,7 +206,7 @@ export function checkPassage(
       const point = { x, y }
       if (!pointInPolygon(point, poly, 0)) continue
       let clearance = Number.POSITIVE_INFINITY
-      for (const { start, end, wall } of walls) {
+      for (const { start, end, wall } of solidWalls) {
         clearance = Math.min(
           clearance,
           pointToSegmentDistance(point, start, end).distance - wall.thickness / 2,
@@ -277,8 +279,8 @@ export function checkPassage(
   const narrow = !canStand || regions > 1
   if (!narrow && (solids.length < 2 || ratio >= 0.25)) return
   const bottleneck =
-    regions > 1
-      ? measureBottleneck(walls, obstacles, xAxis.values, yAxis.values, walkable)
+    regions > 1 && solidWalls.length === walls.length
+      ? measureBottleneck(solidWalls, obstacles, xAxis.values, yAxis.values, walkable)
       : undefined
   if (bottleneck) {
     const names = bottleneck.items.map((item) => `「${item.name}」(${item.id})`)

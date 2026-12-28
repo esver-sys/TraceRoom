@@ -26,6 +26,7 @@ import {
   type SelectionMeasurements,
   type ViewMode,
   isOpeningPlacementTool,
+  isWallDrawTool,
 } from './types.js'
 
 export class OverlayLayer {
@@ -101,6 +102,9 @@ export class OverlayLayer {
   measureLocked = false
   measureSnapPoint: Vec2 | null = null
   measureSnapKind: 'point' | 'edge' | 'angle' | 'none' = 'none'
+  calibrationStart: Vec2 | null = null
+  calibrationEnd: Vec2 | null = null
+  calibrationLocked = false
 
   constructor(
     private readonly resolution: THREE.Vector2,
@@ -178,7 +182,7 @@ export class OverlayLayer {
       edgeGeom.translate(0, boxY, 0)
       group.add(createWideEdges(edgeGeom, color, 2.4, this.resolution, Boolean(preview)))
       edgeGeom.dispose()
-      if (op.catalogId === 'door_single') {
+      if (op.catalogId === 'door_single' || op.catalogId === 'door_double') {
         this.walls.symbols.addDoorSwingArcLocal(group, { ...op, offsetCm: 0 }, thickness, palette)
       }
       this.group.add(group)
@@ -188,7 +192,13 @@ export class OverlayLayer {
     if (preview) {
       const backing = new THREE.BoxGeometry(op.width, 0.1, thickness)
       group.add(new THREE.Mesh(backing, new THREE.MeshBasicMaterial({ color: palette.background })))
-      this.walls.symbols.addPlan2DOpeningSymbol(group, { ...op, offsetCm: 0 }, thickness, palette)
+      this.walls.symbols.addPlan2DOpeningSymbol(
+        group,
+        { ...op, offsetCm: 0 },
+        thickness,
+        palette,
+        this.walls.getBayOutSign(op.wallId),
+      )
     }
     const a = -op.width / 2
     const b = op.width / 2
@@ -527,6 +537,7 @@ export class OverlayLayer {
     this.drawSnapGuides(palette, mode)
     this.drawClearanceRulers(palette, mode)
     this.drawMeasureOverlay(palette)
+    this.drawCalibrationOverlay()
 
     for (const id of this.selectedItemIds) {
       const entry = this.items.entries.get(id)
@@ -608,7 +619,7 @@ export class OverlayLayer {
       this.group.add(ring)
     }
 
-    if (this.tool === 'draw_wall' && this.drawWallStart && this.drawWallCurrent) {
+    if (isWallDrawTool(this.tool) && this.drawWallStart && this.drawWallCurrent) {
       const lineColor = this.drawClosing ? palette.diffAdded : palette.selectionAccent
       const verts = [
         this.drawWallStart.x,
@@ -618,7 +629,15 @@ export class OverlayLayer {
         4,
         this.drawWallCurrent.y,
       ]
-      this.group.add(createWideLineFromSegments(verts, lineColor, 2.6, this.resolution, true))
+      this.group.add(
+        createWideLineFromSegments(
+          verts,
+          lineColor,
+          this.tool === 'draw_divider' ? 1.8 : 2.6,
+          this.resolution,
+          true,
+        ),
+      )
       if (this.drawChainOrigin && this.drawClosing) {
         const ox = this.drawChainOrigin.x
         const oy = this.drawChainOrigin.y
@@ -742,5 +761,35 @@ export class OverlayLayer {
       }
       this.group.add(group)
     }
+  }
+
+  private drawCalibrationOverlay(): void {
+    if (this.tool !== 'calibrate_underlay' || !this.calibrationStart || !this.calibrationEnd) return
+    const color = '#D96B27'
+    const y = 10
+    const s = this.calibrationStart
+    const e = this.calibrationEnd
+    const verts: number[] = []
+    if (dist(s, e) >= 0.5) {
+      verts.push(s.x, y, s.y, e.x, y, e.y)
+    }
+    const r = 8
+    for (const pt of [s, e]) {
+      verts.push(
+        pt.x - r,
+        y + 0.2,
+        pt.y,
+        pt.x + r,
+        y + 0.2,
+        pt.y,
+        pt.x,
+        y + 0.2,
+        pt.y - r,
+        pt.x,
+        y + 0.2,
+        pt.y + r,
+      )
+    }
+    this.group.add(createWideLineFromSegments(verts, color, 2.4, this.resolution))
   }
 }

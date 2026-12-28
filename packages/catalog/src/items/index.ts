@@ -41,10 +41,15 @@ import { sofa3seat } from './living/sofa-3seat.js'
 import { sofaL } from './living/sofa-l.js'
 import { tvStand } from './living/tv-stand.js'
 import { tvWall } from './living/tv-wall.js'
+import { doorArch } from './openings/door-arch.js'
+import { doorDouble } from './openings/door-double.js'
 import { doorSingle } from './openings/door-single.js'
 import { doorSliding } from './openings/door-sliding.js'
+import { windowBay } from './openings/window-bay.js'
 import { windowFloor } from './openings/window-floor.js'
 import { windowStandard } from './openings/window-standard.js'
+import { pipeShaft } from './structure/pipe-shaft.js'
+import { structuralPillar } from './structure/structural-pillar.js'
 import { bookcaseLow } from './study/bookcase-low.js'
 import { bookshelf } from './study/bookshelf.js'
 import { deskL } from './study/desk-l.js'
@@ -56,8 +61,14 @@ export const CATALOG_ITEMS: readonly CatalogItemDef[] = [
   // openings
   doorSingle,
   doorSliding,
+  doorDouble,
+  doorArch,
   windowStandard,
   windowFloor,
+  windowBay,
+  // structure
+  structuralPillar,
+  pipeShaft,
   // living
   sofa3seat,
   sofaL,

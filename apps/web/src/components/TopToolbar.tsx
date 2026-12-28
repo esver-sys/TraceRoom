@@ -1,16 +1,20 @@
 import { THEME_PALETTES } from '@traceroom/catalog'
 import type { WallCutawayMode } from '@traceroom/renderer'
-import type { ThemeId } from '@traceroom/schema'
+import type { ThemeId, Unit } from '@traceroom/schema'
 import {
   AlertTriangle,
   Box,
+  Boxes,
   CheckCircle2,
   Download,
+  Feather,
   FileCode2,
+  FileSpreadsheet,
   GitBranch,
   History,
   Image as ImageIcon,
   Layers,
+  Printer,
   Redo2,
   RotateCcw,
   RotateCw,
@@ -38,10 +42,15 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
     canRedo,
     hasUnsavedChanges,
     viewMode,
+    projectionMode,
     wallCutawayMode,
     setViewMode,
+    setProjectionMode,
     setWallCutawayMode,
     setTheme,
+    setUnit,
+    setSketchyMode,
+    setPrintPreviewOpen,
     setLeftTab,
     undo,
     redo,
@@ -98,10 +107,19 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
   const handleExportSvg = () => {
     triggerDownload(
       `${doc.meta.title || 'traceroom'}.svg`,
-      engine.toSvg(),
+      engine.toSvg({ preset: 'blueprint' }),
       'image/svg+xml;charset=utf-8',
     )
-    showToast('已导出 2D 建筑白描 SVG 矢量图')
+    showToast('已导出 2D 建筑白描蓝图 SVG 矢量图')
+  }
+
+  const handleExportBomCsv = () => {
+    triggerDownload(
+      `${doc.meta.title || 'traceroom'}-BOM.csv`,
+      engine.toBomCsv(),
+      'text/csv;charset=utf-8',
+    )
+    showToast('已导出 Excel 兼容 BOM 算量清单 (CSV)')
   }
 
   const handleExportJson = () => {
@@ -119,14 +137,14 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
   }
 
   return (
-    <header className="h-12 shrink-0 border-b border-[#DED7C8] bg-[#FBF9F4]/95 px-3 flex items-center justify-between gap-2 select-none">
+    <header className="h-12 shrink-0 border-b border-[#DED7C8] bg-[#FBF9F4]/95 px-3 flex items-center justify-between gap-2 select-none whitespace-nowrap max-[1250px]:h-auto max-[1250px]:flex-wrap max-[1250px]:py-2">
       {/* Left: Brand & Title */}
-      <div className="flex items-center gap-2.5 min-w-0">
-        <div className="flex items-center gap-1.5 font-semibold tracking-tight text-[#2A2723]">
+      <div className="flex items-center gap-2.5 min-w-0 max-[1250px]:flex-1">
+        <div className="flex shrink-0 items-center gap-1.5 font-semibold tracking-tight text-[#2A2723]">
           <img src="/traceroom.svg" alt="" width="24" height="24" />
-          <span className="text-sm">TraceRoom</span>
+          <span className="text-sm max-[1400px]:sr-only">TraceRoom</span>
         </div>
-        <span className="text-[#C8BFA8]">/</span>
+        <span className="text-[#C8BFA8] max-[1400px]:hidden">/</span>
         <input
           key={doc.meta.title}
           type="text"
@@ -149,7 +167,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
               engine.setTitle(trimmed)
             }
           }}
-          className="w-40 truncate rounded px-1.5 py-0.5 text-xs font-medium text-[#3A352E] bg-transparent hover:bg-[#EFEAE0] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#3D7A68]"
+          className="w-40 min-w-0 truncate rounded px-1.5 py-0.5 text-xs font-medium text-[#3A352E] bg-transparent hover:bg-[#EFEAE0] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#3D7A68]"
           aria-label="项目名称"
         />
         {variants.length > 1 && activeVariant && (
@@ -160,13 +178,13 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
             className="hidden sm:inline-flex items-center gap-1 rounded-full border border-[#B6D5C8] bg-[#EDF6F2] px-2 py-0.5 text-[11px] font-medium text-[#2B6251] hover:bg-[#DCEEE6] shrink-0"
           >
             <GitBranch className="h-3 w-3" />
-            <span className="max-w-24 truncate">{activeVariant.name}</span>
+            <span className="max-w-24 truncate max-[1536px]:sr-only">{activeVariant.name}</span>
           </button>
         )}
       </div>
 
       {/* Center: Camera, Cutaway, Theme, Sun */}
-      <div className="flex items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-1.5 max-[1250px]:order-last max-[1250px]:basis-full max-[1250px]:justify-center max-[760px]:flex-wrap">
         {/* 2D / 2.5D Segmented */}
         <div className="flex items-center rounded-md border border-[#D8D0C0] bg-[#F2EDE3] p-0.5 text-xs">
           <button
@@ -178,7 +196,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
                 : 'text-[#6D665C] hover:text-[#2A2723]'
             }`}
           >
-            <Square className="h-3.5 w-3.5" />
+            <Square className="h-3.5 w-3.5 max-[1400px]:hidden" />
             2D 平面
           </button>
           <button
@@ -190,10 +208,34 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
                 : 'text-[#6D665C] hover:text-[#2A2723]'
             }`}
           >
-            <Box className="h-3.5 w-3.5" />
+            <Box className="h-3.5 w-3.5 max-[1400px]:hidden" />
             3D 视图
           </button>
         </div>
+
+        {/* 3D Perspective / 2.5D Isometric Projection Toggle */}
+        {viewMode === '3d' && (
+          <button
+            type="button"
+            aria-pressed={projectionMode === 'isometric'}
+            onClick={() =>
+              setProjectionMode(projectionMode === 'isometric' ? 'perspective' : 'isometric')
+            }
+            title={
+              projectionMode === 'isometric'
+                ? '当前：2.5D 正交轴测（无透视畸变），点击切回 3D 透视'
+                : '当前：3D 透视，点击切换为 2.5D 正交轴测投影'
+            }
+            className={`flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition ${
+              projectionMode === 'isometric'
+                ? 'border-[#3D7A68] bg-[#EDF6F2] text-[#2B6251] font-medium'
+                : 'border-[#D8D0C0] bg-white text-[#4C4740] hover:bg-[#F3EEE4]'
+            }`}
+          >
+            <Boxes className="h-3.5 w-3.5" />
+            <span>{projectionMode === 'isometric' ? '正交轴测' : '轴测'}</span>
+          </button>
+        )}
 
         {/* 90deg Rotate */}
         <div className="flex items-center rounded-md border border-[#D8D0C0] bg-white">
@@ -217,7 +259,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
 
         {/* Wall Cutaway Mode */}
         <div className="flex items-center gap-1 rounded-md border border-[#D8D0C0] bg-white px-2 py-1 text-xs text-[#4C4740]">
-          <Layers className="h-3.5 w-3.5 text-[#7C756A]" />
+          <Layers className="h-3.5 w-3.5 text-[#7C756A] max-[1400px]:hidden" />
           <select
             value={wallCutawayMode}
             onChange={(e) => setWallCutawayMode(e.target.value as WallCutawayMode)}
@@ -244,6 +286,35 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
           ))}
         </select>
 
+        {/* Global Length Unit Switcher */}
+        <select
+          value={doc.meta.unit}
+          onChange={(e) => setUnit(e.target.value as Unit)}
+          className="rounded-md border border-[#D8D0C0] bg-white px-1.5 py-1 font-mono text-xs text-[#4C4740] focus:outline-none cursor-pointer"
+          aria-label="长度单位"
+          title="切换全局显示与标注长度单位（mm / cm / m）"
+        >
+          <option value="mm">mm</option>
+          <option value="cm">cm</option>
+          <option value="m">m</option>
+        </select>
+
+        {/* Sketchy Mode Toggle */}
+        <button
+          type="button"
+          aria-pressed={doc.meta.sketchyMode}
+          onClick={() => setSketchyMode(!doc.meta.sketchyMode)}
+          title="开关手绘笔触感（Sketchy Mode，同步作用于 2D/3D 画布与 SVG 导出）"
+          className={`flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition ${
+            doc.meta.sketchyMode
+              ? 'border-[#3D7A68] bg-[#EDF6F2] text-[#2B6251] font-medium'
+              : 'border-[#D8D0C0] bg-white text-[#4C4740] hover:bg-[#F3EEE4]'
+          }`}
+        >
+          <Feather className="h-3.5 w-3.5" />
+          <span>手绘</span>
+        </button>
+
         {/* Sun Patch */}
         <div className="hidden lg:flex items-center gap-1.5 rounded-md border border-[#D8D0C0] bg-white px-2 py-1 text-xs text-[#4C4740]">
           <button
@@ -253,7 +324,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
             title="开关伪日光投射色块"
           >
             <Sun className="h-3.5 w-3.5" />
-            <span>日光</span>
+            <span className="max-[1400px]:sr-only">日光</span>
           </button>
           {doc.meta.showSunPatch && (
             <input
@@ -271,7 +342,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
       </div>
 
       {/* Right: Undo/Redo + History, Audit Pill, Save & Export */}
-      <div className="flex items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-1.5">
         <div
           ref={historyWrapRef}
           className="relative flex items-center rounded-md border border-[#D8D0C0] bg-white"
@@ -422,6 +493,22 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
             className="p-1.5 text-[#4C4740] hover:bg-[#F3EEE4] border-l border-[#E6DFD1]"
           >
             <FileCode2 className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={handleExportBomCsv}
+            title="导出 BOM 算量清单 (CSV)"
+            className="p-1.5 text-[#4C4740] hover:bg-[#F3EEE4] border-l border-[#E6DFD1]"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setPrintPreviewOpen(true)}
+            title="打印 / 导出 PDF 建筑图纸"
+            className="p-1.5 text-[#4C4740] hover:bg-[#F3EEE4] border-l border-[#E6DFD1]"
+          >
+            <Printer className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"

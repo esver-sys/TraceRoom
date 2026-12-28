@@ -12,7 +12,7 @@ import {
   type ThemeId,
 } from '@traceroom/schema'
 import { exportSceneToSvg } from '../svg.js'
-import { findRoomContainingPoint } from '../topology.js'
+import { findRoomContainingPoint, isWallDivider } from '../topology.js'
 import { validateLayout } from '../validator.js'
 import { type CommandResult, nextShortId } from './command.js'
 
@@ -105,7 +105,7 @@ function reconcileVariantItemsForFloorplan(
   doc: SceneDocument,
   rawItems: readonly SceneItem[],
 ): SceneItem[] {
-  const wallIds = new Set(doc.floorplan.walls.map((w) => w.id))
+  const wallIds = new Set(doc.floorplan.walls.filter((w) => !isWallDivider(w)).map((w) => w.id))
   const roomIds = new Set(doc.floorplan.rooms.map((r) => r.id))
   const cloned = structuredClone(rawItems) as SceneItem[]
   const presentIds = new Set(cloned.map((i) => i.id))
@@ -408,7 +408,7 @@ function summarizeSide(doc: SceneDocument, variant: SceneVariant): VariantCompar
     itemCount: doc.items.length,
     errorCount: issues.filter((i) => i.severity === 'error').length,
     warningCount: issues.filter((i) => i.severity === 'warning').length,
-    svg: exportSceneToSvg(doc),
+    svg: exportSceneToSvg(doc, { preset: 'compact' }),
   }
 }
 

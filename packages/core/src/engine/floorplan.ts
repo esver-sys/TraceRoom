@@ -8,6 +8,7 @@ import {
   type ModifyWallInput,
   ModifyWallInputSchema,
   type SceneDocument,
+  type WallKind,
 } from '@traceroom/schema'
 import { dist, quantize } from '../math.js'
 import { findRoomContainingPoint, getWallGeometry } from '../topology.js'
@@ -66,6 +67,7 @@ export function createRectRoom(
         id,
         startId: a,
         endId: b,
+        kind: 'wall',
         thickness: 18,
         height: next.meta.defaultWallHeight,
         isStructural: true,
@@ -99,18 +101,20 @@ export function addWall(
   x2: number,
   y2: number,
   options?: {
+    kind?: WallKind | undefined
     thickness?: number | undefined
     isStructural?: boolean | undefined
     precise?: boolean
   },
 ): CommandResult<{ wallId: string }> {
+  const kind: WallKind = options?.kind ?? 'wall'
   // Fixed-length previews already resolve the endpoint. Re-snapping it
   // to a nearby corner could silently change the requested length.
   const step = options?.precise ? 0.1 : 0.5
   const p1 = { x: quantize(x1, step), y: quantize(y1, step) }
   const p2 = { x: quantize(x2, step), y: quantize(y2, step) }
   if (dist(p1, p2) < 10) {
-    throw new Error('墙体长度至少需要 10cm')
+    throw new Error(kind === 'divider' ? '虚拟分区线长度至少需要 10cm' : '墙体长度至少需要 10cm')
   }
   const next = structuredClone(doc)
   const findOrCreateCorner = (p: { x: number; y: number }): string => {
@@ -140,9 +144,10 @@ export function addWall(
     id: wallId,
     startId,
     endId,
-    thickness: options?.thickness ?? 14,
+    kind,
+    thickness: kind === 'divider' ? 4 : (options?.thickness ?? 14),
     height: next.meta.defaultWallHeight,
-    isStructural: options?.isStructural ?? false,
+    isStructural: kind === 'divider' ? false : (options?.isStructural ?? false),
     frontSurface: { color: '#F5F2EB' },
     backSurface: { color: '#ECE8DF' },
   })
@@ -157,7 +162,11 @@ export function addWall(
       return sign * ((p2.x - p1.x) * g.tangent.x + (p2.y - p1.y) * g.tangent.y) > dist(p1, p2) - 0.1
     })
   if (!result) throw new Error('未找到分段后的墙体')
-  return { next: reconciled, label: '绘制墙体', value: { wallId: result.id } }
+  return {
+    next: reconciled,
+    label: kind === 'divider' ? '绘制虚拟分区线' : '绘制墙体',
+    value: { wallId: result.id },
+  }
 }
 
 export function modifyWall(doc: SceneDocument, rawInput: ModifyWallInput): CommandResult<void> {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   TraceRoomEngine,
+  checkPlacementIssues,
   createBlankRoomDoc,
   createStarterStudioDoc,
   getCollinearChainGeometry,
@@ -13,6 +14,71 @@ import {
 } from '../../src/index.js'
 
 describe('T junctions and wall editing', () => {
+  it.each([
+    { y: 100, rotationDeg: 0, crossesWall: true },
+    { y: 230, rotationDeg: 45, crossesWall: true },
+    { y: 300, rotationDeg: 0, crossesWall: false },
+    { y: 240, rotationDeg: 0, crossesWall: false },
+  ])(
+    'checks finite solid segments next to a divider at y=$y, angle=$rotationDeg',
+    ({ y, rotationDeg, crossesWall }) => {
+      const e = new TraceRoomEngine()
+      e.createRectRoom({ name: '客餐厅', widthCm: 600, depthCm: 400 })
+      e.addWall(300, 0, 300, 200)
+      e.addWall(300, 200, 300, 400, { kind: 'divider' })
+      const before = e.getDocument()
+      const item = e.placeAtPosition({
+        catalogId: 'dining_table',
+        x: 295,
+        y,
+        rotationDeg,
+        dimensions: { width: 120, depth: 80 },
+      })
+      const preview = checkPlacementIssues(
+        before,
+        { ...item, ...item.transform },
+        item.host,
+        item.roomId,
+      )
+      expect(Boolean(preview.error)).toBe(crossesWall)
+      expect(e.validate().some((i) => i.code === 'ERR_OUT_OF_BOUNDS')).toBe(crossesWall)
+    },
+  )
+
+  it.each([false, true])(
+    'detaches furniture across variants when converting walls (group=%s)',
+    (group) => {
+      const e = new TraceRoomEngine()
+      const { roomId } = e.createRectRoom({ name: '客餐厅', widthCm: 600, depthCm: 400 })
+      const { wallId } = e.addWall(300, 0, 300, 400)
+      const { wallId: other } = e.addWall(700, 0, 700, 400)
+      const sofa = e.placeAgainstWall({ roomId, wallId, catalogId: 'sofa_3seat' })
+      const original = e.listVariants()[0]
+      if (!original) throw new Error('Missing primary variant')
+      e.createVariant({ name: '开放方案' })
+      const before = e.getDocument()
+      if (group) e.modifyWalls({ wallIds: [wallId, other], kind: 'divider' })
+      else e.modifyWall({ wallId, kind: 'divider' })
+      expect(e.getDocument().variants?.every((v) => v.items[0]?.host.type === 'none')).toBe(true)
+      e.undo()
+      expect(e.getDocument()).toEqual(before)
+      e.redo()
+      e.switchVariant({ variantId: original.id })
+      e.modifyWall({ wallId, shiftCm: 60 })
+      expect(e.getDocument().items[0]).toMatchObject({
+        host: { type: 'none' },
+        transform: sofa.transform,
+      })
+      const placed = e.placeAtPosition({
+        catalogId: 'sofa_3seat',
+        x: 192.5,
+        y: 200,
+        rotationDeg: 90,
+      })
+      expect(placed.host.type).toBe('none')
+    },
+  )
+
   it('splits every crossing once, retains opening centres, and restores the whole stroke on undo', () => {
     const e = new TraceRoomEngine()
     const { wallId } = e.addWall(0, 0, 600, 0)
@@ -406,5 +472,65 @@ describe('T junctions and wall editing', () => {
     })
     expect(coveredPreview.wallIds).toHaveLength(1)
     expect(getWallGeometry(coveredPreview.doc, coveredPreview.wallIds[0] ?? '')?.length).toBe(300)
+  })
+
+  it('supports virtual room dividers without wall area, openings, joints or passage obstruction', () => {
+    const engine = new TraceRoomEngine()
+    engine.createRectRoom({
+      name: '客餐厅',
+      role: 'living_room',
+      x: 0,
+      y: 0,
+      widthCm: 600,
+      depthCm: 400,
+      clearExisting: true,
+    })
+    const bomBefore = engine.getBom()
+
+    const { wallId: dividerId } = engine.addWall(300, 0, 300, 400, { kind: 'divider' })
+    const doc = engine.getDocument()
+    expect(doc.floorplan.rooms).toHaveLength(2)
+    expect(doc.floorplan.walls.find((w) => w.id === dividerId)?.kind).toBe('divider')
+
+    // Virtual divider adds zero net wall area and never joins solid wall corners or hosts openings
+    const bomAfter = engine.getBom()
+    expect(bomAfter.totalFloorAreaSqm).toBeCloseTo(bomBefore.totalFloorAreaSqm, 1)
+    expect(bomAfter.totalNetWallAreaSqm).toBeCloseTo(bomBefore.totalNetWallAreaSqm, 1)
+    expect(() =>
+      engine.addOpening({ wallId: dividerId, catalogId: 'door_single', offsetCm: 200 }),
+    ).toThrow('虚拟分区线')
+
+    const roomA = engine.getDigest().rooms[0]
+    expect(roomA).toBeDefined()
+    if (!roomA) throw new Error('Expected roomA')
+    expect(() =>
+      engine.placeAgainstWall({
+        catalogId: 'sofa_3seat',
+        roomId: roomA.id,
+        wallId: dividerId,
+        align: 'center',
+      }),
+    ).toThrow('虚拟分区线')
+
+    // Furniture straddling a shared virtual divider does not trigger ERR_OUT_OF_BOUNDS
+    engine.placeAtPosition({
+      catalogId: 'dining_table',
+      roomId: roomA.id,
+      x: 295,
+      y: 200,
+      rotationDeg: 0,
+      dimensions: { width: 120, depth: 80, height: 75 },
+    })
+    expect(engine.validate().filter((i) => i.code === 'ERR_OUT_OF_BOUNDS')).toEqual([])
+
+    // Converting a solid wall with an opening into a divider is rejected; without openings it succeeds
+    const northWall = roomA.walls.find((w) => w.direction === 'N')?.wallId
+    if (!northWall) throw new Error('Expected north wall')
+    engine.addOpening({ wallId: northWall, catalogId: 'window_standard', offsetCm: 150 })
+    expect(() => engine.modifyWall({ wallId: northWall, kind: 'divider' })).toThrow('先删除门窗')
+
+    engine.modifyWall({ wallId: dividerId, kind: 'wall' })
+    expect(engine.getDocument().floorplan.walls.find((w) => w.id === dividerId)?.kind).toBe('wall')
+    expect(engine.getBom().totalNetWallAreaSqm).toBeGreaterThan(bomBefore.totalNetWallAreaSqm)
   })
 })

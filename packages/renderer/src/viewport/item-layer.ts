@@ -37,6 +37,7 @@ export function buildParametricItemGroup(
     opacity?: number | undefined
     overrideEdgeColor?: string | undefined
     dashed?: boolean | undefined
+    sketchy?: boolean | undefined
   },
 ): THREE.Group {
   const group = new THREE.Group()
@@ -97,7 +98,14 @@ export function buildParametricItemGroup(
       options?.overrideEdgeColor ??
       (part.edgeLevel === 'primary' ? palette.primaryLine : palette.detailLine)
     const edgeWidth = part.edgeLevel === 'primary' ? 1.45 : 0.95
-    const edges = createWideEdges(geometry, edgeColor, edgeWidth, resolution, dashed)
+    const edges = createWideEdges(
+      geometry,
+      edgeColor,
+      edgeWidth,
+      resolution,
+      dashed,
+      Boolean(options?.sketchy),
+    )
     edges.position.copy(mesh.position)
     edges.rotation.copy(mesh.rotation)
     group.add(edges)
@@ -136,7 +144,7 @@ export class ItemLayer {
         doc.meta.theme,
         palette,
         this.resolution,
-        { itemId: item.id },
+        { itemId: item.id, sketchy: doc.meta.sketchyMode },
       )
       const baseY = item.placementType === 'floor_mat' ? 0.12 : item.transform.z
       group.position.set(item.transform.x, baseY, item.transform.y)

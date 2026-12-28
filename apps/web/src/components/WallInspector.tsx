@@ -5,13 +5,14 @@ import {
   getRoomWalls,
   getWallGeometry,
   getWallRoomSide,
+  isWallDivider,
   quantize,
 } from '@traceroom/core'
 import { AddOpeningInputSchema, type ModifyWallGroupInput } from '@traceroom/schema'
 import { Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useStudioStore } from '../store/use-studio-store.js'
-import { DimensionField } from './DimensionField.js'
+import { LengthField } from './DimensionField.js'
 import { WallDistances } from './SelectionMeasurements.js'
 
 const card = 'space-y-2 rounded-lg border border-[#E2DACB] bg-white p-3'
@@ -109,6 +110,8 @@ export function WallInspector({ wallId }: { wallId: string }) {
       }))
     : []
   const count = doc.openings.filter((o) => activeSet.has(o.wallId)).length
+  const allDivider = activeWalls.length > 0 && activeWalls.every(isWallDivider)
+  const allSolidWall = activeWalls.length > 0 && activeWalls.every((w) => !isWallDivider(w))
   const mixedThickness =
     isMulti && activeWalls.some((w) => w.thickness !== activeWalls[0]?.thickness)
   const mixedHeight = isMulti && activeWalls.some((w) => w.height !== activeWalls[0]?.height)
@@ -124,12 +127,13 @@ export function WallInspector({ wallId }: { wallId: string }) {
         <h3 className="text-sm font-semibold text-[#2A2723]">
           {isMulti ? (
             <>
-              {chain ? '共线墙体' : '多选墙体'}{' '}
+              {allDivider ? '虚拟分区线' : chain ? '共线墙体' : '多选墙体'}{' '}
               <span className="font-mono text-xs text-[#827A6F]">({activeIds.length} 段)</span>
             </>
           ) : (
             <>
-              墙体 <span className="font-mono text-xs text-[#827A6F]">{wallId}</span>
+              {allDivider ? '虚拟分区线' : '墙体'}{' '}
+              <span className="font-mono text-xs text-[#827A6F]">{wallId}</span>
             </>
           )}
         </h3>
@@ -207,83 +211,121 @@ export function WallInspector({ wallId }: { wallId: string }) {
       )}
 
       <div className={card}>
+        <div className="font-medium">边界类型</div>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            className={button}
+            aria-pressed={allSolidWall}
+            onClick={() => update({ kind: 'wall' })}
+          >
+            实体墙
+          </button>
+          <button
+            type="button"
+            className={button}
+            aria-pressed={allDivider}
+            onClick={() => update({ kind: 'divider' })}
+          >
+            虚拟分区线
+          </button>
+        </div>
+        {allDivider && (
+          <p className="text-[11px] leading-relaxed text-[#787066]">
+            虚拟分区线用于分隔客餐厅等开放功能区，自动识别独立房间面积与地板样式，不生成 3D
+            实体墙、不计入墙面面积，也不阻挡动线通行。
+          </p>
+        )}
+      </div>
+
+      <div className={card}>
         <div className="flex items-center justify-between">
           <span className="font-medium">
-            {isMulti && chain ? '共线墙尺寸（cm）' : '墙体尺寸（cm）'}
+            {allDivider
+              ? `分区线尺寸（${doc.meta.unit}）`
+              : isMulti && chain
+                ? `共线墙尺寸（${doc.meta.unit}）`
+                : `墙体尺寸（${doc.meta.unit}）`}
           </span>
-          {(mixedThickness || mixedHeight) && (
+          {!allDivider && (mixedThickness || mixedHeight) && (
             <span className="text-[10px] text-[#8B6B2E]">各段不同，输入将统一</span>
           )}
         </div>
         {(!isMulti || chain) && (
-          <DimensionField
+          <LengthField
             label="长度 A → B"
-            value={quantize(chain ? chain.length : length)}
-            min={10}
-            step={0.1}
-            onCommit={(lengthCm) => update({ lengthCm })}
+            valueCm={quantize(chain ? chain.length : length)}
+            minCm={10}
+            stepCm={0.1}
+            onCommitCm={(lengthCm) => update({ lengthCm })}
           />
         )}
-        <div className="grid grid-cols-2 gap-2">
-          <DimensionField
-            label="厚度"
-            value={wall.thickness}
-            min={0.1}
-            step={0.1}
-            onCommit={(thickness) => update({ thickness })}
-          />
-          <DimensionField
-            label="高度"
-            value={wall.height}
-            min={0.1}
-            step={0.1}
-            onCommit={(height) => update({ height })}
-          />
-        </div>
+        {!allDivider && (
+          <div className="grid grid-cols-2 gap-2">
+            <LengthField
+              label="厚度"
+              valueCm={wall.thickness}
+              minCm={0.1}
+              stepCm={0.1}
+              onCommitCm={(thickness) => update({ thickness })}
+            />
+            <LengthField
+              label="高度"
+              valueCm={wall.height}
+              minCm={0.1}
+              stepCm={0.1}
+              onCommitCm={(height) => update({ height })}
+            />
+          </div>
+        )}
         <p className="text-[11px] leading-relaxed text-[#787066]">
-          {isMulti && chain
-            ? '点击画布数字可改各段长度或共线墙总长，修改总长时固定外侧 A 点。2D/3D 拖墙身整条平移，拖 A/B 或中间圆点调整墙段，3D 全高墙可拖顶部「墙高」统一调高。'
-            : isMulti
-              ? '3D 全高墙可上下拖动顶部「墙高」手柄统一调整高度；Shift+点击可增减墙体。'
-              : '点击画布墙长可修改长度，固定 A 点。独立墙可自由拖动，连接其他墙时沿垂直于墙面的方向平移。拖 A 或 B 调整墙角（默认 0°/45°/90° 吸附，按住 Shift 自由角度）；3D 全高墙可上下拖动顶部「墙高」手柄。按 Esc 取消。'}
+          {allDivider
+            ? '点击画布长度或拖动端点即可调整分区位置，不会生成实体墙厚。'
+            : isMulti && chain
+              ? '点击画布数字可改各段长度或共线墙总长，修改总长时固定外侧 A 点。2D/3D 拖墙身整条平移，拖 A/B 或中间圆点调整墙段，3D 全高墙可拖顶部「墙高」统一调高。'
+              : isMulti
+                ? '3D 全高墙可上下拖动顶部「墙高」手柄统一调整高度；Shift+点击可增减墙体。'
+                : '点击画布墙长可修改长度，固定 A 点。独立墙可自由拖动，连接其他墙时沿垂直于墙面的方向平移。拖 A 或 B 调整墙角（默认 0°/45°/90° 吸附，按住 Shift 自由角度）；3D 全高墙可上下拖动顶部「墙高」手柄。按 Esc 取消。'}
         </p>
       </div>
-      <div className={card}>
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            className={button}
-            aria-pressed={allStructural}
-            onClick={() => update({ isStructural: true })}
-          >
-            承重墙
-          </button>
-          <button
-            type="button"
-            className={button}
-            aria-pressed={allNonStructural}
-            onClick={() => update({ isStructural: false })}
-          >
-            非承重墙
-          </button>
+      {!allDivider && (
+        <div className={card}>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              className={button}
+              aria-pressed={allStructural}
+              onClick={() => update({ isStructural: true })}
+            >
+              承重墙
+            </button>
+            <button
+              type="button"
+              className={button}
+              aria-pressed={allNonStructural}
+              onClick={() => update({ isStructural: false })}
+            >
+              非承重墙
+            </button>
+          </div>
+          <div className="pt-1 font-medium">墙面颜色</div>
+          <WallColors
+            key={colorKey}
+            front={wall.frontSurface.color}
+            back={wall.backSurface.color}
+            onApply={(frontColor, backColor) => update({ frontColor, backColor })}
+          />
+          <p className="text-[11px] leading-relaxed text-[#787066]">
+            {isMulti
+              ? '批量改色将按统一朝向对齐各段墙体的正背面。'
+              : sides
+                  .map(({ side, name }) => `${side === 'front' ? '正面' : '背面'}朝向${name}。`)
+                  .join('') || '从 A 看向 B，右手侧为正面。'}
+            在素纸原木主题的 3D 视图查看墙色。
+          </p>
         </div>
-        <div className="pt-1 font-medium">墙面颜色</div>
-        <WallColors
-          key={colorKey}
-          front={wall.frontSurface.color}
-          back={wall.backSurface.color}
-          onApply={(frontColor, backColor) => update({ frontColor, backColor })}
-        />
-        <p className="text-[11px] leading-relaxed text-[#787066]">
-          {isMulti
-            ? '批量改色将按统一朝向对齐各段墙体的正背面。'
-            : sides
-                .map(({ side, name }) => `${side === 'front' ? '正面' : '背面'}朝向${name}。`)
-                .join('') || '从 A 看向 B，右手侧为正面。'}
-          在素纸原木主题的 3D 视图查看墙色。
-        </p>
-      </div>
-      {!isMulti && (
+      )}
+      {!isMulti && !allDivider && (
         <div className={card}>
           <div className="font-medium">在这面墙上添加门窗</div>
           <div className="grid grid-cols-2 gap-2">
@@ -307,7 +349,11 @@ export function WallInspector({ wallId }: { wallId: string }) {
         onClick={removeSelectedWall}
       >
         <Trash2 className="size-3.5" />
-        {isMulti ? `删除已选 ${activeIds.length} 段墙体` : '删除墙体'}
+        {isMulti
+          ? `删除已选 ${activeIds.length} 段${allDivider ? '分区线' : '墙体'}`
+          : allDivider
+            ? '删除虚拟分区线'
+            : '删除墙体'}
         {count > 0 && `及 ${count} 个门窗`}
       </button>
     </section>

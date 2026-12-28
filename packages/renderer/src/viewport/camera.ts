@@ -1,7 +1,7 @@
 import { degToRad, polygonBounds } from '@traceroom/core'
 import type { SceneDocument } from '@traceroom/schema'
 import * as THREE from 'three'
-import type { ViewMode } from './types.js'
+import type { ProjectionMode, ViewMode } from './types.js'
 
 const DEFAULT_3D_PITCH_DEG = 38
 const MIN_3D_PITCH_DEG = 12
@@ -10,6 +10,7 @@ const DEFAULT_3D_FOV = 42
 
 export class ViewportCamera {
   private readonly perspCamera = new THREE.PerspectiveCamera(DEFAULT_3D_FOV, 4 / 3, 10, 14000)
+  private readonly isoCamera = new THREE.OrthographicCamera(-400, 400, 300, -300, 10, 18000)
   private readonly orthoCamera = new THREE.OrthographicCamera(-400, 400, 300, -300, 100, 4400)
   // Dual-camera spherical orbit & 2D pan/zoom state
   private target = new THREE.Vector3(450, 0, 220)
@@ -25,6 +26,7 @@ export class ViewportCamera {
   private readonly orthoFrustumSize = 860
 
   private viewMode: ViewMode = '3d'
+  private projectionMode: ProjectionMode = 'perspective'
   private orbitStartAzimuth = 35
   private orbitStartPitch = DEFAULT_3D_PITCH_DEG
   private readonly panStartTarget = new THREE.Vector3()
@@ -35,8 +37,13 @@ export class ViewportCamera {
     return this.viewMode
   }
 
+  get projection(): ProjectionMode {
+    return this.projectionMode
+  }
+
   get active(): THREE.Camera {
-    return this.viewMode === '2d' ? this.orthoCamera : this.perspCamera
+    if (this.viewMode === '2d') return this.orthoCamera
+    return this.projectionMode === 'isometric' ? this.isoCamera : this.perspCamera
   }
 
   get planCmPerPixel(): number {
@@ -48,11 +55,13 @@ export class ViewportCamera {
     this.perspCamera.aspect = aspect
     this.perspCamera.updateProjectionMatrix()
 
-    this.orthoCamera.left = (-this.orthoFrustumSize * aspect) / 2
-    this.orthoCamera.right = (this.orthoFrustumSize * aspect) / 2
-    this.orthoCamera.top = this.orthoFrustumSize / 2
-    this.orthoCamera.bottom = -this.orthoFrustumSize / 2
-    this.orthoCamera.updateProjectionMatrix()
+    for (const cam of [this.orthoCamera, this.isoCamera]) {
+      cam.left = (-this.orthoFrustumSize * aspect) / 2
+      cam.right = (this.orthoFrustumSize * aspect) / 2
+      cam.top = this.orthoFrustumSize / 2
+      cam.bottom = -this.orthoFrustumSize / 2
+      cam.updateProjectionMatrix()
+    }
   }
 
   setViewMode(mode: ViewMode): void {
@@ -74,6 +83,10 @@ export class ViewportCamera {
       )
       this.orbitDistance = this.desiredOrbitDistance
     }
+  }
+
+  setProjectionMode(mode: ProjectionMode): void {
+    this.projectionMode = mode
   }
 
   public rotateQuarter(deltaSteps: 1 | -1): void {
@@ -167,12 +180,26 @@ export class ViewportCamera {
     // Update 3D Perspective Camera (free spherical orbit around floor target)
     const azRad = degToRad(this.azimuthDeg)
     const pitchRad = degToRad(this.pitchDeg)
-    const horiz = this.orbitDistance * Math.cos(pitchRad)
-    const py = this.orbitDistance * Math.sin(pitchRad)
-    const px = this.target.x + Math.sin(azRad) * horiz
-    const pz = this.target.z + Math.cos(azRad) * horiz
+    const dirX = Math.sin(azRad) * Math.cos(pitchRad)
+    const dirY = Math.sin(pitchRad)
+    const dirZ = Math.cos(azRad) * Math.cos(pitchRad)
+    const px = this.target.x + dirX * this.orbitDistance
+    const py = dirY * this.orbitDistance
+    const pz = this.target.z + dirZ * this.orbitDistance
     this.perspCamera.position.set(px, py, pz)
     this.perspCamera.lookAt(this.target.x, 40, this.target.z)
+
+    // Update 2.5D Orthographic Isometric Camera along the same spherical orbit direction
+    const isoPullback = Math.max(3200, this.orbitDistance * 2)
+    this.isoCamera.position.set(
+      this.target.x + dirX * isoPullback,
+      40 + dirY * isoPullback,
+      this.target.z + dirZ * isoPullback,
+    )
+    this.isoCamera.lookAt(this.target.x, 40, this.target.z)
+    const visibleHeight = 2 * this.orbitDistance * Math.tan(degToRad(DEFAULT_3D_FOV) / 2)
+    this.isoCamera.zoom = this.orthoFrustumSize / Math.max(120, visibleHeight)
+    this.isoCamera.updateProjectionMatrix()
 
     // Update 2D Orthographic Top-Down Blueprint Camera (clean north-up)
     this.orthoCamera.position.set(this.target.x, 1800, this.target.z + 0.01)

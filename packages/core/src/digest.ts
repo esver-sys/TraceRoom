@@ -6,6 +6,7 @@ import {
   getRoomPolygon,
   getRoomWalls,
   getWallRoomSide,
+  isWallDivider,
 } from './topology.js'
 import { validateLayout } from './validator.js'
 
@@ -39,6 +40,7 @@ export function buildSceneDigest(doc: SceneDocument, filterRoomId?: string): Sce
         start: { ...sideInfo.geom.start },
         end: { ...sideInfo.geom.end },
         wallId: wall.id,
+        kind: wall.kind,
         side: sideInfo.side,
         direction: classifyWallDirection(sideInfo.inwardNormal.x, sideInfo.inwardNormal.y),
         lengthCm: quantize(sideInfo.geom.length, 0.5),
@@ -104,6 +106,7 @@ export function buildBomSummary(doc: SceneDocument): BomSummary {
     let openingDeductCm2 = 0
 
     for (const wall of walls) {
+      if (isWallDivider(wall)) continue
       const sideInfo = getWallRoomSide(doc, wall.id, room.id)
       if (!sideInfo) continue
       grossWallCm2 += sideInfo.geom.length * wall.height

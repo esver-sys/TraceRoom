@@ -1,5 +1,13 @@
 import { CATALOG_ITEMS, type CatalogCategory, type CatalogItemDef } from '@traceroom/catalog'
-import { isSurfaceHostItem } from '@traceroom/core'
+import {
+  buildBomExportData,
+  exportBomToCsv,
+  exportBomToMarkdown,
+  formatLength,
+  formatLengthValue,
+  isSurfaceHostItem,
+} from '@traceroom/core'
+import { isWallDrawTool } from '@traceroom/renderer'
 import { AddOpeningInputSchema, type FloorPattern, type RoomRole } from '@traceroom/schema'
 import {
   AlertCircle,
@@ -7,12 +15,17 @@ import {
   Armchair,
   CheckCircle2,
   ClipboardList,
+  Copy,
+  FileSpreadsheet,
+  FileText,
   FolderOpen,
   Home,
+  Image as ImageIcon,
   MousePointer2,
   PanelLeftClose,
   PenLine,
   Plus,
+  Printer,
   Ruler,
   Search,
 } from 'lucide-react'
@@ -29,6 +42,7 @@ const CATEGORY_LABELS: Record<'all' | CatalogCategory, string> = {
   kitchen_bath: '厨卫',
   decor: '软装',
   openings: '门窗',
+  structure: '结构',
 }
 
 const PLACEMENT_BADGES: Partial<Record<CatalogItemDef['placementType'], string>> = {
@@ -67,10 +81,13 @@ export function LeftSidebar({ onCapturePng }: LeftSidebarProps) {
     tool,
     leftTab,
     leftSidebarCollapsed,
+    underlay,
     selectedRoomId,
     selectedItemId,
     setTool,
     setLeftTab,
+    setUnderlayPanelOpen,
+    setPrintPreviewOpen,
     toggleLeftSidebar,
     setSelectedItemId,
     setSelectedRoomId,
@@ -80,6 +97,18 @@ export function LeftSidebar({ onCapturePng }: LeftSidebarProps) {
 
   const [category, setCategory] = useState<'all' | CatalogCategory>('all')
   const [query, setQuery] = useState('')
+  const unit = doc.meta.unit
+  const bomExport = useMemo(() => buildBomExportData(doc), [doc])
+
+  const triggerDownload = (filename: string, content: string, mime: string) => {
+    const blob = new Blob([content], { type: mime })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    a.click()
+    URL.revokeObjectURL(url)
+  }
 
   useEffect(() => {
     if (leftTab === 'projects') {
@@ -165,7 +194,7 @@ export function LeftSidebar({ onCapturePng }: LeftSidebarProps) {
             )
           }}
           className={`flex-1 flex items-center justify-center gap-1 rounded-md border px-2 py-1.5 text-xs font-medium whitespace-nowrap transition ${
-            tool === 'draw_wall'
+            isWallDrawTool(tool)
               ? 'border-[#3D7A68] bg-[#EDF6F2] text-[#2B6251]'
               : 'border-[#D8D0C0] bg-white text-[#524C44] hover:bg-[#F4EFE6]'
           }`}
@@ -291,11 +320,14 @@ export function LeftSidebar({ onCapturePng }: LeftSidebarProps) {
                         )}
                       </span>
                       <span className="text-[10px] tracking-tight text-[#837B70] whitespace-nowrap">
-                        {item.defaultDimensions.width}×
-                        {item.category === 'openings'
-                          ? item.defaultDimensions.height
-                          : item.defaultDimensions.depth}
-                        {PLACEMENT_BADGES[item.placementType] ? '' : 'cm'}
+                        {formatLengthValue(item.defaultDimensions.width, unit)}×
+                        {formatLengthValue(
+                          item.category === 'openings'
+                            ? item.defaultDimensions.height
+                            : item.defaultDimensions.depth,
+                          unit,
+                        )}
+                        {PLACEMENT_BADGES[item.placementType] ? '' : unit}
                       </span>
                     </div>
                     {PLACEMENT_BADGES[item.placementType] && (
@@ -312,6 +344,27 @@ export function LeftSidebar({ onCapturePng }: LeftSidebarProps) {
 
         {leftTab === 'rooms' && (
           <div className="space-y-3">
+            <div className="rounded-lg border border-[#DCD4C4] bg-white p-2.5 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-[#2A2723]">
+                  <ImageIcon className="h-3.5 w-3.5 text-[#3D7A68]" />
+                  <span>2D 户型底图描图</span>
+                </div>
+                <div className="mt-0.5 text-[10px] text-[#837B70] truncate">
+                  {underlay
+                    ? `已载入 · 约 ${formatLengthValue(Math.round(underlay.naturalWidth * underlay.cmPerPixel), unit)}×${formatLength(Math.round(underlay.naturalHeight * underlay.cmPerPixel), unit)}`
+                    : '上传户型截图并两点标定比例尺'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setUnderlayPanelOpen(true)}
+                className="shrink-0 rounded border border-[#3D7A68] bg-[#EDF6F2] px-2 py-1 text-[11px] font-medium text-[#2B6251] hover:bg-[#DCEEE6]"
+              >
+                {underlay ? '调整底图' : '上传底图'}
+              </button>
+            </div>
+
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-[#4D473F]">
                 已识别闭合空间 ({doc.floorplan.rooms.length})
@@ -513,7 +566,12 @@ export function LeftSidebar({ onCapturePng }: LeftSidebarProps) {
 
             {/* BOM Quantity Summary */}
             <div className="space-y-2 border-t border-[#E6DFD1] pt-3">
-              <span className="text-xs font-semibold text-[#2E2B26]">装修算量与家具清单 (BOM)</span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#2E2B26]">
+                  装修算量与家具清单 (BOM)
+                </span>
+                <span className="font-mono text-[10px] text-[#7D756A]">单位 {unit}</span>
+              </div>
               <div className="grid grid-cols-2 gap-2">
                 <div className="rounded-md border border-[#E2DACB] bg-white p-2">
                   <div className="text-[10px] text-[#837B70]">套内地面面积</div>
@@ -529,8 +587,62 @@ export function LeftSidebar({ onCapturePng }: LeftSidebarProps) {
                 </div>
               </div>
 
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerDownload(
+                      `${doc.meta.title || 'traceroom'}-BOM.csv`,
+                      exportBomToCsv(doc),
+                      'text/csv;charset=utf-8',
+                    )
+                    showToast('已导出 Excel 兼容 BOM 清单 (CSV)')
+                  }}
+                  className="flex items-center justify-center gap-1 rounded border border-[#D8D0C0] bg-white px-2 py-1.5 text-[11px] text-[#4C4740] hover:border-[#3D7A68] hover:text-[#2B6251]"
+                >
+                  <FileSpreadsheet className="h-3 w-3" />
+                  导出 CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerDownload(
+                      `${doc.meta.title || 'traceroom'}-BOM.md`,
+                      exportBomToMarkdown(doc),
+                      'text/markdown;charset=utf-8',
+                    )
+                    showToast('已导出 Markdown 算量清单')
+                  }}
+                  className="flex items-center justify-center gap-1 rounded border border-[#D8D0C0] bg-white px-2 py-1.5 text-[11px] text-[#4C4740] hover:border-[#3D7A68] hover:text-[#2B6251]"
+                >
+                  <FileText className="h-3 w-3" />
+                  导出 MD
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard
+                      ?.writeText(exportBomToMarkdown(doc))
+                      .then(() => showToast('已复制 Markdown 清单到剪贴板'))
+                      .catch(() => showToast('当前环境不允许访问剪贴板，请使用导出 MD'))
+                  }}
+                  className="flex items-center justify-center gap-1 rounded border border-[#D8D0C0] bg-white px-2 py-1.5 text-[11px] text-[#4C4740] hover:border-[#3D7A68] hover:text-[#2B6251]"
+                >
+                  <Copy className="h-3 w-3" />
+                  复制 Markdown
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPrintPreviewOpen(true)}
+                  className="flex items-center justify-center gap-1 rounded border border-[#3D7A68] bg-[#EDF6F2] px-2 py-1.5 text-[11px] font-medium text-[#2B6251] hover:bg-[#DCEEE6]"
+                >
+                  <Printer className="h-3 w-3" />
+                  打印 / PDF
+                </button>
+              </div>
+
               <div className="space-y-1">
-                {bom.items.map((row) => (
+                {bomExport.items.map((row) => (
                   <div
                     key={`${row.catalogId}-${row.name}`}
                     className="rounded border border-[#E6DFD1] bg-white px-2 py-1.5 text-[11px] flex items-center justify-between gap-2"
@@ -538,7 +650,7 @@ export function LeftSidebar({ onCapturePng }: LeftSidebarProps) {
                     <div className="min-w-0">
                       <div className="font-medium text-[#2F2B26] truncate">{row.name}</div>
                       <div className="text-[10px] text-[#8A8276] truncate">
-                        {row.dimensionsListCm.join(' / ')}
+                        {row.dimensionsList.join(' / ')}
                       </div>
                     </div>
                     <span className="shrink-0 rounded bg-[#EFEAE0] px-1.5 py-0.5 font-mono text-[10px]">

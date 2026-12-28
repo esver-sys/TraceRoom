@@ -27,3 +27,19 @@
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(120, 112, 100, 0.48);
 }
+
+@media print {
+  @page {
+    size: auto;
+    margin: 12mm;
+  }
+
+  html,
+  body,
+  #root {
+    height: auto !important;
+    width: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+}

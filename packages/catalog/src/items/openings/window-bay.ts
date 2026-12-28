@@ -1,0 +1,70 @@
+import type { CatalogItemDef } from '../../types.js'
+
+export const windowBay: CatalogItemDef = {
+  id: 'window_bay',
+  name: '外挑飘窗',
+  category: 'openings',
+  placementType: 'in_wall',
+  defaultDimensions: { width: 180, depth: 16, height: 150 },
+  constraints: {
+    minWidth: 100,
+    maxWidth: 360,
+    minDepth: 8,
+    maxDepth: 40,
+    minHeight: 100,
+    maxHeight: 220,
+  },
+  defaultElevation: 50,
+  defaultColors: { primary: '#D8ECF5', secondary: '#EFE7DA', frame: '#4C5257' },
+  clearance: { front: 45 },
+  aiHint: '外挑飘窗默认向外延伸窗台台面且窗台较低（约 50cm），避免高大柜体遮挡采光与坐靠空间。',
+  buildParts: ({ width, depth, height }) => {
+    const frame = 5
+    return [
+      {
+        kind: 'box',
+        x: 0,
+        y: 0,
+        z: 0,
+        width,
+        depth: depth + 4,
+        height: 6,
+        colorSlot: 'secondary',
+        edgeLevel: 'primary',
+      },
+      {
+        kind: 'box',
+        x: 0,
+        y: 0,
+        z: height - frame,
+        width,
+        depth: depth + 2,
+        height: frame,
+        colorSlot: 'frame',
+        edgeLevel: 'primary',
+      },
+      {
+        kind: 'box',
+        x: -width / 2 + frame / 2,
+        y: 0,
+        z: 6,
+        width: frame,
+        depth: depth + 2,
+        height: Math.max(10, height - frame - 6),
+        colorSlot: 'frame',
+        edgeLevel: 'primary',
+      },
+      {
+        kind: 'box',
+        x: width / 2 - frame / 2,
+        y: 0,
+        z: 6,
+        width: frame,
+        depth: depth + 2,
+        height: Math.max(10, height - frame - 6),
+        colorSlot: 'frame',
+        edgeLevel: 'primary',
+      },
+    ]
+  },
+}
