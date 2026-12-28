@@ -217,6 +217,21 @@ function moveAttachments(doc: SceneDocument, before: WallGeometry, after: WallGe
   }
 }
 
+// All variants share this boundary. Detach even inactive snapshots so switching
+// back or converting the divider back to a wall cannot revive an old attachment.
+function detachDividerHosts(doc: SceneDocument, wallId: string): void {
+  for (const { items } of [doc, ...(doc.variants ?? [])]) {
+    for (const item of items) {
+      const { host } = item
+      if (
+        (host.type === 'wall' && host.wallId === wallId) ||
+        (host.type === 'corner' && host.primaryWallId === wallId)
+      )
+        item.host = { type: 'none' }
+    }
+  }
+}
+
 // Shared by the transient 2D/3D preview and the engine. Never mutate the published document.
 export function previewWallEditResult(
   doc: SceneDocument,
@@ -253,11 +268,7 @@ export function previewWallEditResult(
       wall.kind = 'divider'
       wall.isStructural = false
       if (input.thickness === undefined) wall.thickness = 4
-      for (const item of next.items) {
-        if (item.host.type === 'wall' && item.host.wallId === wall.id) {
-          item.host = { type: 'none' }
-        }
-      }
+      detachDividerHosts(next, wall.id)
     } else {
       wall.kind = 'wall'
       if (input.thickness === undefined && wall.thickness < 8) wall.thickness = 14
@@ -547,11 +558,7 @@ export function previewWallGroupEditResult(
         w.kind = 'divider'
         w.isStructural = false
         if (input.thickness === undefined) w.thickness = 4
-        for (const item of next.items) {
-          if (item.host.type === 'wall' && item.host.wallId === w.id) {
-            item.host = { type: 'none' }
-          }
-        }
+        detachDividerHosts(next, w.id)
       } else {
         w.kind = 'wall'
         if (input.thickness === undefined && w.thickness < 8) w.thickness = 14

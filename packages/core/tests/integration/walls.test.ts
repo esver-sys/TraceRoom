@@ -45,6 +45,40 @@ describe('T junctions and wall editing', () => {
     },
   )
 
+  it.each([false, true])(
+    'detaches furniture across variants when converting walls (group=%s)',
+    (group) => {
+      const e = new TraceRoomEngine()
+      const { roomId } = e.createRectRoom({ name: '客餐厅', widthCm: 600, depthCm: 400 })
+      const { wallId } = e.addWall(300, 0, 300, 400)
+      const { wallId: other } = e.addWall(700, 0, 700, 400)
+      const sofa = e.placeAgainstWall({ roomId, wallId, catalogId: 'sofa_3seat' })
+      const original = e.listVariants()[0]
+      if (!original) throw new Error('Missing primary variant')
+      e.createVariant({ name: '开放方案' })
+      const before = e.getDocument()
+      if (group) e.modifyWalls({ wallIds: [wallId, other], kind: 'divider' })
+      else e.modifyWall({ wallId, kind: 'divider' })
+      expect(e.getDocument().variants?.every((v) => v.items[0]?.host.type === 'none')).toBe(true)
+      e.undo()
+      expect(e.getDocument()).toEqual(before)
+      e.redo()
+      e.switchVariant({ variantId: original.id })
+      e.modifyWall({ wallId, shiftCm: 60 })
+      expect(e.getDocument().items[0]).toMatchObject({
+        host: { type: 'none' },
+        transform: sofa.transform,
+      })
+      const placed = e.placeAtPosition({
+        catalogId: 'sofa_3seat',
+        x: 192.5,
+        y: 200,
+        rotationDeg: 90,
+      })
+      expect(placed.host.type).toBe('none')
+    },
+  )
+
   it('splits every crossing once, retains opening centres, and restores the whole stroke on undo', () => {
     const e = new TraceRoomEngine()
     const { wallId } = e.addWall(0, 0, 600, 0)

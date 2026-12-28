@@ -281,7 +281,7 @@ function measureWallAttachment(
   item: SceneItem,
 ): number | null {
   const geom = getWallGeometry(doc, wallId)
-  if (!geom) return null
+  if (!geom || isWallDivider(geom.wall)) return null
   const normal = side === 'front' ? geom.frontNormal : geom.backNormal
   const expectedRot = frontVectorToRotationDeg(normal.x, normal.y)
   if (angleDiffDeg(item.transform.rotationDeg, expectedRot) > WALL_ANGLE_TOLERANCE_DEG) {
