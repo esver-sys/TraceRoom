@@ -3,6 +3,8 @@ import { cmToUnit, formatLength, getUnitStep, quantize, unitToCm } from '@tracer
 import type { SceneItem } from '@traceroom/schema'
 import { Copy, Lock, RotateCw, Trash2, Unlock } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { itemName } from '../i18n/scene.js'
 import { useStudioStore } from '../store/use-studio-store.js'
 import { DimensionField, LengthField } from './DimensionField.js'
 import { ItemDistances } from './SelectionMeasurements.js'
@@ -21,9 +23,11 @@ const ITEM_SWATCHES = [
 type AxisKey = 'width' | 'depth' | 'height'
 
 export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
+  const { t } = useTranslation()
   const { engine, doc, editItem, setSelectedItemId, duplicateSelectedItem } = useStudioStore()
   const unit = doc.meta.unit
   const catalogDef = getCatalogItem(selectedItem.catalogId)
+  const displayName = itemName(selectedItem)
   const [draftDims, setDraftDims] = useState<Partial<Record<AxisKey, number>>>({})
   const draggingAxisRef = useRef<AxisKey | null>(null)
   const draftValuesRef = useRef<Partial<Record<AxisKey, number>>>({})
@@ -67,14 +71,14 @@ export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <input
-            key={`${selectedItem.id}-${selectedItem.name}`}
+            key={`${selectedItem.id}-${displayName}`}
             type="text"
             disabled={selectedItem.locked}
-            defaultValue={selectedItem.name}
-            aria-label="家具名称"
+            defaultValue={displayName}
+            aria-label={t('itemInspector.name')}
             onKeyDown={(e) => {
               if (e.key === 'Escape') {
-                e.currentTarget.value = selectedItem.name
+                e.currentTarget.value = displayName
                 e.currentTarget.blur()
               } else if (e.key === 'Enter') {
                 e.currentTarget.blur()
@@ -83,10 +87,10 @@ export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
             onBlur={(e) => {
               const trimmed = e.currentTarget.value.trim()
               if (!trimmed) {
-                e.currentTarget.value = selectedItem.name
+                e.currentTarget.value = displayName
                 return
               }
-              if (trimmed !== selectedItem.name) {
+              if (trimmed !== displayName) {
                 engine.modifyItem({ itemId: selectedItem.id, name: trimmed })
               }
             }}
@@ -102,8 +106,8 @@ export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
           <button
             type="button"
             onClick={() => duplicateSelectedItem()}
-            title="复制家具 (Ctrl+D)"
-            aria-label="复制家具"
+            title={t('itemInspector.duplicateKey')}
+            aria-label={t('itemInspector.duplicate')}
             className="rounded border border-[#DCD4C4] bg-white p-1.5 text-[#58524A] hover:bg-[#F3EEE4]"
           >
             <Copy className="h-3.5 w-3.5" />
@@ -116,7 +120,7 @@ export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
                 locked: !selectedItem.locked,
               })
             }
-            title={selectedItem.locked ? '解锁' : '锁定位置'}
+            title={selectedItem.locked ? t('itemInspector.unlock') : t('itemInspector.lock')}
             className="rounded border border-[#DCD4C4] bg-white p-1.5 text-[#58524A] hover:bg-[#F3EEE4]"
           >
             {selectedItem.locked ? (
@@ -131,7 +135,7 @@ export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
               engine.removeItem(selectedItem.id)
               setSelectedItemId(null)
             }}
-            title="删除家具 (Delete)"
+            title={t('itemInspector.delete')}
             className="rounded border border-[#E6C5C5] bg-white p-1.5 text-[#A83838] hover:bg-[#FDF2F2]"
           >
             <Trash2 className="h-3.5 w-3.5" />
@@ -142,24 +146,26 @@ export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
       <ItemDistances id={selectedItem.id} />
       {/* Parametric Dimensions */}
       <div className="rounded-lg border border-[#E2DACB] bg-white p-2.5 space-y-2.5">
-        <div className="text-[11px] font-medium text-[#524C44]">参数化尺寸（{unit}）</div>
+        <div className="text-[11px] font-medium text-[#524C44]">
+          {t('itemInspector.dimensions', { unit })}
+        </div>
         {(
           [
             {
               key: 'width' as const,
-              label: '宽度 W',
+              label: t('itemInspector.width'),
               min: catalogDef?.constraints.minWidth ?? 20,
               max: catalogDef?.constraints.maxWidth ?? 400,
             },
             {
               key: 'depth' as const,
-              label: '进深 D',
+              label: t('itemInspector.depth'),
               min: catalogDef?.constraints.minDepth ?? 15,
               max: catalogDef?.constraints.maxDepth ?? 300,
             },
             {
               key: 'height' as const,
-              label: '高度 H',
+              label: t('itemInspector.height'),
               min: catalogDef?.constraints.minHeight ?? 1,
               max: catalogDef?.constraints.maxHeight ?? 260,
             },
@@ -220,15 +226,16 @@ export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
           )
         })}
         <p className="text-[11px] leading-relaxed text-[#787066]">
-          未锁定时，也可在 2D/3D 画布直接拖动家具边、角或顶部手柄缩放尺寸（默认{' '}
-          {formatLength(5, unit)} 步进，按住 Shift {formatLength(1, unit)} 微调，Esc 取消）。
+          {t('itemInspector.resize', { size: formatLength(5, unit), size2: formatLength(1, unit) })}
         </p>
       </div>
 
       {/* Transform & Rotation */}
       <div className="rounded-lg border border-[#E2DACB] bg-white p-2.5 space-y-2">
         <div className="flex items-center justify-between">
-          <span className="text-[11px] font-medium text-[#524C44]">朝向与标高</span>
+          <span className="text-[11px] font-medium text-[#524C44]">
+            {t('itemInspector.orientation')}
+          </span>
           <button
             type="button"
             disabled={selectedItem.locked}
@@ -261,7 +268,7 @@ export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
             onCommitCm={(y) => editItem({ itemId: selectedItem.id, y })}
           />
           <LengthField
-            label="离地 Z"
+            label={t('itemInspector.elevation')}
             valueCm={quantize(selectedItem.transform.z, 0.1)}
             minCm={0}
             stepCm={0.5}
@@ -269,7 +276,7 @@ export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
             onCommitCm={(z) => editItem({ itemId: selectedItem.id, z })}
           />
           <DimensionField
-            label="旋转 (°)"
+            label={t('itemInspector.rotation')}
             value={quantize(selectedItem.transform.rotationDeg, 0.1)}
             min={-360}
             max={360}
@@ -283,7 +290,7 @@ export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
 
       {/* Color Slots */}
       <div className="rounded-lg border border-[#E2DACB] bg-white p-2.5 space-y-2">
-        <div className="text-[11px] font-medium text-[#524C44]">淡彩主色槽位</div>
+        <div className="text-[11px] font-medium text-[#524C44]">{t('itemInspector.color')}</div>
         <div className="flex flex-wrap gap-1.5">
           {ITEM_SWATCHES.map((hex) => (
             <button
@@ -309,8 +316,8 @@ export function ItemInspector({ selectedItem }: { selectedItem: SceneItem }) {
 
       {catalogDef?.aiHint && (
         <div className="rounded-md bg-[#F4EFE6] p-2 text-[11px] text-[#6B645A]">
-          <span className="font-medium text-[#4A443C]">摆放建议：</span>
-          {catalogDef.aiHint}
+          <span className="font-medium text-[#4A443C]">{t('itemInspector.tips')}</span>
+          {t(`catalog.${catalogDef.id}.hint`)}
         </div>
       )}
     </div>

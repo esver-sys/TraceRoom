@@ -6,6 +6,8 @@ import {
 } from '@traceroom/core'
 import { Copy, FileSpreadsheet, FileText, Printer, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { itemName, projectTitle, roomName, roomRole, themeName } from '../i18n/scene.js'
 import { useStudioStore } from '../store/use-studio-store.js'
 
 function downloadText(filename: string, content: string, mime: string) {
@@ -27,26 +29,31 @@ function SheetBody({
   bom: ReturnType<typeof buildBomExportData>
   includeBom: boolean
 }) {
+  const { t } = useTranslation()
   return (
     <div className="space-y-5 text-[#24211D]">
       <div className="flex items-end justify-between border-b border-[#CFC7B7] pb-2">
         <div>
-          <h1 className="text-lg font-bold tracking-tight">{bom.title}</h1>
+          <h1 className="text-lg font-bold tracking-tight">{projectTitle(bom.title)}</h1>
           <p className="text-xs text-[#6B645A]">
-            TraceRoom 描间 · 建筑白描平面图与装修算量清单 · 单位：{bom.unit} · 主题：
-            {bom.themeName}
+            {t('blueprintPrintSheet.heading', {
+              unit: bom.unit,
+              themeName: themeName(bom.themeName),
+            })}
           </p>
         </div>
         <div className="text-right font-mono text-xs text-[#4C4740]">
-          <div>套内面积：{bom.totalFloorAreaSqm} ㎡</div>
-          <div>墙面净面积：{bom.totalNetWallAreaSqm} ㎡</div>
+          <div>{t('blueprintPrintSheet.floor', { totalFloorAreaSqm: bom.totalFloorAreaSqm })}</div>
+          <div>
+            {t('blueprintPrintSheet.wall', { totalNetWallAreaSqm: bom.totalNetWallAreaSqm })}
+          </div>
         </div>
       </div>
 
       <div className="rounded-lg border border-[#DCD4C4] bg-white p-2 flex items-center justify-center">
         <img
           src={svgUrl}
-          alt={`${bom.title} 建筑白描平面图`}
+          alt={t('blueprintPrintSheet.alt', { title: projectTitle(bom.title) })}
           className="max-h-[540px] print:max-h-[155mm] w-full object-contain"
         />
       </div>
@@ -56,25 +63,29 @@ function SheetBody({
           {/* Rooms */}
           <section className="space-y-1.5">
             <h2 className="text-xs font-semibold tracking-wide text-[#2A2723]">
-              一、房间面积明细 ({bom.roomCount})
+              {t('blueprintPrintSheet.rooms', { roomCount: bom.roomCount })}
             </h2>
             {bom.rooms.length === 0 ? (
-              <p className="text-xs text-[#837B70]">暂无已识别闭合房间。</p>
+              <p className="text-xs text-[#837B70]">{t('blueprintPrintSheet.emptyRooms')}</p>
             ) : (
               <table className="w-full border-collapse text-xs">
                 <thead>
                   <tr className="border-y border-[#D8D0C0] bg-[#F4EFE6] text-left text-[#524C44]">
-                    <th className="px-2.5 py-1.5 font-medium">房间名称</th>
-                    <th className="px-2.5 py-1.5 font-medium">功能类型</th>
-                    <th className="px-2.5 py-1.5 text-right font-medium">套内地面面积 (㎡)</th>
-                    <th className="px-2.5 py-1.5 text-right font-medium">墙面净面积 (㎡)</th>
+                    <th className="px-2.5 py-1.5 font-medium">{t('blueprintPrintSheet.room')}</th>
+                    <th className="px-2.5 py-1.5 font-medium">{t('blueprintPrintSheet.role')}</th>
+                    <th className="px-2.5 py-1.5 text-right font-medium">
+                      {t('blueprintPrintSheet.area')}
+                    </th>
+                    <th className="px-2.5 py-1.5 text-right font-medium">
+                      {t('blueprintPrintSheet.netArea')}
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
                   {bom.rooms.map((r) => (
                     <tr key={r.roomId} className="border-b border-[#EAE3D6]">
-                      <td className="px-2.5 py-1.5 font-medium">{r.name}</td>
-                      <td className="px-2.5 py-1.5 text-[#686056]">{r.roleLabel}</td>
+                      <td className="px-2.5 py-1.5 font-medium">{roomName(r.name)}</td>
+                      <td className="px-2.5 py-1.5 text-[#686056]">{roomRole(r.roleLabel)}</td>
                       <td className="px-2.5 py-1.5 text-right font-mono">{r.floorAreaSqm}</td>
                       <td className="px-2.5 py-1.5 text-right font-mono">{r.netWallAreaSqm}</td>
                     </tr>
@@ -88,23 +99,33 @@ function SheetBody({
           {bom.openings.length > 0 && (
             <section className="space-y-1.5">
               <h2 className="text-xs font-semibold tracking-wide text-[#2A2723]">
-                二、门窗洞口明细 ({bom.openingCount})
+                {t('blueprintPrintSheet.openings', { openingCount: bom.openingCount })}
               </h2>
               <table className="w-full border-collapse text-xs">
                 <thead>
                   <tr className="border-y border-[#D8D0C0] bg-[#F4EFE6] text-left text-[#524C44]">
-                    <th className="px-2.5 py-1.5 font-medium">门窗名称</th>
-                    <th className="px-2.5 py-1.5 font-medium">所在墙体</th>
-                    <th className="px-2.5 py-1.5 text-right font-medium">宽度 ({bom.unit})</th>
-                    <th className="px-2.5 py-1.5 text-right font-medium">高度 ({bom.unit})</th>
-                    <th className="px-2.5 py-1.5 text-right font-medium">窗台 ({bom.unit})</th>
-                    <th className="px-2.5 py-1.5 text-right font-medium">外挑 ({bom.unit})</th>
+                    <th className="px-2.5 py-1.5 font-medium">
+                      {t('blueprintPrintSheet.opening')}
+                    </th>
+                    <th className="px-2.5 py-1.5 font-medium">{t('blueprintPrintSheet.wallId')}</th>
+                    <th className="px-2.5 py-1.5 text-right font-medium">
+                      {t('blueprintPrintSheet.width', { unit: bom.unit })}
+                    </th>
+                    <th className="px-2.5 py-1.5 text-right font-medium">
+                      {t('blueprintPrintSheet.height', { unit: bom.unit })}
+                    </th>
+                    <th className="px-2.5 py-1.5 text-right font-medium">
+                      {t('blueprintPrintSheet.sill', { unit: bom.unit })}
+                    </th>
+                    <th className="px-2.5 py-1.5 text-right font-medium">
+                      {t('blueprintPrintSheet.depth', { unit: bom.unit })}
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
                   {bom.openings.map((op) => (
                     <tr key={op.id} className="border-b border-[#EAE3D6]">
-                      <td className="px-2.5 py-1.5 font-medium">{op.name}</td>
+                      <td className="px-2.5 py-1.5 font-medium">{itemName(op)}</td>
                       <td className="px-2.5 py-1.5 font-mono text-[#686056]">{op.wallId}</td>
                       <td className="px-2.5 py-1.5 text-right font-mono">{op.widthLabel}</td>
                       <td className="px-2.5 py-1.5 text-right font-mono">{op.heightLabel}</td>
@@ -120,24 +141,30 @@ function SheetBody({
           {/* Furniture BOM */}
           <section className="space-y-1.5">
             <h2 className="text-xs font-semibold tracking-wide text-[#2A2723]">
-              三、家具与构件采购清单 ({bom.itemCount} 件)
+              {t('blueprintPrintSheet.items', { itemCount: bom.itemCount })}
             </h2>
             {bom.items.length === 0 ? (
-              <p className="text-xs text-[#837B70]">暂无家具与构件。</p>
+              <p className="text-xs text-[#837B70]">{t('blueprintPrintSheet.emptyItems')}</p>
             ) : (
               <table className="w-full border-collapse text-xs">
                 <thead>
                   <tr className="border-y border-[#D8D0C0] bg-[#F4EFE6] text-left text-[#524C44]">
-                    <th className="px-2.5 py-1.5 font-medium">名称</th>
-                    <th className="px-2.5 py-1.5 font-medium">素材 ID</th>
-                    <th className="px-2.5 py-1.5 text-right font-medium">数量</th>
-                    <th className="px-2.5 py-1.5 font-medium">规格尺寸（宽×深×高 {bom.unit}）</th>
+                    <th className="px-2.5 py-1.5 font-medium">{t('blueprintPrintSheet.name')}</th>
+                    <th className="px-2.5 py-1.5 font-medium">
+                      {t('blueprintPrintSheet.catalogId')}
+                    </th>
+                    <th className="px-2.5 py-1.5 text-right font-medium">
+                      {t('blueprintPrintSheet.quantity')}
+                    </th>
+                    <th className="px-2.5 py-1.5 font-medium">
+                      {t('blueprintPrintSheet.dimensions', { unit: bom.unit })}
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
                   {bom.items.map((row) => (
                     <tr key={`${row.catalogId}-${row.name}`} className="border-b border-[#EAE3D6]">
-                      <td className="px-2.5 py-1.5 font-medium">{row.name}</td>
+                      <td className="px-2.5 py-1.5 font-medium">{itemName(row)}</td>
                       <td className="px-2.5 py-1.5 font-mono text-[#686056]">{row.catalogId}</td>
                       <td className="px-2.5 py-1.5 text-right font-mono">{row.count}</td>
                       <td className="px-2.5 py-1.5 font-mono text-[#4C4740]">
@@ -156,6 +183,7 @@ function SheetBody({
 }
 
 export function BlueprintPrintSheet() {
+  const { t } = useTranslation()
   const { doc, printPreviewOpen, setPrintPreviewOpen, showToast } = useStudioStore()
   const dialogRef = useRef<HTMLDialogElement | null>(null)
   const [includeBom, setIncludeBom] = useState(true)
@@ -202,7 +230,7 @@ export function BlueprintPrintSheet() {
       exportBomToCsv(doc),
       'text/csv;charset=utf-8',
     )
-    showToast('已导出 Excel 兼容 BOM 清单 (CSV)')
+    showToast(t('blueprintPrintSheet.csvDone'))
   }
 
   const handleDownloadMd = () => {
@@ -211,13 +239,13 @@ export function BlueprintPrintSheet() {
       exportBomToMarkdown(doc),
       'text/markdown;charset=utf-8',
     )
-    showToast('已导出 Markdown 算量与采购清单')
+    showToast(t('blueprintPrintSheet.mdDone'))
   }
 
   const handleCopyMd = async () => {
     try {
       await navigator.clipboard.writeText(exportBomToMarkdown(doc))
-      showToast('已复制 Markdown 清单到剪贴板')
+      showToast(t('blueprintPrintSheet.copied'))
     } catch {
       handleDownloadMd()
     }
@@ -233,7 +261,7 @@ export function BlueprintPrintSheet() {
       {printPreviewOpen && (
         <dialog
           ref={dialogRef}
-          aria-label="建筑图纸与 BOM 打印预览"
+          aria-label={t('blueprintPrintSheet.preview')}
           onCancel={(e) => {
             e.preventDefault()
             setPrintPreviewOpen(false)
@@ -246,10 +274,8 @@ export function BlueprintPrintSheet() {
           <div className="flex flex-col max-h-[90vh]">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6DFD1] px-4 py-3">
               <div>
-                <h2 className="text-sm font-semibold">建筑白描图纸与 BOM 打印预览</h2>
-                <p className="text-[11px] text-[#7A7368]">
-                  可导出为 PDF 打印归档，或直接下载 CSV / Markdown 采购算量表。
-                </p>
+                <h2 className="text-sm font-semibold">{t('blueprintPrintSheet.title')}</h2>
+                <p className="text-[11px] text-[#7A7368]">{t('blueprintPrintSheet.help')}</p>
               </div>
               <div className="flex items-center gap-1.5">
                 <label className="mr-1 flex items-center gap-1.5 text-xs text-[#524C44] cursor-pointer">
@@ -259,7 +285,7 @@ export function BlueprintPrintSheet() {
                     onChange={(e) => setIncludeBom(e.target.checked)}
                     className="accent-[#3D7A68]"
                   />
-                  附带 BOM 算量表
+                  {t('blueprintPrintSheet.include')}
                 </label>
                 <button
                   type="button"
@@ -267,7 +293,7 @@ export function BlueprintPrintSheet() {
                   className="flex items-center gap-1 rounded border border-[#D8D0C0] bg-white px-2.5 py-1.5 text-xs text-[#4C4740] hover:bg-[#F4EFE6]"
                 >
                   <FileSpreadsheet className="h-3.5 w-3.5" />
-                  导出 CSV
+                  {t('blueprintPrintSheet.csv')}
                 </button>
                 <button
                   type="button"
@@ -275,7 +301,7 @@ export function BlueprintPrintSheet() {
                   className="flex items-center gap-1 rounded border border-[#D8D0C0] bg-white px-2.5 py-1.5 text-xs text-[#4C4740] hover:bg-[#F4EFE6]"
                 >
                   <FileText className="h-3.5 w-3.5" />
-                  导出 MD
+                  {t('blueprintPrintSheet.md')}
                 </button>
                 <button
                   type="button"
@@ -283,7 +309,7 @@ export function BlueprintPrintSheet() {
                   className="flex items-center gap-1 rounded border border-[#D8D0C0] bg-white px-2.5 py-1.5 text-xs text-[#4C4740] hover:bg-[#F4EFE6]"
                 >
                   <Copy className="h-3.5 w-3.5" />
-                  复制清单
+                  {t('blueprintPrintSheet.copy')}
                 </button>
                 <button
                   type="button"
@@ -291,12 +317,12 @@ export function BlueprintPrintSheet() {
                   className="flex items-center gap-1 rounded border border-[#3D7A68] bg-[#3D7A68] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#326757]"
                 >
                   <Printer className="h-3.5 w-3.5" />
-                  打印 / 导出 PDF
+                  {t('blueprintPrintSheet.print')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setPrintPreviewOpen(false)}
-                  aria-label="关闭图纸打印预览"
+                  aria-label={t('blueprintPrintSheet.close')}
                   className="rounded border border-[#DCD4C4] bg-white p-1.5 text-[#58524A] hover:bg-[#F3EEE4]"
                 >
                   <X className="h-4 w-4" />

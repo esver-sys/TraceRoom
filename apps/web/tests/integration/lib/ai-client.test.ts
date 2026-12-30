@@ -1,5 +1,6 @@
 import { TraceRoomEngine, createBlankRoomDoc, createStarterStudioDoc } from '@traceroom/core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { i18n } from '../../../src/i18n/index.js'
 import { runBuiltInAiPrompt } from '../../../src/lib/ai-client.js'
 import { acceptAiDraft, planPreset, startAiDraft } from '../../../src/lib/ai-draft.js'
 
@@ -23,6 +24,30 @@ afterEach(() => {
 })
 
 describe('Built-in AI prompt runner', () => {
+  it('uses the current language for new requests and preset summaries without changing scene data', async () => {
+    const engine = new TraceRoomEngine(createStarterStudioDoc())
+    const before = engine.getDocument()
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        mockJsonResponse({ choices: [{ message: { content: 'Ready' }, finish_reason: 'stop' }] }),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+    await i18n.changeLanguage('en')
+    try {
+      await runBuiltInAiPrompt(engine, config, '查看房间')
+      const { messages } = JSON.parse(fetchMock.mock.calls[0]?.[1].body)
+      expect(messages[0].content).toContain('in English')
+      expect(messages[1].content).toBe('查看房间')
+      const { draft, logs } = planPreset(engine, 'cozy_living')
+      expect(draft?.changes.join(' ')).toContain('Living room')
+      expect(logs.map((log) => log.result).join(' ')).toContain('Three-seat sofa')
+      expect(engine.getDocument()).toEqual(before)
+    } finally {
+      await i18n.changeLanguage('zh')
+    }
+  })
+
   it('shows replacements, deletions and style-only edits without touching the live engine', () => {
     const engine = new TraceRoomEngine(createStarterStudioDoc())
     const before = engine.getDocument()

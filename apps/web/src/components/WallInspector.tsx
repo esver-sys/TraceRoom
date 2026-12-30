@@ -1,4 +1,3 @@
-import { getCatalogItem } from '@traceroom/catalog'
 import {
   getCollinearChainGeometry,
   getCollinearWallIds,
@@ -11,6 +10,8 @@ import {
 import { AddOpeningInputSchema, type ModifyWallGroupInput } from '@traceroom/schema'
 import { Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { roomName } from '../i18n/scene.js'
 import { useStudioStore } from '../store/use-studio-store.js'
 import { LengthField } from './DimensionField.js'
 import { WallDistances } from './SelectionMeasurements.js'
@@ -24,6 +25,7 @@ function WallColors({
   back,
   onApply,
 }: { front: string; back: string; onApply: (frontColor: string, backColor: string) => void }) {
+  const { t } = useTranslation()
   const [colors, setColors] = useState({ front, back })
   return (
     <div className="grid grid-cols-2 gap-2">
@@ -38,7 +40,7 @@ function WallColors({
             value={colors[side]}
             onChange={(e) => setColors({ ...colors, [side]: e.target.value })}
           />
-          {side === 'front' ? '正面' : '背面'}
+          {side === 'front' ? t('wallInspector.front') : t('wallInspector.back')}
         </label>
       ))}
       {(colors.front !== front || colors.back !== back) && (
@@ -47,7 +49,7 @@ function WallColors({
           type="button"
           onClick={() => onApply(colors.front, colors.back)}
         >
-          应用墙色
+          {t('wallInspector.apply')}
         </button>
       )}
     </div>
@@ -55,6 +57,7 @@ function WallColors({
 }
 
 export function WallInspector({ wallId }: { wallId: string }) {
+  const { t } = useTranslation()
   const {
     doc,
     engine,
@@ -96,7 +99,7 @@ export function WallInspector({ wallId }: { wallId: string }) {
         commitWallEdit({ wallId, ...patch })
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '墙体编辑失败')
+      showToast(err instanceof Error ? err.message : t('canvasStage.wallEdit'))
     }
   }
 
@@ -105,7 +108,7 @@ export function WallInspector({ wallId }: { wallId: string }) {
   )
   const sides = !isMulti
     ? rooms.map((room) => ({
-        name: room.name,
+        name: roomName(room.name),
         side: getWallRoomSide(doc, wallId, room.id)?.side,
       }))
     : []
@@ -127,18 +130,25 @@ export function WallInspector({ wallId }: { wallId: string }) {
         <h3 className="text-sm font-semibold text-[#2A2723]">
           {isMulti ? (
             <>
-              {allDivider ? '虚拟分区线' : chain ? '共线墙体' : '多选墙体'}{' '}
-              <span className="font-mono text-xs text-[#827A6F]">({activeIds.length} 段)</span>
+              {allDivider
+                ? t('canvasStage.divider')
+                : chain
+                  ? t('wallInspector.chain')
+                  : t('wallInspector.multi')}{' '}
+              <span className="font-mono text-xs text-[#827A6F]">
+                {t('wallInspector.count', { total: activeIds.length })}
+              </span>
             </>
           ) : (
             <>
-              {allDivider ? '虚拟分区线' : '墙体'}{' '}
+              {allDivider ? t('canvasStage.divider') : t('wallInspector.wall')}{' '}
               <span className="font-mono text-xs text-[#827A6F]">{wallId}</span>
             </>
           )}
         </h3>
         <span className="text-[11px] text-[#787066] truncate">
-          {rooms.map((r) => r.name).join(' / ') || (connectedEnds.length ? '已连接' : '独立墙')}
+          {rooms.map((r) => roomName(r.name)).join(' / ') ||
+            (connectedEnds.length ? t('bridgePanel.connected') : t('wallInspector.independent'))}
         </span>
       </div>
 
@@ -151,17 +161,17 @@ export function WallInspector({ wallId }: { wallId: string }) {
                 type="button"
                 className={`${button} flex-1`}
                 key={c.id}
-                title="仅解除这一端的连接，保持墙长和位置"
+                title={t('wallInspector.detachHint')}
                 onClick={() => {
                   try {
                     engine.detachWallEnd({ wallId, cornerId: c.id })
-                    showToast(`已断开 ${end} 端，可单独拖动该端点`)
+                    showToast(t('wallInspector.detached', { end }))
                   } catch (err) {
-                    showToast(err instanceof Error ? err.message : '断开墙端失败')
+                    showToast(err instanceof Error ? err.message : t('wallInspector.failed'))
                   }
                 }}
               >
-                断开 {end} 端
+                {t('wallInspector.detach', { end })}
               </button>
             )
           })}
@@ -171,8 +181,8 @@ export function WallInspector({ wallId }: { wallId: string }) {
       {(collinearIds.length > 1 || isMulti) && (
         <div className={card}>
           <div className="flex items-center justify-between">
-            <span className="font-medium">选择范围</span>
-            <span className="text-[10px] text-[#787066]">双击共线 · Shift 多选</span>
+            <span className="font-medium">{t('wallInspector.scope')}</span>
+            <span className="text-[10px] text-[#787066]">{t('wallInspector.hint')}</span>
           </div>
           {collinearIds.length > 1 ? (
             <div className="grid grid-cols-2 gap-2">
@@ -182,7 +192,7 @@ export function WallInspector({ wallId }: { wallId: string }) {
                 aria-pressed={!isMulti}
                 onClick={() => setSelectedWallIds([wallId])}
               >
-                仅当前段
+                {t('wallInspector.single')}
               </button>
               <button
                 type="button"
@@ -190,7 +200,7 @@ export function WallInspector({ wallId }: { wallId: string }) {
                 aria-pressed={isFullCollinear}
                 onClick={() => setSelectedWallIds(collinearIds)}
               >
-                整条共线墙 ({collinearIds.length} 段)
+                {t('wallInspector.whole', { total: collinearIds.length })}
               </button>
             </div>
           ) : (
@@ -199,19 +209,19 @@ export function WallInspector({ wallId }: { wallId: string }) {
               className={`${button} w-full`}
               onClick={() => setSelectedWallIds([wallId])}
             >
-              仅保留当前段（{wallId}）
+              {t('wallInspector.keep', { wallId })}
             </button>
           )}
           {isMulti && !chain && (
             <p className="text-[11px] leading-relaxed text-[#787066]">
-              已选 {activeIds.length} 段非共线墙体。相连时拖动圆点调整相接墙段，拖墙身可整组平移。
+              {t('wallInspector.group', { total: activeIds.length })}
             </p>
           )}
         </div>
       )}
 
       <div className={card}>
-        <div className="font-medium">边界类型</div>
+        <div className="font-medium">{t('wallInspector.type')}</div>
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
@@ -219,7 +229,7 @@ export function WallInspector({ wallId }: { wallId: string }) {
             aria-pressed={allSolidWall}
             onClick={() => update({ kind: 'wall' })}
           >
-            实体墙
+            {t('canvasStage.wall')}
           </button>
           <button
             type="button"
@@ -227,13 +237,12 @@ export function WallInspector({ wallId }: { wallId: string }) {
             aria-pressed={allDivider}
             onClick={() => update({ kind: 'divider' })}
           >
-            虚拟分区线
+            {t('canvasStage.divider')}
           </button>
         </div>
         {allDivider && (
           <p className="text-[11px] leading-relaxed text-[#787066]">
-            虚拟分区线用于分隔客餐厅等开放功能区，自动识别独立房间面积与地板样式，不生成 3D
-            实体墙、不计入墙面面积，也不阻挡动线通行。
+            {t('wallInspector.dividerHint')}
           </p>
         )}
       </div>
@@ -242,18 +251,18 @@ export function WallInspector({ wallId }: { wallId: string }) {
         <div className="flex items-center justify-between">
           <span className="font-medium">
             {allDivider
-              ? `分区线尺寸（${doc.meta.unit}）`
+              ? t('wallInspector.dividerSize', { unit: doc.meta.unit })
               : isMulti && chain
-                ? `共线墙尺寸（${doc.meta.unit}）`
-                : `墙体尺寸（${doc.meta.unit}）`}
+                ? t('wallInspector.chainSize', { unit: doc.meta.unit })
+                : t('wallInspector.size', { unit: doc.meta.unit })}
           </span>
           {!allDivider && (mixedThickness || mixedHeight) && (
-            <span className="text-[10px] text-[#8B6B2E]">各段不同，输入将统一</span>
+            <span className="text-[10px] text-[#8B6B2E]">{t('wallInspector.mixed')}</span>
           )}
         </div>
         {(!isMulti || chain) && (
           <LengthField
-            label="长度 A → B"
+            label={t('wallInspector.length')}
             valueCm={quantize(chain ? chain.length : length)}
             minCm={10}
             stepCm={0.1}
@@ -263,14 +272,14 @@ export function WallInspector({ wallId }: { wallId: string }) {
         {!allDivider && (
           <div className="grid grid-cols-2 gap-2">
             <LengthField
-              label="厚度"
+              label={t('wallInspector.thickness')}
               valueCm={wall.thickness}
               minCm={0.1}
               stepCm={0.1}
               onCommitCm={(thickness) => update({ thickness })}
             />
             <LengthField
-              label="高度"
+              label={t('openingInspector.height')}
               valueCm={wall.height}
               minCm={0.1}
               stepCm={0.1}
@@ -280,12 +289,12 @@ export function WallInspector({ wallId }: { wallId: string }) {
         )}
         <p className="text-[11px] leading-relaxed text-[#787066]">
           {allDivider
-            ? '点击画布长度或拖动端点即可调整分区位置，不会生成实体墙厚。'
+            ? t('wallInspector.editDivider')
             : isMulti && chain
-              ? '点击画布数字可改各段长度或共线墙总长，修改总长时固定外侧 A 点。2D/3D 拖墙身整条平移，拖 A/B 或中间圆点调整墙段，3D 全高墙可拖顶部「墙高」统一调高。'
+              ? t('wallInspector.editChain')
               : isMulti
-                ? '3D 全高墙可上下拖动顶部「墙高」手柄统一调整高度；Shift+点击可增减墙体。'
-                : '点击画布墙长可修改长度，固定 A 点。独立墙可自由拖动，连接其他墙时沿垂直于墙面的方向平移。拖 A 或 B 调整墙角（默认 0°/45°/90° 吸附，按住 Shift 自由角度）；3D 全高墙可上下拖动顶部「墙高」手柄。按 Esc 取消。'}
+                ? t('wallInspector.editGroup')
+                : t('wallInspector.edit')}
         </p>
       </div>
       {!allDivider && (
@@ -297,7 +306,7 @@ export function WallInspector({ wallId }: { wallId: string }) {
               aria-pressed={allStructural}
               onClick={() => update({ isStructural: true })}
             >
-              承重墙
+              {t('wallInspector.bearing')}
             </button>
             <button
               type="button"
@@ -305,10 +314,10 @@ export function WallInspector({ wallId }: { wallId: string }) {
               aria-pressed={allNonStructural}
               onClick={() => update({ isStructural: false })}
             >
-              非承重墙
+              {t('wallInspector.normal')}
             </button>
           </div>
-          <div className="pt-1 font-medium">墙面颜色</div>
+          <div className="pt-1 font-medium">{t('wallInspector.color')}</div>
           <WallColors
             key={colorKey}
             front={wall.frontSurface.color}
@@ -317,17 +326,22 @@ export function WallInspector({ wallId }: { wallId: string }) {
           />
           <p className="text-[11px] leading-relaxed text-[#787066]">
             {isMulti
-              ? '批量改色将按统一朝向对齐各段墙体的正背面。'
+              ? t('wallInspector.align')
               : sides
-                  .map(({ side, name }) => `${side === 'front' ? '正面' : '背面'}朝向${name}。`)
-                  .join('') || '从 A 看向 B，右手侧为正面。'}
-            在素纸原木主题的 3D 视图查看墙色。
+                  .map(({ side, name }) =>
+                    t('wallInspector.facing', {
+                      value: side === 'front' ? t('wallInspector.front') : t('wallInspector.back'),
+                      name,
+                    }),
+                  )
+                  .join('') || t('wallInspector.orientation')}
+            {t('wallInspector.theme')}
           </p>
         </div>
       )}
       {!isMulti && !allDivider && (
         <div className={card}>
-          <div className="font-medium">在这面墙上添加门窗</div>
+          <div className="font-medium">{t('wallInspector.add')}</div>
           <div className="grid grid-cols-2 gap-2">
             {AddOpeningInputSchema.shape.catalogId.options.map((catalogId) => (
               <button
@@ -337,7 +351,7 @@ export function WallInspector({ wallId }: { wallId: string }) {
                 onClick={() => setTool({ catalogId, wallId })}
               >
                 <Plus className="size-3" />
-                {getCatalogItem(catalogId)?.name}
+                {t(`catalog.${catalogId}.name`)}
               </button>
             ))}
           </div>
@@ -350,11 +364,14 @@ export function WallInspector({ wallId }: { wallId: string }) {
       >
         <Trash2 className="size-3.5" />
         {isMulti
-          ? `删除已选 ${activeIds.length} 段${allDivider ? '分区线' : '墙体'}`
+          ? t('wallInspector.deleteGroup', {
+              total: activeIds.length,
+              value: allDivider ? t('wallInspector.divider') : t('wallInspector.wall'),
+            })
           : allDivider
-            ? '删除虚拟分区线'
-            : '删除墙体'}
-        {count > 0 && `及 ${count} 个门窗`}
+            ? t('wallInspector.deleteDivider')
+            : t('wallInspector.deleteWall')}
+        {count > 0 && t('wallInspector.linked', { total: count })}
       </button>
     </section>
   )

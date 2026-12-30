@@ -1,6 +1,8 @@
 import { STARTER_TEMPLATES } from '@traceroom/core'
 import { Check, Copy, CopyPlus, Pencil, Save, Search, Trash2, Upload, X } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { projectTitle } from '../i18n/scene.js'
 import { useStudioStore } from '../store/use-studio-store.js'
 
 interface ProjectsPanelProps {
@@ -8,6 +10,7 @@ interface ProjectsPanelProps {
 }
 
 export function ProjectsPanel({ onCapturePng }: ProjectsPanelProps) {
+  const { t, i18n } = useTranslation()
   const {
     doc,
     savedProjects,
@@ -38,10 +41,14 @@ export function ProjectsPanel({ onCapturePng }: ProjectsPanelProps) {
   const [confirmDeleteProjId, setConfirmDeleteProjId] = useState<string | null>(null)
 
   const filteredProjects = useMemo(() => {
-    const q = projectQuery.trim().toLowerCase()
+    const q = projectQuery.trim().toLocaleLowerCase(i18n.language)
     if (!q) return savedProjects
-    return savedProjects.filter((p) => p.title.toLowerCase().includes(q))
-  }, [savedProjects, projectQuery])
+    return savedProjects.filter(
+      (p) =>
+        p.title.toLocaleLowerCase(i18n.language).includes(q) ||
+        projectTitle(p.title).toLocaleLowerCase(i18n.language).includes(q),
+    )
+  }, [savedProjects, projectQuery, i18n.language])
 
   const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -51,42 +58,47 @@ export function ProjectsPanel({ onCapturePng }: ProjectsPanelProps) {
       const parsed = JSON.parse(text)
       await importProjectDocument(parsed, file.name)
     } catch (err) {
-      showToast(`导入失败：${err instanceof Error ? err.message : 'JSON 格式无效'}`)
+      showToast(
+        t('projectsPanel.importFailed', {
+          error: err instanceof Error ? err.message : t('projectsPanel.invalid'),
+        }),
+      )
     } finally {
       e.target.value = ''
     }
   }
 
   const handleSaveAsSubmit = async () => {
-    const name = saveAsName.trim() || `${doc.meta.title} 副本`
+    const name =
+      saveAsName.trim() || t('projectsPanel.copyTitle', { title: projectTitle(doc.meta.title) })
     await saveProjectAsCopy(name, onCapturePng() ?? undefined)
     setSavingAs(false)
     setSaveAsName('')
   }
 
   const formatTime = (ts: number) =>
-    new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    new Date(ts).toLocaleTimeString(i18n.language, { hour: '2-digit', minute: '2-digit' })
 
   const saveStatusText = isAutoSaving
-    ? '自动保存中…'
+    ? t('projectsPanel.saving')
     : hasUnsavedChanges
       ? autoSaveEnabled
-        ? '待自动保存…'
-        : '有未保存修改'
+        ? t('projectsPanel.pending')
+        : t('projectsPanel.unsaved')
       : autosavedAt
-        ? `已自动保存 ${formatTime(autosavedAt)}`
+        ? t('projectsPanel.autosaved', { time: formatTime(autosavedAt) })
         : lastSavedAt
-          ? `已保存 ${formatTime(lastSavedAt)}`
+          ? t('projectsPanel.saved', { time: formatTime(lastSavedAt) })
           : autoSaveEnabled
-            ? '自动保存已开启'
-            : '已同步'
+            ? t('projectsPanel.enabled')
+            : t('projectsPanel.synced')
 
   return (
     <div className="space-y-4">
       {/* Section 1: Save, Auto-Save & Save-As */}
       <div className="rounded-lg border border-[#E2DACB] bg-white p-2.5 space-y-2">
         <div className="flex items-center justify-between text-[11px]">
-          <span className="font-semibold text-[#2E2B26]">当前工程</span>
+          <span className="font-semibold text-[#2E2B26]">{t('projectsPanel.currentProject')}</span>
           <span
             className={hasUnsavedChanges && !isAutoSaving ? 'text-[#9A6B16]' : 'text-[#2F6F5B]'}
           >
@@ -96,12 +108,12 @@ export function ProjectsPanel({ onCapturePng }: ProjectsPanelProps) {
 
         <label className="flex items-center justify-between gap-2 rounded-md bg-[#F7F4ED] px-2 py-1.5 text-[11px] text-[#4C4740] cursor-pointer">
           <div>
-            <div className="font-medium text-[#2A2723]">自动保存</div>
-            <div className="text-[10px] text-[#7D756A]">修改后自动存入本地方案库，刷新自动恢复</div>
+            <div className="font-medium text-[#2A2723]">{t('projectsPanel.auto')}</div>
+            <div className="text-[10px] text-[#7D756A]">{t('projectsPanel.hint')}</div>
           </div>
           <input
             type="checkbox"
-            aria-label="开启自动保存"
+            aria-label={t('projectsPanel.enable')}
             checked={autoSaveEnabled}
             onChange={(e) => setAutoSaveEnabled(e.target.checked)}
             className="h-3.5 w-3.5 accent-[#3D7A68] cursor-pointer shrink-0"
@@ -115,18 +127,18 @@ export function ProjectsPanel({ onCapturePng }: ProjectsPanelProps) {
             className="flex items-center justify-center gap-1 rounded-md border border-[#3D7A68] bg-[#3D7A68] px-2 py-1.5 text-[11px] font-medium text-white hover:bg-[#326757]"
           >
             <Save className="h-3 w-3" />
-            保存当前
+            {t('projectsPanel.save')}
           </button>
           <button
             type="button"
             onClick={() => {
-              setSaveAsName(`${doc.meta.title} 副本`)
+              setSaveAsName(t('projectsPanel.copyTitle', { title: projectTitle(doc.meta.title) }))
               setSavingAs((v) => !v)
             }}
             className="flex items-center justify-center gap-1 rounded-md border border-[#D8D0C0] bg-[#FAF8F3] px-2 py-1.5 text-[11px] font-medium text-[#4C4740] hover:bg-[#EFEAE0]"
           >
             <CopyPlus className="h-3 w-3" />
-            另存为副本
+            {t('projectsPanel.copy')}
           </button>
         </div>
 
@@ -134,20 +146,20 @@ export function ProjectsPanel({ onCapturePng }: ProjectsPanelProps) {
           <div className="pt-1 flex items-center gap-1">
             <input
               type="text"
-              aria-label="另存为方案名称"
+              aria-label={t('projectsPanel.name')}
               value={saveAsName}
               onChange={(e) => setSaveAsName(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') void handleSaveAsSubmit()
                 else if (e.key === 'Escape') setSavingAs(false)
               }}
-              placeholder="输入新方案名称..."
+              placeholder={t('projectsPanel.placeholder')}
               className="flex-1 min-w-0 rounded border border-[#3D7A68] bg-white px-2 py-1 text-xs focus:outline-none"
             />
             <button
               type="button"
               onClick={() => void handleSaveAsSubmit()}
-              aria-label="确认另存为"
+              aria-label={t('projectsPanel.confirm')}
               className="rounded bg-[#3D7A68] p-1 text-white hover:bg-[#326757]"
             >
               <Check className="h-3.5 w-3.5" />
@@ -155,7 +167,7 @@ export function ProjectsPanel({ onCapturePng }: ProjectsPanelProps) {
             <button
               type="button"
               onClick={() => setSavingAs(false)}
-              aria-label="取消另存为"
+              aria-label={t('projectsPanel.cancelCopy')}
               className="rounded border border-[#D8D0C0] p-1 text-[#6D665C] hover:bg-[#F4EFE6]"
             >
               <X className="h-3.5 w-3.5" />
@@ -167,7 +179,7 @@ export function ProjectsPanel({ onCapturePng }: ProjectsPanelProps) {
       {/* Section 2: Starter Templates & JSON Import */}
       <div className="space-y-2 border-t border-[#E6DFD1] pt-3">
         <div className="text-[11px] font-medium text-[#7B746A]">
-          内置起稿模板 ({STARTER_TEMPLATES.length})
+          {t('projectsPanel.templates', { total: STARTER_TEMPLATES.length })}
         </div>
         <div className="grid grid-cols-2 gap-2">
           {STARTER_TEMPLATES.map((tpl) => (
@@ -177,8 +189,12 @@ export function ProjectsPanel({ onCapturePng }: ProjectsPanelProps) {
               onClick={() => loadTemplate(tpl.id)}
               className="rounded-lg border border-[#DDD5C5] bg-white p-2 text-left text-xs hover:border-[#3D7A68]"
             >
-              <div className="font-medium text-[#2A2723] truncate">{tpl.name}</div>
-              <div className="text-[10px] text-[#867E72] mt-0.5 truncate">{tpl.subtitle}</div>
+              <div className="font-medium text-[#2A2723] truncate">
+                {t(`template.${tpl.id}.name`)}
+              </div>
+              <div className="text-[10px] text-[#867E72] mt-0.5 truncate">
+                {t(`template.${tpl.id}.subtitle`)}
+              </div>
             </button>
           ))}
         </div>
@@ -197,7 +213,7 @@ export function ProjectsPanel({ onCapturePng }: ProjectsPanelProps) {
             className="w-full flex items-center justify-center gap-1.5 rounded-md border border-dashed border-[#BEB5A4] bg-white/70 py-2 text-xs text-[#544E46] hover:border-[#3D7A68] hover:text-[#2B6251]"
           >
             <Upload className="h-3.5 w-3.5" />
-            导入 .traceroom.json 为新方案
+            {t('projectsPanel.import')}
           </button>
         </div>
       </div>
@@ -205,7 +221,7 @@ export function ProjectsPanel({ onCapturePng }: ProjectsPanelProps) {
       {/* Section 3: Local IndexedDB Saved Projects */}
       <div className="space-y-2 border-t border-[#E6DFD1] pt-3">
         <div className="text-[11px] font-medium text-[#7B746A]">
-          本地已保存方案 ({savedProjects.length})
+          {t('projectsPanel.local', { total: savedProjects.length })}
         </div>
 
         {savedProjects.length > 0 && (
@@ -215,18 +231,16 @@ export function ProjectsPanel({ onCapturePng }: ProjectsPanelProps) {
               type="text"
               value={projectQuery}
               onChange={(e) => setProjectQuery(e.target.value)}
-              placeholder="搜索已保存方案..."
+              placeholder={t('projectsPanel.search')}
               className="w-full rounded border border-[#DDD5C5] bg-white pl-7 pr-2 py-1 text-[11px] focus:border-[#3D7A68] focus:outline-none"
             />
           </div>
         )}
 
         {savedProjects.length === 0 ? (
-          <p className="text-xs text-[#91897D]">
-            开启自动保存后编辑方案，或点击顶部「保存」/ `Ctrl+S` 即可将方案离线存入本地。
-          </p>
+          <p className="text-xs text-[#91897D]">{t('projectsPanel.empty')}</p>
         ) : filteredProjects.length === 0 ? (
-          <p className="text-xs text-[#91897D]">没有匹配「{projectQuery}」的本地方案。</p>
+          <p className="text-xs text-[#91897D]">{t('projectsPanel.noResults', { projectQuery })}</p>
         ) : (
           filteredProjects.map((proj) => {
             const isCurrent = proj.id === doc.meta.id
@@ -250,7 +264,7 @@ export function ProjectsPanel({ onCapturePng }: ProjectsPanelProps) {
                   >
                     <img
                       src={proj.thumbnailDataUrl}
-                      alt={proj.title}
+                      alt={projectTitle(proj.title)}
                       className="h-24 w-full object-cover"
                     />
                   </button>
@@ -260,7 +274,7 @@ export function ProjectsPanel({ onCapturePng }: ProjectsPanelProps) {
                     <div className="flex items-center gap-1">
                       <input
                         type="text"
-                        aria-label="重命名本地方案"
+                        aria-label={t('projectsPanel.renameLabel')}
                         value={renamingProjName}
                         onChange={(e) => setRenamingProjName(e.target.value)}
                         onKeyDown={(e) => {
@@ -275,7 +289,7 @@ export function ProjectsPanel({ onCapturePng }: ProjectsPanelProps) {
                       />
                       <button
                         type="button"
-                        aria-label="确认重命名方案"
+                        aria-label={t('projectsPanel.confirmRename')}
                         onClick={() => {
                           void renameSavedProject(proj.id, renamingProjName)
                           setRenamingProjId(null)
@@ -294,20 +308,21 @@ export function ProjectsPanel({ onCapturePng }: ProjectsPanelProps) {
                       >
                         <div className="flex items-center gap-1.5">
                           <span className="text-xs font-medium text-[#2A2723] truncate">
-                            {proj.title}
+                            {projectTitle(proj.title)}
                           </span>
                           {isCurrent && (
                             <span className="shrink-0 rounded bg-[#EDF6F2] px-1 text-[9px] font-medium text-[#2B6251]">
-                              当前
+                              {t('projectsPanel.current')}
                             </span>
                           )}
                         </div>
                         <div className="text-[10px] text-[#7D756A] mt-0.5">
                           {proj.areaSqm !== undefined ? `${proj.areaSqm}㎡ · ` : ''}
-                          {roomCount} 房间 · {itemCount} 家具
+                          {roomCount} {t('projectsPanel.rooms')} {itemCount}{' '}
+                          {t('projectsPanel.items')}
                         </div>
                         <div className="text-[10px] text-[#9A9286]">
-                          {new Date(proj.updatedAt).toLocaleString()}
+                          {new Date(proj.updatedAt).toLocaleString(i18n.language)}
                         </div>
                       </button>
 
@@ -316,8 +331,10 @@ export function ProjectsPanel({ onCapturePng }: ProjectsPanelProps) {
                           type="button"
                           onClick={() => void duplicateSavedProject(proj.id)}
                           className="p-1 text-[#999084] hover:text-[#2B6251]"
-                          title="复制方案"
-                          aria-label={`复制方案 ${proj.title}`}
+                          title={t('projectsPanel.duplicate')}
+                          aria-label={t('projectsPanel.duplicateNamed', {
+                            title: projectTitle(proj.title),
+                          })}
                         >
                           <Copy className="h-3.5 w-3.5" />
                         </button>
@@ -329,8 +346,10 @@ export function ProjectsPanel({ onCapturePng }: ProjectsPanelProps) {
                             setConfirmDeleteProjId(null)
                           }}
                           className="p-1 text-[#999084] hover:text-[#2A2723]"
-                          title="重命名方案"
-                          aria-label={`重命名方案 ${proj.title}`}
+                          title={t('projectsPanel.rename')}
+                          aria-label={t('projectsPanel.renameNamed', {
+                            title: projectTitle(proj.title),
+                          })}
                         >
                           <Pencil className="h-3.5 w-3.5" />
                         </button>
@@ -340,8 +359,10 @@ export function ProjectsPanel({ onCapturePng }: ProjectsPanelProps) {
                             setConfirmDeleteProjId(isConfirmingDelete ? null : proj.id)
                           }
                           className="p-1 text-[#999084] hover:text-[#B53D3D]"
-                          title="删除方案"
-                          aria-label={`删除方案 ${proj.title}`}
+                          title={t('projectsPanel.delete')}
+                          aria-label={t('projectsPanel.deleteNamed', {
+                            title: projectTitle(proj.title),
+                          })}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -351,14 +372,14 @@ export function ProjectsPanel({ onCapturePng }: ProjectsPanelProps) {
 
                   {isConfirmingDelete && (
                     <div className="flex items-center justify-between gap-2 rounded bg-[#FDF2F2] border border-[#E6B8B8] px-2 py-1 text-[11px] text-[#8E2B2B]">
-                      <span>确认永久删除此方案？</span>
+                      <span>{t('projectsPanel.deletePrompt')}</span>
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteProjId(null)}
                           className="rounded border border-[#D8D0C0] bg-white px-1.5 py-0.5 text-[10px] text-[#524C44]"
                         >
-                          取消
+                          {t('projectsPanel.cancel')}
                         </button>
                         <button
                           type="button"
@@ -368,7 +389,7 @@ export function ProjectsPanel({ onCapturePng }: ProjectsPanelProps) {
                           }}
                           className="rounded bg-[#B53D3D] px-1.5 py-0.5 text-[10px] font-medium text-white"
                         >
-                          确认删除
+                          {t('projectsPanel.confirmDelete')}
                         </button>
                       </div>
                     </div>

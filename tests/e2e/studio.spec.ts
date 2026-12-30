@@ -43,29 +43,32 @@ test('常用桌面宽度下顶部工具栏保持一行，切换正交轴测不�
   await page.getByRole('button', { name: '轴测', exact: true }).click()
   await expect(page.getByRole('button', { name: '正交轴测', exact: true })).toBeVisible()
   const toolbar = page.locator('header')
-  for (const width of [1280, 1366, 1440, 1580]) {
-    await page.setViewportSize({ width, height: 950 })
-    await renderFrame(page)
-    const layout = await toolbar.evaluate((header) => {
-      const bounds = header.getBoundingClientRect()
-      const controls = [...header.querySelectorAll('button, input, select')].map((el) =>
-        el.getBoundingClientRect(),
-      )
-      return {
-        height: bounds.height,
-        fits:
-          header.scrollWidth <= header.clientWidth &&
-          controls.every(
-            (r, i) =>
-              r.width > 0 &&
-              r.top >= bounds.top &&
-              r.bottom <= bounds.bottom &&
-              r.height <= 36 &&
-              (i === 0 || r.left >= (controls[i - 1]?.right ?? 0)),
-          ),
-      }
-    })
-    expect(layout, `toolbar at ${width}px`).toEqual({ height: 48, fits: true })
+  for (const language of ['zh', 'en']) {
+    if (language === 'en') await page.getByLabel('语言').selectOption('en')
+    for (const width of [1280, 1366, 1440, 1580]) {
+      await page.setViewportSize({ width, height: 950 })
+      await renderFrame(page)
+      const layout = await toolbar.evaluate((header) => {
+        const bounds = header.getBoundingClientRect()
+        const controls = [...header.querySelectorAll('button, input, select')].map((el) =>
+          el.getBoundingClientRect(),
+        )
+        return {
+          height: bounds.height,
+          fits:
+            header.scrollWidth <= header.clientWidth &&
+            controls.every(
+              (r, i) =>
+                r.width > 0 &&
+                r.top >= bounds.top &&
+                r.bottom <= bounds.bottom &&
+                r.height <= 36 &&
+                (i === 0 || r.left >= (controls[i - 1]?.right ?? 0)),
+            ),
+        }
+      })
+      expect(layout, `${language} toolbar at ${width}px`).toEqual({ height: 48, fits: true })
+    }
   }
 })
 

@@ -1,16 +1,18 @@
 import { Check, Copy } from 'lucide-react'
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useStudioStore } from '../store/use-studio-store.js'
 import { RemotePairingPanel } from './RemotePairingPanel.js'
 
 export function BridgePanel() {
+  const { t } = useTranslation()
   const idle = useStudioStore((s) => s.remote.status === 'idle')
   return (
     <div className="space-y-3">
       <RemotePairingPanel />
       {idle && (
         <details className="text-xs text-[#655F54]">
-          <summary className="cursor-pointer py-2">本地桥接（开发者）</summary>
+          <summary className="cursor-pointer py-2">{t('bridgePanel.local')}</summary>
           <LocalBridgePanel />
         </details>
       )}
@@ -19,6 +21,7 @@ export function BridgePanel() {
 }
 
 function LocalBridgePanel() {
+  const { t } = useTranslation()
   const { bridgeUrl, bridgeStatus, bridgeError, setBridgeUrl, connectBridge, disconnectBridge } =
     useStudioStore()
   const [copiedMcp, setCopiedMcp] = useState(false)
@@ -39,7 +42,7 @@ function LocalBridgePanel() {
     <div className="space-y-3">
       <div className="rounded-lg border border-[#E2DACB] bg-white p-3 space-y-2.5">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold text-[#2A2723]">本地 MCP 实时画布桥接</span>
+          <span className="text-xs font-semibold text-[#2A2723]">{t('bridgePanel.title')}</span>
           <span
             className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
               bridgeStatus === 'connected'
@@ -50,19 +53,19 @@ function LocalBridgePanel() {
             }`}
           >
             {bridgeStatus === 'connected'
-              ? '已连接'
+              ? t('bridgePanel.connected')
               : bridgeStatus === 'connecting'
-                ? '连接中...'
+                ? t('bridgePanel.connecting')
                 : bridgeStatus === 'error'
-                  ? '连接失败'
-                  : '未连接'}
+                  ? t('bridgePanel.failed')
+                  : t('bridgePanel.offline')}
           </span>
         </div>
 
         <p className="text-[11px] text-[#7D756A] leading-relaxed">
-          在终端运行 <code className="rounded bg-[#F2EDE3] px-1">pnpm dev:mcp</code>{' '}
-          后，将控制台打印的带 <code className="rounded bg-[#F2EDE3] px-1">token</code>{' '}
-          地址粘贴到下方，即可实时观看外部 Agent 在当前白描画布上自动装修。
+          {t('bridgePanel.run')} <code className="rounded bg-[#F2EDE3] px-1">pnpm dev:mcp</code>{' '}
+          {t('bridgePanel.paste')} <code className="rounded bg-[#F2EDE3] px-1">token</code>{' '}
+          {t('bridgePanel.instructions')}
         </p>
 
         <input
@@ -81,7 +84,7 @@ function LocalBridgePanel() {
             onClick={disconnectBridge}
             className="w-full rounded-md border border-[#E0BABA] bg-[#FDF2F2] py-1.5 text-xs font-medium text-[#A83838]"
           >
-            断开桥接
+            {t('bridgePanel.disconnect')}
           </button>
         ) : (
           <button
@@ -89,14 +92,14 @@ function LocalBridgePanel() {
             onClick={() => connectBridge()}
             className="w-full rounded-md bg-[#3D7A68] py-1.5 text-xs font-medium text-white hover:bg-[#326757]"
           >
-            连接本地 MCP Bridge
+            {t('bridgePanel.connect')}
           </button>
         )}
       </div>
 
       <div className="rounded-lg border border-[#E2DACB] bg-white p-3 space-y-2">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-medium text-[#2A2723]">外部客户端配置示例</span>
+          <span className="text-xs font-medium text-[#2A2723]">{t('bridgePanel.example')}</span>
           <button
             type="button"
             onClick={() => {
@@ -107,15 +110,17 @@ function LocalBridgePanel() {
             className="flex items-center gap-1 text-[11px] text-[#3D7A68]"
           >
             {copiedMcp ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-            {copiedMcp ? '已复制' : '复制'}
+            {copiedMcp ? t('bridgePanel.copied') : t('bridgePanel.copy')}
           </button>
         </div>
         <pre className="overflow-x-auto rounded bg-[#F5F1E9] p-2 font-mono text-[10px] text-[#454038] leading-relaxed">
           {mcpSnippet}
         </pre>
         <p className="text-[10px] text-[#837B70] leading-relaxed">
-          先在仓库根目录执行 <code className="rounded bg-[#F2EDE3] px-1">pnpm build</code>，再将{' '}
-          <code className="rounded bg-[#F2EDE3] px-1">/path/to/TraceRoom</code> 替换为本机仓库路径。
+          {t('bridgePanel.build')} <code className="rounded bg-[#F2EDE3] px-1">pnpm build</code>
+          {t('bridgePanel.replace')}{' '}
+          <code className="rounded bg-[#F2EDE3] px-1">/path/to/TraceRoom</code>{' '}
+          {t('bridgePanel.path')}
         </p>
       </div>
     </div>

@@ -21,6 +21,8 @@ import {
   ThemeIdSchema,
   UpdateRoomStyleInputSchema,
 } from '@traceroom/schema'
+import { i18n } from '../i18n/index.js'
+import { itemName } from '../i18n/scene.js'
 
 import { type AiDraft, startAiDraft } from './ai-draft.js'
 
@@ -497,7 +499,10 @@ function executeLocalTool(
         const digest = engine.getDigest(typeof args.roomId === 'string' ? args.roomId : undefined)
         return {
           output: digest,
-          summary: `读取 ${digest.rooms.length} 个房间、${digest.items.length} 件家具语义`,
+          summary: i18n.t('aiClient.read', {
+            total: digest.rooms.length,
+            total2: digest.items.length,
+          }),
         }
       }
       case 'list_catalog': {
@@ -515,80 +520,86 @@ function executeLocalTool(
           ...(typeof args.maxDepth === 'number' ? { maxDepth: args.maxDepth } : {}),
         }).map((d) => ({
           id: d.id,
-          name: d.name,
+          name: i18n.t(`catalog.${d.id}.name`),
           category: d.category,
           placementType: d.placementType,
           defaultDimensions: d.defaultDimensions,
-          aiHint: d.aiHint,
+          aiHint: i18n.t(`catalog.${d.id}.hint`),
         }))
-        return { output: items, summary: `返回 ${items.length} 个素材原型` }
+        return { output: items, summary: i18n.t('aiClient.catalog', { total: items.length }) }
       }
       case 'get_bom_summary': {
         const bom = engine.getBom()
         return {
           output: bom,
-          summary: `核算套内 ${bom.totalFloorAreaSqm}㎡、墙面净面积 ${bom.totalNetWallAreaSqm}㎡`,
+          summary: i18n.t('aiClient.areas', {
+            totalFloorAreaSqm: bom.totalFloorAreaSqm,
+            totalNetWallAreaSqm: bom.totalNetWallAreaSqm,
+          }),
         }
       }
       case 'place_against_wall': {
         const item = engine.placeAgainstWall(PlaceAgainstWallInputSchema.parse(args))
         return {
           output: { item, issues: engine.validate(item.roomId) },
-          summary: `靠墙放置 ${item.name} (${item.id})`,
+          summary: i18n.t('aiClient.wall', { name: itemName(item), id: item.id }),
         }
       }
       case 'place_relative_to': {
         const item = engine.placeRelativeTo(PlaceRelativeToInputSchema.parse(args))
         return {
           output: { item, issues: engine.validate(item.roomId) },
-          summary: `相对摆放 ${item.name} (${item.id})`,
+          summary: i18n.t('aiClient.relative', { name: itemName(item), id: item.id }),
         }
       }
       case 'place_at_position': {
         const item = engine.placeAtPosition(PlaceAtPositionInputSchema.parse(args))
         return {
           output: { item, issues: engine.validate(item.roomId) },
-          summary: `定点摆放 ${item.name} (${item.id})`,
+          summary: i18n.t('aiClient.placed', { name: itemName(item), id: item.id }),
         }
       }
       case 'modify_item': {
         const item = engine.modifyItem(ModifyItemInputSchema.parse(args))
         return {
           output: { item, issues: engine.validate(item.roomId) },
-          summary: `调整 ${item.name} (${item.id})`,
+          summary: i18n.t('aiClient.modified', { name: itemName(item), id: item.id }),
         }
       }
       case 'remove_item': {
         if (typeof args.itemId !== 'string' || !engine.removeItem(args.itemId))
-          throw new Error('未找到目标物品')
-        return { output: { removed: true }, summary: `已删除 ${args.itemId}` }
+          throw new Error(i18n.t('aiClient.missingItem'))
+        return {
+          output: { removed: true },
+          summary: i18n.t('aiClient.deleted', { itemId: args.itemId }),
+        }
       }
       case 'update_room_style': {
         const ok = engine.updateRoomStyle(UpdateRoomStyleInputSchema.parse(args))
-        if (!ok) throw new Error('未找到房间')
-        return { output: { ok }, summary: '已更新房间样式' }
+        if (!ok) throw new Error(i18n.t('aiClient.missingRoom'))
+        return { output: { ok }, summary: i18n.t('aiClient.updated') }
       }
       case 'apply_theme': {
         const theme = ThemeIdSchema.parse(args.theme)
         engine.setTheme(theme)
-        return { output: { theme }, summary: `已切换主题 ${theme}` }
+        return { output: { theme }, summary: i18n.t('aiClient.theme', { theme }) }
       }
       case 'set_unit': {
         const { unit } = SetUnitInputSchema.parse(args)
         engine.setUnit(unit)
-        return { output: { unit }, summary: `已切换单位制 ${unit}` }
+        return { output: { unit }, summary: i18n.t('aiClient.unit', { unit }) }
       }
       case 'set_sketchy_mode': {
         const { enabled } = SetSketchyModeInputSchema.parse(args)
         engine.setSketchyMode(enabled)
         return {
           output: { sketchyMode: enabled },
-          summary: enabled ? '已开启手绘笔触模式' : '已关闭手绘笔触模式',
+          summary: enabled ? i18n.t('aiClient.enabled') : i18n.t('aiClient.disabled'),
         }
       }
       case 'create_rect_room': {
         const res = engine.createRectRoom(CreateRectRoomInputSchema.parse(args))
-        return { output: res, summary: `已创建房间 ${res.roomId}` }
+        return { output: res, summary: i18n.t('aiClient.room', { roomId: res.roomId }) }
       }
       case 'add_wall': {
         const input = AddWallInputSchema.parse(args)
@@ -601,8 +612,8 @@ function executeLocalTool(
           output: { ...res, digest: engine.getDigest() },
           summary:
             input.kind === 'divider'
-              ? `已绘制虚拟分区线 ${res.wallId}`
-              : `已绘制墙体 ${res.wallId}`,
+              ? i18n.t('aiClient.divider', { wallId: res.wallId })
+              : i18n.t('aiClient.draw', { wallId: res.wallId }),
         }
       }
       case 'modify_wall': {
@@ -610,58 +621,58 @@ function executeLocalTool(
         engine.modifyWall(input)
         return {
           output: { wallId: input.wallId, digest: engine.getDigest() },
-          summary: `已编辑墙体 ${input.wallId}`,
+          summary: i18n.t('aiClient.edited', { wallId: input.wallId }),
         }
       }
       case 'remove_wall': {
         const { wallId } = RemoveWallInputSchema.parse(args)
         const removed = engine.removeWall(wallId)
-        if (!removed) throw new Error(`未找到墙体 ${wallId}`)
+        if (!removed) throw new Error(i18n.t('aiClient.noWall', { wallId }))
         return {
           output: { removed, digest: engine.getDigest() },
-          summary: `已删除墙体 ${wallId}`,
+          summary: i18n.t('aiClient.removed', { wallId }),
         }
       }
       case 'add_opening': {
         const op = engine.addOpening(AddOpeningInputSchema.parse(args))
         return {
           output: { opening: op, issues: engine.validate() },
-          summary: `已开设门窗 ${op.id}`,
+          summary: i18n.t('aiClient.opening', { id: op.id }),
         }
       }
       case 'modify_opening': {
         const op = engine.modifyOpening(ModifyOpeningInputSchema.parse(args))
         return {
           output: { opening: op, issues: engine.validate() },
-          summary: `已调整门窗 ${op.id}`,
+          summary: i18n.t('aiClient.changed', { id: op.id }),
         }
       }
       case 'remove_opening': {
         const { openingId } = RemoveOpeningInputSchema.parse(args)
         const removed = engine.removeOpening(openingId)
-        if (!removed) throw new Error(`未找到门窗 ${openingId}`)
+        if (!removed) throw new Error(i18n.t('aiClient.missing', { openingId }))
         return {
           output: { removed, issues: engine.validate() },
-          summary: `已移除门窗 ${openingId}`,
+          summary: i18n.t('aiClient.removeOpening', { openingId }),
         }
       }
       case 'validate_layout': {
         const issues = engine.validate(typeof args.roomId === 'string' ? args.roomId : undefined)
         return {
           output: { issueCount: issues.length, issues },
-          summary: `体检完成：${issues.length} 条提示`,
+          summary: i18n.t('aiClient.checked', { total: issues.length }),
         }
       }
       default:
         return {
           output: { error: `Unknown tool: ${name}` },
-          summary: `未知工具 ${name}`,
+          summary: i18n.t('aiClient.unknown', { name }),
           isError: true,
         }
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    return { output: { error: msg }, summary: `失败：${msg}`, isError: true }
+    return { output: { error: msg }, summary: i18n.t('aiClient.failure', { msg }), isError: true }
   }
 }
 
@@ -680,8 +691,7 @@ export async function runBuiltInAiPrompt(
   const messages: Array<Record<string, unknown>> = [
     {
       role: 'system',
-      content:
-        '你是 TraceRoom（描间）内置室内空间规划助手。请先调用 get_scene_digest 了解当前房间与可用空白墙段，优先使用 place_against_wall 和 place_relative_to 等语义指令摆放家具，完成后务必调用 validate_layout 确认无碰撞和堵门；若有冲突请自行调整。回复简洁友好，使用中文。',
+      content: i18n.t('aiClient.system'),
     },
     { role: 'user', content: userPrompt },
   ]
@@ -708,7 +718,9 @@ export async function runBuiltInAiPrompt(
 
     if (!resp.ok) {
       const text = await resp.text()
-      throw new Error(`API 请求失败 (${resp.status}): ${text.slice(0, 200)}`)
+      throw new Error(
+        i18n.t('aiClient.apiError', { status: resp.status, value: text.slice(0, 200) }),
+      )
     }
 
     const data = (await resp.json()) as {
@@ -725,21 +737,21 @@ export async function runBuiltInAiPrompt(
     }
     const choice = data.choices?.[0]
     const msg = choice?.message
-    if (!msg) throw new Error('模型返回为空')
+    if (!msg) throw new Error(i18n.t('aiClient.empty'))
     signal?.throwIfAborted()
     const toolCalls = msg.tool_calls ?? []
-    if (!Array.isArray(toolCalls)) throw new Error('模型工具调用格式错误')
+    if (!Array.isArray(toolCalls)) throw new Error(i18n.t('aiClient.invalid'))
     const reason = choice?.finish_reason
     if (reason && reason !== 'stop' && !(reason === 'tool_calls' && toolCalls.length > 0)) {
-      throw new Error(`模型未正常完成规划（${reason}），未应用任何修改`)
+      throw new Error(i18n.t('aiClient.unfinished', { reason }))
     }
     if (toolCalls.length === 0) {
       if (failures.size) {
         const errors = new Set([...failures.values()].map((failure) => failure.message))
-        throw new Error(`仍有工具调用失败，未应用任何修改。${[...errors].join('；')}`)
+        throw new Error(i18n.t('aiClient.toolFailure', { value: [...errors].join('；') }))
       }
       if (typeof msg.content !== 'string' || !msg.content.trim())
-        throw new Error('模型未返回规划结果')
+        throw new Error(i18n.t('aiClient.noResult'))
       return { reply: msg.content, logs, draft: finish() }
     }
 
@@ -751,10 +763,10 @@ export async function runBuiltInAiPrompt(
         typeof tc.function.name !== 'string' ||
         typeof tc.function.arguments !== 'string'
       )
-        throw new Error('模型工具调用格式错误')
+        throw new Error(i18n.t('aiClient.invalid'))
       const parsedArgs: Record<string, unknown> = JSON.parse(tc.function.arguments)
       if (!parsedArgs || typeof parsedArgs !== 'object' || Array.isArray(parsedArgs)) {
-        throw new Error('工具参数必须为对象')
+        throw new Error(i18n.t('aiClient.arguments'))
       }
       const exec = executeLocalTool(draftEngine, tc.function.name, parsedArgs)
       const keys = editKeys(tc.function.name, parsedArgs)
@@ -779,7 +791,5 @@ export async function runBuiltInAiPrompt(
   }
 
   const lastFailure = [...failures.values()].at(-1)?.message
-  throw new Error(
-    `已达到 6 轮规划上限，模型尚未完成，未应用任何修改${lastFailure ? `。${lastFailure}` : ''}`,
-  )
+  throw new Error(i18n.t('aiClient.limit', { value: lastFailure ? `。${lastFailure}` : '' }))
 }

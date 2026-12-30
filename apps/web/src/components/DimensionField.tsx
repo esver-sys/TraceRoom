@@ -1,4 +1,5 @@
 import { cmToUnit, getUnitStep, unitToCm } from '@traceroom/core'
+import { useTranslation } from 'react-i18next'
 import { useStudioStore } from '../store/use-studio-store.js'
 
 interface DimensionFieldProps {
@@ -23,14 +24,15 @@ export function DimensionField({
   disabled = false,
   onCommit,
 }: DimensionFieldProps) {
+  const { t } = useTranslation()
   const showToast = useStudioStore((s) => s.showToast)
   const rangeMessage = () => {
     if (min !== undefined && max !== undefined) {
-      return `${label}需在 ${min}–${max} 之间，步长 ${step} ${unit}`
+      return t('dimensionField.range', { label, min, max, step, unit })
     }
-    if (min !== undefined) return `${label}需不小于 ${min}，步长 ${step} ${unit}`
-    if (max !== undefined) return `${label}需不大于 ${max}，步长 ${step} ${unit}`
-    return `请输入有效的${label}，步长 ${step} ${unit}`
+    if (min !== undefined) return t('dimensionField.min', { label, min, step, unit })
+    if (max !== undefined) return t('dimensionField.max', { label, max, step, unit })
+    return t('dimensionField.invalid', { label, step, unit })
   }
   return (
     <label className="block space-y-1 text-[11px] text-[#686056]">
