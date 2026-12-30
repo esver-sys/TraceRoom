@@ -12,6 +12,7 @@ import {
   FileSpreadsheet,
   History,
   Image as ImageIcon,
+  Languages,
   Layers,
   Printer,
   Redo2,
@@ -23,6 +24,9 @@ import {
   Undo2,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { changeLanguage, languages } from '../i18n/index.js'
+import { domainMessage, projectTitle } from '../i18n/scene.js'
 import { useStudioStore } from '../store/use-studio-store.js'
 
 interface TopToolbarProps {
@@ -31,6 +35,7 @@ interface TopToolbarProps {
 }
 
 export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
+  const { t, i18n } = useTranslation()
   const {
     engine,
     doc,
@@ -100,7 +105,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
     a.href = dataUrl
     a.download = `${doc.meta.title || 'traceroom'}.png`
     a.click()
-    showToast('已导出 3D 白描 PNG 图片')
+    showToast(t('topToolbar.pngDone'))
   }
 
   const handleExportSvg = () => {
@@ -109,7 +114,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
       engine.toSvg({ preset: 'blueprint' }),
       'image/svg+xml;charset=utf-8',
     )
-    showToast('已导出 2D 建筑白描蓝图 SVG 矢量图')
+    showToast(t('topToolbar.svgDone'))
   }
 
   const handleExportBomCsv = () => {
@@ -118,7 +123,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
       engine.toBomCsv(),
       'text/csv;charset=utf-8',
     )
-    showToast('已导出 Excel 兼容 BOM 算量清单 (CSV)')
+    showToast(t('topToolbar.bomDone'))
   }
 
   const handleExportJson = () => {
@@ -127,9 +132,10 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
       JSON.stringify(doc, null, 2),
       'application/json;charset=utf-8',
     )
-    showToast('已导出 Scene DSL 工程文件')
+    showToast(t('topToolbar.jsonDone'))
   }
 
+  const displayTitle = projectTitle(doc.meta.title)
   const handleSave = async () => {
     const thumb = onCapturePng() ?? undefined
     await saveCurrentProject(thumb)
@@ -141,16 +147,16 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
       <div className="flex items-center gap-2.5 min-w-0 max-[1250px]:flex-1">
         <div className="flex shrink-0 items-center gap-1.5 font-semibold tracking-tight text-[#2A2723]">
           <img src="/traceroom.svg" alt="" width="24" height="24" />
-          <span className="text-sm max-[1400px]:sr-only">TraceRoom</span>
+          <span className="text-sm max-[1600px]:sr-only">TraceRoom</span>
         </div>
-        <span className="text-[#C8BFA8] max-[1400px]:hidden">/</span>
+        <span className="text-[#C8BFA8] max-[1600px]:hidden">/</span>
         <input
-          key={doc.meta.title}
+          key={displayTitle}
           type="text"
-          defaultValue={doc.meta.title}
+          defaultValue={displayTitle}
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
-              e.currentTarget.value = doc.meta.title
+              e.currentTarget.value = displayTitle
               e.currentTarget.blur()
             } else if (e.key === 'Enter') {
               e.currentTarget.blur()
@@ -159,15 +165,15 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
           onBlur={(e) => {
             const trimmed = e.currentTarget.value.trim()
             if (!trimmed) {
-              e.currentTarget.value = doc.meta.title
+              e.currentTarget.value = displayTitle
               return
             }
-            if (trimmed !== doc.meta.title) {
+            if (trimmed !== displayTitle) {
               engine.setTitle(trimmed)
             }
           }}
           className="w-40 min-w-0 truncate rounded px-1.5 py-0.5 text-xs font-medium text-[#3A352E] bg-transparent hover:bg-[#EFEAE0] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#3D7A68]"
-          aria-label="项目名称"
+          aria-label={t('topToolbar.project')}
         />
       </div>
 
@@ -184,8 +190,8 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
                 : 'text-[#6D665C] hover:text-[#2A2723]'
             }`}
           >
-            <Square className="h-3.5 w-3.5 max-[1400px]:hidden" />
-            2D 平面
+            <Square className="h-3.5 w-3.5 max-[1600px]:hidden" />
+            {t('topToolbar.plan')}
           </button>
           <button
             type="button"
@@ -196,8 +202,8 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
                 : 'text-[#6D665C] hover:text-[#2A2723]'
             }`}
           >
-            <Box className="h-3.5 w-3.5 max-[1400px]:hidden" />
-            3D 视图
+            <Box className="h-3.5 w-3.5 max-[1600px]:hidden" />
+            {t('topToolbar.view')}
           </button>
         </div>
 
@@ -211,8 +217,8 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
             }
             title={
               projectionMode === 'isometric'
-                ? '当前：2.5D 正交轴测（无透视畸变），点击切回 3D 透视'
-                : '当前：3D 透视，点击切换为 2.5D 正交轴测投影'
+                ? t('topToolbar.isometricHint')
+                : t('topToolbar.perspectiveHint')
             }
             className={`flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition ${
               projectionMode === 'isometric'
@@ -221,7 +227,9 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
             }`}
           >
             <Boxes className="h-3.5 w-3.5" />
-            <span>{projectionMode === 'isometric' ? '正交轴测' : '轴测'}</span>
+            <span className="max-[1440px]:sr-only">
+              {projectionMode === 'isometric' ? t('topToolbar.isometric') : t('topToolbar.iso')}
+            </span>
           </button>
         )}
 
@@ -230,7 +238,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
           <button
             type="button"
             onClick={() => onRotate(-1)}
-            title="向左旋转 90°"
+            title={t('topToolbar.left')}
             className="p-1.5 text-[#544E46] hover:bg-[#F3EEE4] rounded-l-md"
           >
             <RotateCcw className="h-3.5 w-3.5" />
@@ -238,7 +246,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
           <button
             type="button"
             onClick={() => onRotate(1)}
-            title="向右旋转 90°"
+            title={t('topToolbar.right')}
             className="p-1.5 text-[#544E46] hover:bg-[#F3EEE4] rounded-r-md border-l border-[#E6DFD1]"
           >
             <RotateCw className="h-3.5 w-3.5" />
@@ -247,16 +255,16 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
 
         {/* Wall Cutaway Mode */}
         <div className="flex items-center gap-1 rounded-md border border-[#D8D0C0] bg-white px-2 py-1 text-xs text-[#4C4740]">
-          <Layers className="h-3.5 w-3.5 text-[#7C756A] max-[1400px]:hidden" />
+          <Layers className="h-3.5 w-3.5 text-[#7C756A] max-[1600px]:hidden" />
           <select
             value={wallCutawayMode}
             onChange={(e) => setWallCutawayMode(e.target.value as WallCutawayMode)}
             className="bg-transparent focus:outline-none cursor-pointer"
-            aria-label="墙体剖切模式"
+            aria-label={t('topToolbar.cutaway')}
           >
-            <option value="auto">智能剖切</option>
-            <option value="half">全半墙</option>
-            <option value="full">全高墙</option>
+            <option value="auto">{t('topToolbar.auto')}</option>
+            <option value="half">{t('topToolbar.half')}</option>
+            <option value="full">{t('topToolbar.full')}</option>
           </select>
         </div>
 
@@ -265,11 +273,11 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
           value={doc.meta.theme}
           onChange={(e) => setTheme(e.target.value as ThemeId)}
           className="rounded-md border border-[#D8D0C0] bg-white px-2 py-1 text-xs text-[#4C4740] focus:outline-none cursor-pointer"
-          aria-label="纸张白描主题"
+          aria-label={t('topToolbar.theme')}
         >
           {Object.values(THEME_PALETTES).map((p) => (
             <option key={p.id} value={p.id}>
-              {p.name}
+              {t(`theme.${p.id}`)}
             </option>
           ))}
         </select>
@@ -279,8 +287,8 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
           value={doc.meta.unit}
           onChange={(e) => setUnit(e.target.value as Unit)}
           className="rounded-md border border-[#D8D0C0] bg-white px-1.5 py-1 font-mono text-xs text-[#4C4740] focus:outline-none cursor-pointer"
-          aria-label="长度单位"
-          title="切换全局显示与标注长度单位（mm / cm / m）"
+          aria-label={t('topToolbar.unit')}
+          title={t('topToolbar.unitHint')}
         >
           <option value="mm">mm</option>
           <option value="cm">cm</option>
@@ -292,7 +300,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
           type="button"
           aria-pressed={doc.meta.sketchyMode}
           onClick={() => setSketchyMode(!doc.meta.sketchyMode)}
-          title="开关手绘笔触感（Sketchy Mode，同步作用于 2D/3D 画布与 SVG 导出）"
+          title={t('topToolbar.sketchHint')}
           className={`flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition ${
             doc.meta.sketchyMode
               ? 'border-[#3D7A68] bg-[#EDF6F2] text-[#2B6251] font-medium'
@@ -300,7 +308,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
           }`}
         >
           <Feather className="h-3.5 w-3.5" />
-          <span>手绘</span>
+          <span className="max-[1440px]:sr-only">{t('topToolbar.sketch')}</span>
         </button>
 
         {/* Sun Patch */}
@@ -309,10 +317,10 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
             type="button"
             onClick={() => engine.setSunSettings(doc.meta.sunTime, !doc.meta.showSunPatch)}
             className={`flex items-center gap-1 ${doc.meta.showSunPatch ? 'text-[#B57A1D]' : 'text-[#9B9387]'}`}
-            title="开关伪日光投射色块"
+            title={t('topToolbar.sunHint')}
           >
             <Sun className="h-3.5 w-3.5" />
-            <span className="max-[1400px]:sr-only">日光</span>
+            <span className="max-[1600px]:sr-only">{t('topToolbar.sun')}</span>
           </button>
           {doc.meta.showSunPatch && (
             <input
@@ -323,7 +331,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
               value={doc.meta.sunTime}
               onChange={(e) => engine.setSunSettings(Number(e.target.value), true)}
               className="w-16 accent-[#C78F32] cursor-pointer"
-              title={`模拟时间 ${doc.meta.sunTime}:00`}
+              title={t('topToolbar.time', { sunTime: doc.meta.sunTime })}
             />
           )}
         </div>
@@ -331,6 +339,21 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
 
       {/* Right: Undo/Redo + History, Audit Pill, Save & Export */}
       <div className="flex shrink-0 items-center gap-1.5">
+        <label className="flex items-center gap-1 rounded-md border border-[#D8D0C0] bg-white px-1.5 py-1 text-xs text-[#4C4740]">
+          <Languages className="h-3.5 w-3.5" />
+          <select
+            aria-label={t('app.language')}
+            value={i18n.language}
+            onChange={(event) => changeLanguage(event.currentTarget.value)}
+            className="cursor-pointer bg-transparent"
+          >
+            {Object.entries(languages).map(([code, name]) => (
+              <option key={code} value={code} lang={code}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
         <div
           ref={historyWrapRef}
           className="relative flex items-center rounded-md border border-[#D8D0C0] bg-white"
@@ -339,7 +362,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
             type="button"
             disabled={!canUndo}
             onClick={undo}
-            title="撤销 (Ctrl+Z)"
+            title={t('topToolbar.undo')}
             className="p-1.5 text-[#4C4740] hover:bg-[#F3EEE4] disabled:opacity-35 rounded-l-md"
           >
             <Undo2 className="h-3.5 w-3.5" />
@@ -348,7 +371,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
             type="button"
             disabled={!canRedo}
             onClick={redo}
-            title="重做 (Ctrl+Shift+Z)"
+            title={t('topToolbar.redo')}
             className="p-1.5 text-[#4C4740] hover:bg-[#F3EEE4] disabled:opacity-35 border-l border-[#E6DFD1]"
           >
             <Redo2 className="h-3.5 w-3.5" />
@@ -356,8 +379,8 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
           <button
             type="button"
             onClick={() => setHistoryOpen((v) => !v)}
-            title="操作历史时间线"
-            aria-label="操作历史"
+            title={t('topToolbar.timeline')}
+            aria-label={t('topToolbar.history')}
             aria-expanded={historyOpen}
             className={`p-1.5 hover:bg-[#F3EEE4] rounded-r-md border-l border-[#E6DFD1] ${
               historyOpen ? 'bg-[#EDF6F2] text-[#2B6251]' : 'text-[#4C4740]'
@@ -368,14 +391,16 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
 
           {historyOpen && (
             <section
-              aria-label="操作历史列表"
+              aria-label={t('topToolbar.list')}
               className="absolute right-0 top-full mt-1.5 z-40 w-64 max-h-72 overflow-y-auto rounded-lg border border-[#D8D0C0] bg-[#FBF9F4] p-2 shadow-lg space-y-1"
             >
               <div className="px-1.5 py-1 text-[11px] font-semibold text-[#2E2B26] border-b border-[#E6DFD1]">
-                操作历史 ({historyTimeline.length})
+                {t('topToolbar.count', { total: historyTimeline.length })}
               </div>
               {historyTimeline.length === 0 ? (
-                <div className="px-2 py-3 text-center text-[11px] text-[#8B8377]">暂无历史记录</div>
+                <div className="px-2 py-3 text-center text-[11px] text-[#8B8377]">
+                  {t('topToolbar.empty')}
+                </div>
               ) : (
                 <>
                   {historyTimeline
@@ -391,12 +416,14 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
                         }}
                         className="w-full text-left rounded px-2 py-1 text-[11px] text-[#8B8377] hover:bg-[#EFEAE0] flex items-center justify-between gap-2"
                       >
-                        <span className="truncate">重做：{entry.label}</span>
+                        <span className="truncate">
+                          {t('topToolbar.redoLabel', { label: domainMessage(entry.label) })}
+                        </span>
                         <span className="shrink-0 font-mono text-[10px]">+{entry.delta}</span>
                       </button>
                     ))}
                   <div className="rounded bg-[#EDF6F2] px-2 py-1 text-[11px] font-medium text-[#2B6251]">
-                    当前状态
+                    {t('topToolbar.current')}
                   </div>
                   {historyTimeline
                     .filter((e) => e.kind === 'undo')
@@ -410,7 +437,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
                         }}
                         className="w-full text-left rounded px-2 py-1 text-[11px] text-[#3A352E] hover:bg-[#EFEAE0] flex items-center justify-between gap-2"
                       >
-                        <span className="truncate">{entry.label}</span>
+                        <span className="truncate">{domainMessage(entry.label)}</span>
                         <span className="shrink-0 font-mono text-[10px] text-[#7D756A]">
                           {entry.delta}
                         </span>
@@ -433,19 +460,24 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
                 ? 'border-[#E9D3A3] bg-[#FDF9EC] text-[#9A6B16]'
                 : 'border-[#C5DDD3] bg-[#F1F8F5] text-[#2F6F5B]'
           }`}
-          title="查看空间体检报告"
+          title={t('topToolbar.checks')}
         >
           {errorCount > 0 || warnCount > 0 ? (
             <AlertTriangle className="h-3.5 w-3.5" />
           ) : (
             <CheckCircle2 className="h-3.5 w-3.5" />
           )}
-          <span>
+          {(errorCount > 0 || warnCount > 0) && (
+            <span className="min-[1440px]:hidden" aria-hidden="true">
+              {errorCount || warnCount}
+            </span>
+          )}
+          <span className="max-[1440px]:sr-only">
             {errorCount > 0
-              ? `${errorCount} 冲突`
+              ? t('topToolbar.errors', { errorCount })
               : warnCount > 0
-                ? `${warnCount} 提示`
-                : '体检通过'}
+                ? t('topToolbar.warnings', { warnCount })
+                : t('topToolbar.passed')}
           </span>
         </button>
 
@@ -454,17 +486,17 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
           onClick={handleSave}
           title={
             isAutoSaving
-              ? '正在自动保存…'
+              ? t('topToolbar.saving')
               : hasUnsavedChanges
-                ? '保存方案 (Ctrl+S) · 有未保存修改'
+                ? t('topToolbar.unsaved')
                 : autoSaveEnabled
-                  ? '保存方案 (Ctrl+S) · 自动保存已开启'
-                  : '保存方案 (Ctrl+S)'
+                  ? t('topToolbar.autosave')
+                  : t('topToolbar.saveKey')
           }
           className="relative flex items-center gap-1 rounded-md border border-[#3D7A68] bg-[#3D7A68] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#326757]"
         >
           <Save className="h-3.5 w-3.5" />
-          保存
+          <span className="max-[1440px]:sr-only">{t('topToolbar.save')}</span>
           {hasUnsavedChanges && (
             <span
               aria-hidden="true"
@@ -477,7 +509,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
           <button
             type="button"
             onClick={handleExportPng}
-            title="导出 PNG 图片"
+            title={t('topToolbar.png')}
             className="p-1.5 text-[#4C4740] hover:bg-[#F3EEE4] rounded-l-md"
           >
             <ImageIcon className="h-3.5 w-3.5" />
@@ -485,7 +517,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
           <button
             type="button"
             onClick={handleExportSvg}
-            title="导出 2D 矢量 SVG"
+            title={t('topToolbar.svg')}
             className="p-1.5 text-[#4C4740] hover:bg-[#F3EEE4] border-l border-[#E6DFD1]"
           >
             <FileCode2 className="h-3.5 w-3.5" />
@@ -493,7 +525,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
           <button
             type="button"
             onClick={handleExportBomCsv}
-            title="导出 BOM 算量清单 (CSV)"
+            title={t('topToolbar.bom')}
             className="p-1.5 text-[#4C4740] hover:bg-[#F3EEE4] border-l border-[#E6DFD1]"
           >
             <FileSpreadsheet className="h-3.5 w-3.5" />
@@ -501,7 +533,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
           <button
             type="button"
             onClick={() => setPrintPreviewOpen(true)}
-            title="打印 / 导出 PDF 建筑图纸"
+            title={t('topToolbar.print')}
             className="p-1.5 text-[#4C4740] hover:bg-[#F3EEE4] border-l border-[#E6DFD1]"
           >
             <Printer className="h-3.5 w-3.5" />
@@ -509,7 +541,7 @@ export function TopToolbar({ onRotate, onCapturePng }: TopToolbarProps) {
           <button
             type="button"
             onClick={handleExportJson}
-            title="导出 Scene DSL JSON"
+            title={t('topToolbar.json')}
             className="p-1.5 text-[#4C4740] hover:bg-[#F3EEE4] rounded-r-md border-l border-[#E6DFD1]"
           >
             <Download className="h-3.5 w-3.5" />

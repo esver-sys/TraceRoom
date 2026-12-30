@@ -2,6 +2,7 @@ import { buildBomSummary } from '@traceroom/core'
 import type { FloorplanUnderlay } from '@traceroom/renderer'
 import type { SceneDocument } from '@traceroom/schema'
 import Dexie, { type Table } from 'dexie'
+import { i18n } from '../i18n/index.js'
 
 export interface SavedProjectRecord {
   id: string
@@ -132,7 +133,7 @@ export async function saveProjectAsNewToDb(
   newTitle: string,
   thumbnailDataUrl?: string,
 ): Promise<SavedProjectRecord> {
-  const trimmed = newTitle.trim() || `${doc.meta.title} 副本`
+  const trimmed = newTitle.trim() || i18n.t('projectsPanel.copyTitle', { title: doc.meta.title })
   const sourceId = doc.meta.id
   const cloned = structuredClone(doc)
   cloned.meta.id = makeUniqueProjectId()
@@ -175,7 +176,7 @@ export async function duplicateSavedProjectInDb(id: string): Promise<SavedProjec
   if (!existing) return null
   const nextDoc = structuredClone(existing.document)
   nextDoc.meta.id = makeUniqueProjectId()
-  nextDoc.meta.title = `${existing.title} 副本`
+  nextDoc.meta.title = i18n.t('projectsPanel.copyTitle', { title: existing.title })
   const copy = buildRecord(nextDoc, existing.thumbnailDataUrl)
   await db.projects.put(copy)
   const sourceUnderlay = await db.underlays.get(id)

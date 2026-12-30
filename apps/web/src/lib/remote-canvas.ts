@@ -6,6 +6,7 @@ import {
   type RemoteSnapshot,
   RemoteSnapshotSchema,
 } from '@traceroom/schema'
+import { i18n } from '../i18n/index.js'
 
 export type RemoteState =
   | { status: 'idle' | 'creating' | 'closing' | 'revokeFailed'; error?: string }
@@ -35,21 +36,21 @@ async function request(method: string, token?: string, payload?: unknown, since?
   })
   if (response.status === 204) return null
   if (!response.headers.get('content-type')?.includes('application/json')) {
-    throw new RemoteError(response.status, '远程 MCP 服务不可用，请检查站点配置')
+    throw new RemoteError(response.status, i18n.t('remoteCanvas.unavailable'))
   }
   const body: unknown = await response.json()
   if (!response.ok) {
     const message =
       body && typeof body === 'object' && 'error' in body && typeof body.error === 'string'
         ? body.error
-        : `远程 MCP 请求失败（${response.status}）`
+        : i18n.t('remoteCanvas.failed', { status: response.status })
     throw new RemoteError(response.status, message)
   }
   return body
 }
 
 function message(error: unknown) {
-  return error instanceof RemoteError ? error.message : '无法连接远程 MCP 服务，请检查网络'
+  return error instanceof RemoteError ? error.message : i18n.t('remoteCanvas.network')
 }
 
 // Lives alongside the studio engine, independent of which inspector tab is mounted.
@@ -100,7 +101,10 @@ export function createRemoteCanvas(engine: TraceRoomEngine, publish: (state: Rem
       if (session === pairing) reset()
     } catch (error) {
       if (session === pairing)
-        update({ status: 'revokeFailed', error: `${message(error)}。尚未确认撤销，请重试。` })
+        update({
+          status: 'revokeFailed',
+          error: i18n.t('remoteCanvas.revoke', { error: message(error) }),
+        })
     }
   }
 
@@ -122,7 +126,7 @@ export function createRemoteCanvas(engine: TraceRoomEngine, publish: (state: Rem
       session = pairing
       const { clientToken, expiresAt } = pairing
       expiry = setTimeout(
-        () => reset('临时配对已到期，请重新配对'),
+        () => reset(i18n.t('remoteCanvas.expired')),
         Math.max(0, expiresAt - Date.now()),
       )
       if (isClosing()) return revoke(pairing)
@@ -148,7 +152,7 @@ export function createRemoteCanvas(engine: TraceRoomEngine, publish: (state: Rem
   }
 
   function apply(snapshot: RemoteSnapshot) {
-    engine.loadDocument(snapshot.doc, '远程 MCP 同步')
+    engine.loadDocument(snapshot.doc, i18n.t('remoteCanvas.sync'))
     revision = snapshot.revision
     synced = engine.getRevision()
   }
@@ -172,7 +176,8 @@ export function createRemoteCanvas(engine: TraceRoomEngine, publish: (state: Rem
         if (!active()) return
         if (data) {
           const snapshot = RemoteSnapshotSchema.parse(data)
-          if (snapshot.doc.meta.id !== projectId) throw new RemoteError(400, '配对画布不匹配')
+          if (snapshot.doc.meta.id !== projectId)
+            throw new RemoteError(400, i18n.t('remoteCanvas.mismatch'))
           readConflict = false
           // A local edit may have landed while the GET was in flight.
           if (engine.getRevision() !== synced) {
@@ -197,7 +202,7 @@ export function createRemoteCanvas(engine: TraceRoomEngine, publish: (state: Rem
           status: 'active',
           clientToken,
           expiresAt,
-          error: `${message(error)}，稍后自动重试`,
+          error: i18n.t('remoteCanvas.retry', { error: message(error) }),
         })
         next = 5000
       }

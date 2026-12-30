@@ -42,6 +42,8 @@ import {
   parseSceneDocument,
 } from '@traceroom/schema'
 import { create } from 'zustand'
+import { i18n } from '../i18n/index.js'
+import { domainMessage, itemName, projectTitle } from '../i18n/scene.js'
 import { type RemoteState, createRemoteCanvas } from '../lib/remote-canvas.js'
 import type { SavedProjectRecord } from '../lib/storage.js'
 import { applyUnderlayScaleCalibration } from '../lib/underlay-image.js'
@@ -259,8 +261,7 @@ function cancelPendingAutosave() {
 export const useStudioStore = create<StudioState>((set, get) => {
   const remote = createRemoteCanvas(engine, (state) => {
     set({ remote: state })
-    if (state.status === 'conflict')
-      get().showToast('两边都修改了画布，请在 MCP 桥接中选择要保留的版本')
+    if (state.status === 'conflict') get().showToast(i18n.t('useStudioStore.conflict'))
     if (state.error) get().showToast(state.error)
   })
 
@@ -534,7 +535,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
     applyUnderlayCalibration: (realDistanceCm) => {
       const { underlay, underlayCalibration } = get()
       if (!underlay || !underlayCalibration || !underlayCalibration.locked) {
-        get().showToast('请先在底图上点击确定两点再输入实测长度')
+        get().showToast(i18n.t('useStudioStore.points'))
         return false
       }
       try {
@@ -550,11 +551,15 @@ export const useStudioStore = create<StudioState>((set, get) => {
           tool: 'select',
         })
         get().showToast(
-          `已完成底图比例尺标定（实测 ${formatLength(realDistanceCm, get().doc.meta.unit)}）并锁定底图，可直接照图画墙`,
+          i18n.t('useStudioStore.calibrated', {
+            size: formatLength(realDistanceCm, get().doc.meta.unit),
+          }),
         )
         return true
       } catch (err) {
-        get().showToast(err instanceof Error ? err.message : '标定底图比例尺失败')
+        get().showToast(
+          err instanceof Error ? err.message : i18n.t('useStudioStore.calibrationFailed'),
+        )
         return false
       }
     },
@@ -565,7 +570,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
         underlayCalibration: null,
         tool: s.tool === 'calibrate_underlay' || s.tool === 'move_underlay' ? 'select' : s.tool,
       }))
-      get().showToast('已清除当前项目的本地户型底图')
+      get().showToast(i18n.t('useStudioStore.cleared'))
     },
     loadUnderlayForProject: async (projectId) => {
       if (typeof indexedDB === 'undefined') return
@@ -622,7 +627,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
         const items = new Set(selectedItemIds)
         const openings = new Set(selectedOpeningIds)
         // 内核删除墙体和台面宿主时已连带删除其门窗和台面物品。
-        engine.runBatch(`删除 ${count} 个选中对象`, (e) => {
+        engine.runBatch(i18n.t('useStudioStore.deleteSelection', { total: count }), (e) => {
           for (const item of doc.items) {
             if (items.has(item.id) && !(item.host.type === 'item' && items.has(item.host.itemId)))
               e.removeItem(item.id)
@@ -632,7 +637,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
           }
           for (const id of walls) e.removeWall(id)
         })
-        showToast(`已删除 ${count} 个选中对象，可撤销`)
+        showToast(i18n.t('useStudioStore.deleted', { total: count }))
       } catch (error) {
         showToast(error instanceof Error ? error.message : String(error))
       }
@@ -647,10 +652,14 @@ export const useStudioStore = create<StudioState>((set, get) => {
       try {
         if (ids.length === 1 && ids[0]) {
           if (engine.removeWall(ids[0]))
-            showToast(count ? `已删除墙体和 ${count} 个门窗，可撤销` : '已删除墙体，可撤销')
+            showToast(
+              count
+                ? i18n.t('useStudioStore.removedWall', { total: count })
+                : i18n.t('useStudioStore.wallDeleted'),
+            )
         } else {
           let removed = 0
-          engine.runBatch(`删除 ${ids.length} 段墙体`, (e) => {
+          engine.runBatch(i18n.t('useStudioStore.deleteWalls', { total: ids.length }), (e) => {
             for (const wid of ids) {
               if (e.removeWall(wid)) removed++
             }
@@ -658,13 +667,13 @@ export const useStudioStore = create<StudioState>((set, get) => {
           if (removed > 0) {
             showToast(
               count
-                ? `已删除 ${removed} 段墙体和 ${count} 个门窗，可撤销`
-                : `已删除 ${removed} 段墙体，可撤销`,
+                ? i18n.t('useStudioStore.wallsAndOpenings', { removed, total: count })
+                : i18n.t('useStudioStore.wallsDeleted', { removed }),
             )
           }
         }
       } catch (err) {
-        showToast(err instanceof Error ? err.message : '删除墙体失败')
+        showToast(err instanceof Error ? err.message : i18n.t('useStudioStore.deleteFailed'))
       }
     },
     editItem: (input) => {
@@ -758,7 +767,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
               ),
             )
         if (!fit) {
-          showToast('原台面没有合适的复制位置')
+          showToast(i18n.t('useStudioStore.noSpace'))
           return null
         }
         chosen = [fit.x, fit.y]
@@ -778,7 +787,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
 
       try {
         let duplicated: SceneItem | null = null
-        engine.runBatch(`复制「${source.name}」`, (e) => {
+        engine.runBatch(i18n.t('useStudioStore.duplicate', { name: itemName(source) }), (e) => {
           duplicated = e.placeAtPosition({
             catalogId: source.catalogId,
             ...(host.type === 'item' ? { surfaceHostId: host.itemId } : {}),
@@ -795,12 +804,12 @@ export const useStudioStore = create<StudioState>((set, get) => {
         if (duplicated) {
           const created = duplicated as SceneItem
           setSelectedItemId(created.id)
-          showToast(`已复制「${created.name}」`)
+          showToast(i18n.t('useStudioStore.duplicated', { name: itemName(created) }))
           return created
         }
         return null
       } catch (err) {
-        showToast(err instanceof Error ? err.message : '复制家具失败')
+        showToast(err instanceof Error ? err.message : i18n.t('useStudioStore.copyFailed'))
         return null
       }
     },
@@ -865,7 +874,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
 
     showToast: (msg) => {
       if (toastTimer !== null) globalThis.clearTimeout(toastTimer)
-      set({ toast: msg })
+      set({ toast: domainMessage(msg) })
       toastTimer = globalThis.setTimeout(() => {
         set({ toast: null })
       }, 2600)
@@ -886,13 +895,13 @@ export const useStudioStore = create<StudioState>((set, get) => {
     undo: () => {
       if (engine.undo()) {
         set({ highlightedAddedIds: [] })
-        get().showToast('已撤销上一步操作')
+        get().showToast(i18n.t('useStudioStore.undo'))
       }
     },
 
     redo: () => {
       if (engine.redo()) {
-        get().showToast('已重做操作')
+        get().showToast(i18n.t('useStudioStore.redo'))
       }
     },
 
@@ -900,7 +909,11 @@ export const useStudioStore = create<StudioState>((set, get) => {
       const steps = engine.jumpHistory(delta)
       if (steps > 0) {
         set({ highlightedAddedIds: [] })
-        get().showToast(delta < 0 ? `已回退 ${steps} 步历史` : `已前进 ${steps} 步历史`)
+        get().showToast(
+          delta < 0
+            ? i18n.t('useStudioStore.back', { steps })
+            : i18n.t('useStudioStore.forward', { steps }),
+        )
       }
     },
 
@@ -909,14 +922,14 @@ export const useStudioStore = create<StudioState>((set, get) => {
       if (!enabled) {
         cancelPendingAutosave()
         set({ autoSaveEnabled: false, isAutoSaving: false })
-        get().showToast('已暂停自动保存，请记得手动按 Ctrl+S 保存')
+        get().showToast(i18n.t('useStudioStore.paused'))
         return
       }
       set({ autoSaveEnabled: true })
       if (get().hasUnsavedChanges) {
         void get().flushAutoSave()
       }
-      get().showToast('已开启自动保存，修改将自动同步至本地方案库')
+      get().showToast(i18n.t('useStudioStore.enabled'))
     },
 
     registerThumbnailCapturer: (capturer) => {
@@ -950,7 +963,10 @@ export const useStudioStore = create<StudioState>((set, get) => {
           if (record) {
             suppressAutosave = true
             try {
-              engine.loadDocument(record.document, `恢复「${record.title}」`)
+              engine.loadDocument(
+                record.document,
+                i18n.t('useStudioStore.restore', { title: record.title }),
+              )
             } finally {
               suppressAutosave = false
             }
@@ -986,7 +1002,9 @@ export const useStudioStore = create<StudioState>((set, get) => {
       flushPendingSnapshotBeforeSwitch()
       void remote.stop()
       const meta = STARTER_TEMPLATES.find((t) => t.id === kind)
-      const label = meta ? `加载 ${meta.name}` : '加载模板'
+      const label = meta
+        ? i18n.t('useStudioStore.load', { name: i18n.t(`template.${meta.id}.name`) })
+        : i18n.t('useStudioStore.template')
       const nextDoc = createStarterTemplateDoc(kind)
       suppressAutosave = true
       try {
@@ -1004,7 +1022,11 @@ export const useStudioStore = create<StudioState>((set, get) => {
         underlay: null,
         underlayCalibration: null,
       })
-      get().showToast(meta ? `已载入「${meta.name}」` : '已载入户型模板')
+      get().showToast(
+        meta
+          ? i18n.t('useStudioStore.loaded', { name: i18n.t(`template.${meta.id}.name`) })
+          : i18n.t('useStudioStore.templateLoaded'),
+      )
     },
 
     importProjectDocument: async (raw, fileName) => {
@@ -1012,14 +1034,19 @@ export const useStudioStore = create<StudioState>((set, get) => {
       flushPendingSnapshotBeforeSwitch()
       void remote.stop()
 
-      const fallbackTitle = fileName.replace(/(\.traceroom)?\.json$/i, '').trim() || '导入方案'
+      const fallbackTitle =
+        fileName.replace(/(\.traceroom)?\.json$/i, '').trim() ||
+        i18n.t('useStudioStore.importTitle')
       const freshDoc = structuredClone(parsed)
       freshDoc.meta.id = createFreshProjectId()
       freshDoc.meta.title = freshDoc.meta.title.trim() || fallbackTitle
 
       suppressAutosave = true
       try {
-        engine.loadDocument(freshDoc, `导入「${freshDoc.meta.title}」`)
+        engine.loadDocument(
+          freshDoc,
+          i18n.t('useStudioStore.import', { title: freshDoc.meta.title }),
+        )
       } finally {
         suppressAutosave = false
       }
@@ -1045,7 +1072,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
           hasUnsavedChanges: false,
         })
       }
-      get().showToast(`已导入并保存为新方案「${loadedDoc.meta.title}」`)
+      get().showToast(i18n.t('useStudioStore.imported', { title: loadedDoc.meta.title }))
     },
 
     saveCurrentProject: async (thumbnail) => {
@@ -1059,21 +1086,22 @@ export const useStudioStore = create<StudioState>((set, get) => {
         thumbnail,
       )
       if (saved) {
-        get().showToast(`已保存「${doc.meta.title}」到本地 IndexedDB`)
+        get().showToast(i18n.t('useStudioStore.saved', { title: projectTitle(doc.meta.title) }))
       }
     },
 
     saveProjectAsCopy: async (newTitle, thumbnail) => {
       cancelPendingAutosave()
       const doc = engine.getDocument()
-      const targetTitle = newTitle?.trim() || `${doc.meta.title} 副本`
+      const targetTitle =
+        newTitle?.trim() || i18n.t('projectsPanel.copyTitle', { title: doc.meta.title })
       const { saveProjectAsNewToDb, listSavedProjects } = await import('../lib/storage.js')
       const saved = await saveProjectAsNewToDb(doc, targetTitle, thumbnail)
       writeLastProjectId(saved.id)
       void remote.stop()
       suppressAutosave = true
       try {
-        engine.loadDocument(saved.document, `另存为「${saved.title}」`)
+        engine.loadDocument(saved.document, i18n.t('useStudioStore.saveAs', { title: saved.title }))
       } finally {
         suppressAutosave = false
       }
@@ -1084,7 +1112,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
         lastSavedAt: saved.updatedAt,
         autosavedAt: null,
       })
-      get().showToast(`已另存为新方案「${saved.title}」`)
+      get().showToast(i18n.t('useStudioStore.savedAs', { title: saved.title }))
     },
 
     refreshProjects: async () => {
@@ -1098,7 +1126,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
       void remote.stop()
       suppressAutosave = true
       try {
-        engine.loadDocument(record.document, `打开「${record.title}」`)
+        engine.loadDocument(record.document, i18n.t('useStudioStore.open', { title: record.title }))
       } finally {
         suppressAutosave = false
       }
@@ -1113,7 +1141,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
         underlayCalibration: null,
       })
       void get().loadUnderlayForProject(record.id)
-      get().showToast(`已打开「${record.title}」`)
+      get().showToast(i18n.t('useStudioStore.opened', { title: record.title }))
     },
 
     renameSavedProject: async (id, newTitle) => {
@@ -1132,7 +1160,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
       }
       const list = await listSavedProjects()
       set({ savedProjects: list })
-      get().showToast(`已重命名为「${trimmed}」`)
+      get().showToast(i18n.t('useStudioStore.renamed', { trimmed }))
     },
 
     duplicateSavedProject: async (id) => {
@@ -1141,7 +1169,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
       if (!copy) return
       const list = await listSavedProjects()
       set({ savedProjects: list })
-      get().showToast(`已复制方案「${copy.title}」`)
+      get().showToast(i18n.t('useStudioStore.copied', { title: copy.title }))
     },
 
     removeSavedProject: async (id) => {
@@ -1152,7 +1180,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
       }
       const list = await listSavedProjects()
       set({ savedProjects: list })
-      get().showToast('已删除本地方案')
+      get().showToast(i18n.t('useStudioStore.removed'))
     },
 
     setBridgeUrl: (bridgeUrl) => set({ bridgeUrl }),
@@ -1168,7 +1196,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
         bridgeSocket = ws
         ws.onopen = () => {
           set({ bridgeStatus: 'connected', bridgeError: null })
-          get().showToast('已连接本地 MCP 实时画布桥接')
+          get().showToast(i18n.t('useStudioStore.connected'))
         }
         ws.onmessage = (evt) => {
           if (bridgeSocket !== ws) return
@@ -1181,7 +1209,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
             if (msg.type === 'sync' && msg.doc) {
               suppressBridgePush = true
               try {
-                engine.loadDocument(msg.doc, msg.label ?? 'MCP 同步')
+                engine.loadDocument(msg.doc, msg.label ?? i18n.t('useStudioStore.sync'))
               } finally {
                 suppressBridgePush = false
               }
@@ -1193,7 +1221,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
         ws.onerror = () => {
           set({
             bridgeStatus: 'error',
-            bridgeError: '连接失败，请确认 traceroom-mcp 桥接已启动且 Token 正确',
+            bridgeError: i18n.t('useStudioStore.failed'),
           })
         }
         ws.onclose = () => {

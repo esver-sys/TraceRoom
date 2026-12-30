@@ -1,9 +1,11 @@
 import { REMOTE_PAIRING_MINUTES } from '@traceroom/schema'
 import { Check, Cloud, Copy, Unplug } from 'lucide-react'
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useStudioStore } from '../store/use-studio-store.js'
 
 function ClientConfig({ token }: { token: string }) {
+  const { t } = useTranslation()
   const [format, setFormat] = useState('json')
   const [copied, setCopied] = useState(false)
   const [show, setShow] = useState(false)
@@ -34,7 +36,7 @@ function ClientConfig({ token }: { token: string }) {
   return (
     <div className="space-y-2">
       <label className="block text-[11px] font-medium text-[#514C43]">
-        客户端配置
+        {t('remotePairingPanel.config')}{' '}
         <select
           value={format}
           onChange={(event) => {
@@ -43,7 +45,7 @@ function ClientConfig({ token }: { token: string }) {
           }}
           className="mt-1 w-full rounded-md border border-[#DAD2C2] bg-[#FBF9F4] px-2 py-2 text-xs"
         >
-          <option value="json">Cursor 等 · mcp.json</option>
+          <option value="json">{t('remotePairingPanel.json')}</option>
           <option value="toml">Codex · config.toml</option>
         </select>
       </label>
@@ -53,23 +55,23 @@ function ClientConfig({ token }: { token: string }) {
         className="flex w-full items-center justify-center gap-1.5 rounded-md bg-[#3D7A68] py-2 text-xs font-medium text-white hover:bg-[#326757]"
       >
         {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-        {copied ? '已复制配置' : '复制远程 MCP 配置'}
+        {copied ? t('remotePairingPanel.copied') : t('remotePairingPanel.copy')}
       </button>
       <p className="text-[11px] leading-relaxed text-[#655F54]">
-        将配置合并到客户端并重新连接。配置含临时令牌，仅粘贴到受信任的客户端，请勿分享。
+        {t('remotePairingPanel.security')}
       </p>
       <button
         type="button"
         onClick={() => setShow(!show)}
         className="text-[11px] text-[#3D7A68] hover:underline"
       >
-        {show ? '隐藏配置' : '查看完整配置'}
+        {show ? t('remotePairingPanel.hide') : t('remotePairingPanel.show')}
       </button>
       {show && (
         <>
           {failed && (
             <p role="alert" className="text-[11px] text-[#A83838]">
-              自动复制失败，请手动复制下方配置。
+              {t('remotePairingPanel.failed')}
             </p>
           )}
           <pre className="select-text whitespace-pre-wrap break-all rounded-md bg-[#F5F1E9] p-2 text-[10px] leading-relaxed text-[#454038]">
@@ -82,21 +84,29 @@ function ClientConfig({ token }: { token: string }) {
 }
 
 export function RemotePairingPanel() {
+  const { t, i18n } = useTranslation()
   const { remote, startRemote, stopRemote, resolveRemoteConflict, bridgeStatus } = useStudioStore()
   const paired = remote.status === 'active' || remote.status === 'conflict'
   const local = bridgeStatus === 'connected' || bridgeStatus === 'connecting'
   return (
     <section
-      aria-label="远程 MCP"
+      aria-label={t('remotePairingPanel.title')}
       className="space-y-3 rounded-lg border border-[#E2DACB] bg-white p-3"
     >
       <div className="flex items-center gap-1.5">
         <Cloud className="h-4 w-4 text-[#3D7A68]" />
-        <h3 className="flex-1 text-xs font-semibold text-[#2A2723]">远程 MCP</h3>
+        <h3 className="flex-1 text-xs font-semibold text-[#2A2723]">
+          {t('remotePairingPanel.title')}
+        </h3>
         <span className="rounded-full bg-[#EDF6F2] px-2 py-0.5 text-[10px] font-medium text-[#2F6C59]">
           {paired
-            ? `${new Date(remote.expiresAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })} 到期`
-            : '免安装'}
+            ? t('remotePairingPanel.expiry', {
+                time: new Date(remote.expiresAt).toLocaleTimeString(i18n.language, {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                }),
+              })
+            : t('remotePairingPanel.install')}
         </span>
       </div>
       {remote.error && (
@@ -107,10 +117,10 @@ export function RemotePairingPanel() {
       {remote.status === 'idle' || remote.status === 'creating' ? (
         <>
           <p className="text-[11px] leading-relaxed text-[#655F54]">
-            让外部 AI 直接读取和修改当前画布。客户端需支持 Streamable HTTP 和自定义请求头。
+            {t('remotePairingPanel.description')}
           </p>
           <div className="rounded-md bg-[#F7F4ED] p-2.5 text-[11px] leading-relaxed text-[#655F54]">
-            配对会将当前项目临时上传至云端。{REMOTE_PAIRING_MINUTES} 分钟后自动删除，也可随时结束。
+            {t('remotePairingPanel.privacy', { REMOTE_PAIRING_MINUTES })}
           </div>
           <button
             type="button"
@@ -119,10 +129,10 @@ export function RemotePairingPanel() {
             className="w-full rounded-md bg-[#3D7A68] py-2 text-xs font-medium text-white hover:bg-[#326757] disabled:opacity-50"
           >
             {local
-              ? '请先断开本地桥接'
+              ? t('remotePairingPanel.disconnect')
               : remote.status === 'creating'
-                ? '正在创建配对…'
-                : '创建临时配对'}
+                ? t('remotePairingPanel.creating')
+                : t('remotePairingPanel.create')}
           </button>
         </>
       ) : (
@@ -132,21 +142,21 @@ export function RemotePairingPanel() {
               role="alert"
               className="space-y-2 rounded-md bg-[#FFF4DE] p-2 text-[11px] text-[#765019]"
             >
-              <p>两边都修改了画布，同步已暂停。所选版本将覆盖另一边的修改。</p>
+              <p>{t('remotePairingPanel.conflict')}</p>
               <div className="flex justify-between">
                 <button
                   type="button"
                   onClick={() => resolveRemoteConflict('local')}
                   className="font-medium underline"
                 >
-                  保留本地画布
+                  {t('remotePairingPanel.keep')}
                 </button>
                 <button
                   type="button"
                   onClick={() => resolveRemoteConflict('remote')}
                   className="font-medium underline"
                 >
-                  采用远程画布
+                  {t('remotePairingPanel.use')}
                 </button>
               </div>
             </div>
@@ -154,7 +164,7 @@ export function RemotePairingPanel() {
           {paired && (
             <>
               <p className="text-[11px] leading-relaxed text-[#655F54]">
-                请保持页面打开，离开前主动结束配对。若网络中断，令牌最迟在到期时失效。
+                {t('remotePairingPanel.warning')}
               </p>
               <ClientConfig token={remote.clientToken} />
             </>
@@ -167,10 +177,10 @@ export function RemotePairingPanel() {
           >
             <Unplug className="h-3.5 w-3.5" />
             {remote.status === 'closing'
-              ? '正在结束…'
+              ? t('remotePairingPanel.closing')
               : remote.status === 'revokeFailed'
-                ? '重试撤销'
-                : '结束配对并删除云端副本'}
+                ? t('remotePairingPanel.retry')
+                : t('remotePairingPanel.stop')}
           </button>
         </>
       )}

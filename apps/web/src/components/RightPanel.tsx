@@ -2,6 +2,7 @@ import { getCatalogItem } from '@traceroom/catalog'
 import { formatLength, formatLengthValue } from '@traceroom/core'
 import { isItemPlacementTool, isOpeningPlacementTool } from '@traceroom/renderer'
 import { PanelRightClose, Plug, RotateCw, Ruler, Sliders, Sparkles, X } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import { useStudioStore } from '../store/use-studio-store.js'
 import { AiPanel } from './AiPanel.js'
 import { BridgePanel } from './BridgePanel.js'
@@ -15,6 +16,7 @@ interface RightPanelProps {
 }
 
 export function RightPanel({ onRotatePlacement, onClearMeasurement }: RightPanelProps) {
+  const { t } = useTranslation()
   const {
     doc,
     rightTab,
@@ -54,16 +56,16 @@ export function RightPanel({ onRotatePlacement, onClearMeasurement }: RightPanel
 
   return (
     <aside
-      aria-label="右侧属性与 AI 面板"
+      aria-label={t('rightPanel.sidebar')}
       className={`${rightSidebarCollapsed ? 'hidden' : 'flex'} w-80 shrink-0 border-l border-[#DED7C8] bg-[#FBF9F4] flex-col overflow-hidden select-none`}
     >
       {/* Tabs + Collapse */}
       <div className="flex items-stretch border-b border-[#E6DFD1] bg-[#F4EFE6]">
         <div className="flex-1 grid grid-cols-3 text-[11px] font-medium">
           {[
-            { id: 'inspector' as const, label: '属性参数', icon: Sliders },
-            { id: 'ai' as const, label: '内置 AI', icon: Sparkles },
-            { id: 'mcp' as const, label: 'MCP 桥接', icon: Plug },
+            { id: 'inspector' as const, label: t('rightPanel.properties'), icon: Sliders },
+            { id: 'ai' as const, label: t('rightPanel.ai'), icon: Sparkles },
+            { id: 'mcp' as const, label: t('rightPanel.bridge'), icon: Plug },
           ].map((tab) => {
             const Icon = tab.icon
             const active = rightTab === tab.id
@@ -82,7 +84,12 @@ export function RightPanel({ onRotatePlacement, onClearMeasurement }: RightPanel
                 <span>{tab.label}</span>
                 {tab.id === 'mcp' && remote.status !== 'idle' && (
                   <span
-                    title={remote.error ?? (remote.status === 'conflict' ? '同步冲突' : '远程配对')}
+                    title={
+                      remote.error ??
+                      (remote.status === 'conflict'
+                        ? t('rightPanel.conflict')
+                        : t('rightPanel.pairing'))
+                    }
                     className={`h-1.5 w-1.5 rounded-full ${remote.error || remote.status === 'conflict' ? 'bg-amber-600' : 'bg-[#3D7A68]'}`}
                   />
                 )}
@@ -93,8 +100,8 @@ export function RightPanel({ onRotatePlacement, onClearMeasurement }: RightPanel
         <button
           type="button"
           onClick={toggleRightSidebar}
-          title="折叠右侧栏 (])"
-          aria-label="折叠右侧栏"
+          title={t('rightPanel.collapseKey')}
+          aria-label={t('rightPanel.collapse')}
           className="px-2.5 border-l border-[#E6DFD1] text-[#6D665C] hover:bg-[#EFEAE0] hover:text-[#2A2723]"
         >
           <PanelRightClose className="h-3.5 w-3.5" />
@@ -106,19 +113,17 @@ export function RightPanel({ onRotatePlacement, onClearMeasurement }: RightPanel
         {rightTab === 'inspector' &&
           (multi ? (
             <section className="space-y-3 rounded-lg border border-[#B6D5C8] bg-[#EDF6F2] p-3 text-xs text-[#2B6251]">
-              <h3 className="font-semibold">已选中 {count} 个对象</h3>
+              <h3 className="font-semibold">{t('rightPanel.selected', { total: count })}</h3>
               <p>
-                墙体 {selectedWallIds.length} 段 · 门窗 {selectedOpeningIds.length} 个 · 家具{' '}
-                {selectedItemIds.length} 件
+                {t('rightPanel.counts', {
+                  total: selectedWallIds.length,
+                  total2: selectedOpeningIds.length,
+                  total3: selectedItemIds.length,
+                })}
               </p>
-              <p className="text-[11px] leading-relaxed">
-                拖动已选对象可整组移动，门窗沿墙移动。Shift + 点击增减对象，2D 下按住 Shift
-                框选可追加。按 Esc 清空选择。
-              </p>
+              <p className="text-[11px] leading-relaxed">{t('rightPanel.hint')}</p>
               {linkedCount > 0 && (
-                <p className="text-[#9A4937]">
-                  删除时还会移除 {linkedCount} 个关联门窗或台面物品。
-                </p>
+                <p className="text-[#9A4937]">{t('rightPanel.linked', { linkedCount })}</p>
               )}
               <div className="flex gap-2">
                 <button
@@ -126,14 +131,14 @@ export function RightPanel({ onRotatePlacement, onClearMeasurement }: RightPanel
                   className="flex-1 rounded border border-[#D4CCB9] bg-white py-1.5"
                   onClick={() => setSelectedItemId(null)}
                 >
-                  取消选择
+                  {t('rightPanel.clear')}
                 </button>
                 <button
                   type="button"
                   className="flex-1 rounded border border-[#E3B7AC] bg-white py-1.5 text-[#A23C29]"
                   onClick={removeSelection}
                 >
-                  删除所选
+                  {t('rightPanel.delete')}
                 </button>
               </div>
             </section>
@@ -146,17 +151,21 @@ export function RightPanel({ onRotatePlacement, onClearMeasurement }: RightPanel
             <OpeningInspector key={selectedOpening.id} opening={selectedOpening} />
           ) : isOpeningPlacementTool(tool) ? (
             <div className="space-y-2 rounded-lg border border-[#B6D5C8] bg-[#EDF6F2] p-3 text-xs text-[#2B6251]">
-              <h3 className="font-semibold">放置{getCatalogItem(tool.catalogId)?.name}</h3>
+              <h3 className="font-semibold">
+                {t('rightPanel.placeOpening', { name: t(`catalog.${tool.catalogId}.name`) })}
+              </h3>
               <p className="leading-relaxed">
-                {tool.wallId ? '移动到高亮墙体上吸附，单击确认。' : '移动到墙边吸附，单击确认。'}
-                红框表示该处无法放置。按 Esc 取消。
+                {tool.wallId ? t('rightPanel.highlight') : t('rightPanel.snap')}
+                {t('rightPanel.invalid')}
               </p>
             </div>
           ) : isItemPlacementTool(tool) && placingItemDef ? (
             <div className="space-y-3 rounded-lg border border-[#B6D5C8] bg-[#EDF6F2] p-3 text-xs text-[#2B6251]">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <h3 className="font-semibold">放置「{placingItemDef.name}」</h3>
+                  <h3 className="font-semibold">
+                    {t('rightPanel.place', { name: t(`catalog.${placingItemDef.id}.name`) })}
+                  </h3>
                   <div className="mt-0.5 font-mono text-[11px] opacity-85">
                     {formatLengthValue(placingItemDef.defaultDimensions.width, unit)} ×{' '}
                     {formatLengthValue(placingItemDef.defaultDimensions.depth, unit)} ×{' '}
@@ -169,12 +178,12 @@ export function RightPanel({ onRotatePlacement, onClearMeasurement }: RightPanel
               </div>
               <p className="leading-relaxed text-[11px]">
                 {placingItemDef.placementType === 'surface'
-                  ? '将鼠标移至书桌、床头柜、茶几或餐桌台面上预览落位，单击确认摆放。'
-                  : '在 2D 或 3D 画布中移动预览落位，靠近墙体、墙角或相邻家具自动吸附并显示实时净距；按住 Shift 临时解除吸附。'}
+                  ? t('rightPanel.surface')
+                  : t('rightPanel.preview')}
               </p>
               {placingItemDef.aiHint && (
                 <p className="rounded bg-white/75 px-2 py-1.5 text-[11px] text-[#4C4740]">
-                  {placingItemDef.aiHint}
+                  {t(`catalog.${placingItemDef.id}.hint`)}
                 </p>
               )}
               <div className="flex gap-1.5">
@@ -184,7 +193,7 @@ export function RightPanel({ onRotatePlacement, onClearMeasurement }: RightPanel
                   className="flex-1 flex items-center justify-center gap-1 rounded border border-[#9DC6B6] bg-white px-2 py-1.5 text-[11px] font-medium text-[#2B6251] hover:bg-[#F7FBF9]"
                 >
                   <RotateCw className="h-3 w-3" />
-                  旋转 +90° (R)
+                  {t('rightPanel.rotate')}
                 </button>
                 <button
                   type="button"
@@ -192,7 +201,7 @@ export function RightPanel({ onRotatePlacement, onClearMeasurement }: RightPanel
                   className="flex items-center justify-center gap-1 rounded border border-[#D4CCB9] bg-white px-2.5 py-1.5 text-[11px] text-[#5B544B] hover:bg-[#F4EFE6]"
                 >
                   <X className="h-3 w-3" />
-                  取消
+                  {t('projectsPanel.cancel')}
                 </button>
               </div>
             </div>
@@ -201,20 +210,20 @@ export function RightPanel({ onRotatePlacement, onClearMeasurement }: RightPanel
               <div className="flex items-center justify-between">
                 <h3 className="font-semibold flex items-center gap-1.5">
                   <Ruler className="h-3.5 w-3.5" />
-                  标尺测量工具
+                  {t('rightPanel.measure')}
                 </h3>
                 <button
                   type="button"
                   onClick={() => setTool('select')}
                   className="rounded border border-[#B6D5C8] bg-white px-2 py-0.5 text-[11px] text-[#524C44] hover:bg-[#F4EFE6]"
                 >
-                  退出 (Esc)
+                  {t('rightPanel.exit')}
                 </button>
               </div>
               {measureProjection ? (
                 <div className="rounded-md border border-[#C6DFD4] bg-white p-2.5 space-y-2 text-[#2A2723]">
                   <div className="flex items-baseline justify-between">
-                    <span className="text-[11px] text-[#787066]">总距离</span>
+                    <span className="text-[11px] text-[#787066]">{t('rightPanel.distance')}</span>
                     <div className="font-mono">
                       <span className="text-base font-semibold text-[#2B6251]">
                         {formatLength(measureProjection.distanceCm, unit)}
@@ -230,55 +239,53 @@ export function RightPanel({ onRotatePlacement, onClearMeasurement }: RightPanel
                   </div>
                   <div className="grid grid-cols-3 gap-1.5 text-center font-mono text-[11px]">
                     <div className="rounded bg-[#F6F2EA] px-1.5 py-1">
-                      <div className="text-[10px] font-sans text-[#837B70]">水平 ΔX</div>
+                      <div className="text-[10px] font-sans text-[#837B70]">
+                        {t('rightPanel.horizontal')}
+                      </div>
                       <div>{formatLength(measureProjection.dxCm, unit)}</div>
                     </div>
                     <div className="rounded bg-[#F6F2EA] px-1.5 py-1">
-                      <div className="text-[10px] font-sans text-[#837B70]">垂直 ΔY</div>
+                      <div className="text-[10px] font-sans text-[#837B70]">
+                        {t('rightPanel.vertical')}
+                      </div>
                       <div>{formatLength(measureProjection.dyCm, unit)}</div>
                     </div>
                     <div className="rounded bg-[#F6F2EA] px-1.5 py-1">
-                      <div className="text-[10px] font-sans text-[#837B70]">角度</div>
+                      <div className="text-[10px] font-sans text-[#837B70]">
+                        {t('rightPanel.angle')}
+                      </div>
                       <div>{measureProjection.angleDeg}°</div>
                     </div>
                   </div>
                   <div className="flex items-center justify-between pt-0.5 text-[11px] text-[#6D665C]">
                     <span>
-                      {measureProjection.locked
-                        ? '已定格（再次点击开始新测距）'
-                        : '点击画布确定终点'}
+                      {measureProjection.locked ? t('rightPanel.frozen') : t('rightPanel.end')}
                     </span>
                     <button
                       type="button"
                       onClick={onClearMeasurement}
                       className="text-[#2B6251] hover:underline"
                     >
-                      清除
+                      {t('canvasStage.clear')}
                     </button>
                   </div>
                 </div>
               ) : (
-                <p className="leading-relaxed text-[11px]">
-                  在 2D 平面依次点击两点即可量距。自动吸附墙内缘、门窗边缘与家具角点，支持
-                  0°/45°/90° 锁角（按住 Shift 自由角度），右键清除，按 Esc 退出。
-                </p>
+                <p className="leading-relaxed text-[11px]">{t('rightPanel.measureHint')}</p>
               )}
             </div>
           ) : !selectedItem ? (
             <div className="rounded-lg border border-dashed border-[#D6CEBE] bg-white/60 p-4 text-center space-y-1.5">
-              <div className="text-xs font-medium text-[#524C44]">未选中对象</div>
+              <div className="text-xs font-medium text-[#524C44]">{t('rightPanel.empty')}</div>
               <p className="text-[11px] text-[#8B8377] leading-relaxed">
-                在 2D 平面或 3D
-                白描画布中点击墙体、门窗或家具即可编辑参数：单击选单段墙、双击选整条共线墙、
-                Shift+点击可混选墙体、门窗和家具，2D
-                下从空白处拖动可框选；拖动家具自动吸附墙面与邻近家具并显示实时净距（按住 Shift
-                自由微调），按{' '}
+                {t('rightPanel.editHint')}{' '}
                 <kbd className="rounded border border-[#D4CCB9] bg-[#F4EFE6] px-1">M</kbd>{' '}
-                开启测量标尺，按{' '}
-                <kbd className="rounded border border-[#D4CCB9] bg-[#F4EFE6] px-1">R</kbd> 旋转
-                90°，按 <kbd className="rounded border border-[#D4CCB9] bg-[#F4EFE6] px-1">[</kbd>/
+                {t('rightPanel.measureKey')}{' '}
+                <kbd className="rounded border border-[#D4CCB9] bg-[#F4EFE6] px-1">R</kbd>{' '}
+                {t('rightPanel.rotateKey')}{' '}
+                <kbd className="rounded border border-[#D4CCB9] bg-[#F4EFE6] px-1">[</kbd>/
                 <kbd className="rounded border border-[#D4CCB9] bg-[#F4EFE6] px-1">]</kbd>{' '}
-                折叠侧栏。
+                {t('rightPanel.collapseHint')}
               </p>
             </div>
           ) : (

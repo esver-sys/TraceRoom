@@ -1,6 +1,7 @@
 import { polygonBounds, quantize } from '@traceroom/core'
 import type { FloorplanUnderlay } from '@traceroom/renderer'
 import type { SceneDocument } from '@traceroom/schema'
+import { i18n } from '../i18n/index.js'
 
 const SUPPORTED_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp'])
 const MAX_UNDERLAY_EDGE_PX = 2400
@@ -17,9 +18,9 @@ function readFileAsDataUrl(file: File): Promise<string> {
     const reader = new FileReader()
     reader.onload = () => {
       if (typeof reader.result === 'string') resolve(reader.result)
-      else reject(new Error('读取底图文件失败'))
+      else reject(new Error(i18n.t('underlayImage.read')))
     }
-    reader.onerror = () => reject(new Error('读取底图文件失败'))
+    reader.onerror = () => reject(new Error(i18n.t('underlayImage.read')))
     reader.readAsDataURL(file)
   })
 }
@@ -28,24 +29,24 @@ function loadImageElement(dataUrl: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image()
     img.onload = () => resolve(img)
-    img.onerror = () => reject(new Error('无法解析图片，请确认文件为有效的 PNG / JPG / WebP'))
+    img.onerror = () => reject(new Error(i18n.t('underlayImage.decode')))
     img.src = dataUrl
   })
 }
 
 export async function loadUnderlayImageFile(file: File): Promise<LoadedUnderlayImage> {
   if (file.type && !SUPPORTED_TYPES.has(file.type)) {
-    throw new Error('仅支持 PNG、JPG 或 WebP 格式的户型底图')
+    throw new Error(i18n.t('underlayImage.format'))
   }
   if (file.size > MAX_FILE_BYTES) {
-    throw new Error('底图文件过大（上限 20 MB），请先压缩后上传')
+    throw new Error(i18n.t('underlayImage.large'))
   }
   const rawUrl = await readFileAsDataUrl(file)
   const img = await loadImageElement(rawUrl)
   const srcW = img.naturalWidth || img.width
   const srcH = img.naturalHeight || img.height
   if (srcW < 16 || srcH < 16) {
-    throw new Error('图片尺寸过小，无法作为户型底图')
+    throw new Error(i18n.t('underlayImage.small'))
   }
 
   const maxEdge = Math.max(srcW, srcH)
@@ -104,10 +105,10 @@ export function applyUnderlayScaleCalibration(
   realDistanceCm: number,
 ): FloorplanUnderlay {
   if (!Number.isFinite(realDistanceCm) || realDistanceCm < 10 || realDistanceCm > 10000) {
-    throw new Error('实测长度需在 10–10000 cm 之间')
+    throw new Error(i18n.t('underlayImage.range'))
   }
   if (!Number.isFinite(calibration.pixelDistance) || calibration.pixelDistance < 1) {
-    throw new Error('标定两点距离过近，请重新选择底图上的两端点')
+    throw new Error(i18n.t('underlayImage.points'))
   }
   const nextCmPerPixel = realDistanceCm / calibration.pixelDistance
   const scale = nextCmPerPixel / underlay.cmPerPixel

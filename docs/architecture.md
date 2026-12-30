@@ -181,6 +181,10 @@ flowchart TD
 
 ### 3.5 Web 工作台与内置 AI（`@traceroom/web`）
 
+**界面语言**。工作台通过 `apps/web/src/i18n/index.ts` 初始化 `i18next` 和 `react-i18next`。组件用 `useTranslation()` 响应切换，Store、视口回调和内置 AI 在执行时调用同一实例的 `i18n.t()`。手动选择保存在浏览器的 `traceroom:language`，优先于浏览器语言列表，未匹配时回退到中文。语言偏好独立于场景、撤销记录和 MCP 同步。
+
+新增文案时，在 `zh.ts` 和 `en.ts` 中使用相同的键和插值参数。素材和模板按稳定 ID 查找。增加语言时，按 `typeof zh` 定义资源，并在入口的 `resources` 和 `languages` 中登记资源与语言自称。运行 `pnpm --filter @traceroom/web test` 和 `pnpm test:e2e i18n.spec.ts` 验证翻译和切换行为。
+
 选中家具或墙体时，`OverlayLayer` 用当前预览几何生成标尺，`ViewportLabels` 通过 `onMeasurementsChange` 同步属性读数和屏幕标注。相机移动只重新投影。标注携带编辑对象 ID 和数值，点击后由 `resolveItemGapEdit()`、`resolveWallGapEdit()` 或 `resolveWallAngleEdit()` 根据当前文档计算编辑参数，经过内核校验后提交。多选时，按下已选对象后延迟到松手时判断单击。整组拖动通过 `previewSelectionMove()` 同步预览家具、门窗和所选墙，松手调用 `TraceRoomEngine.moveSelection()` 一次提交。独立墙和纯墙体多选沿用 `previewWallGroupEdit()`，按角点 ID 去重后应用平移向量。单墙两端都不与其他墙共用时可以自由平移，否则单墙拖动只取法向位移。画布的墙长标注传递对应墙段 ID 列表，单段和共线总长均调用 `modifyWalls({ wallIds, lengthCm })`，固定起点调整末端。多选相连墙时，`wallCornerHandles()` 按角点 ID 去重，拖动共用端点复用单个 `modifyWall` 命令。3D 拖动已选墙身时，按拾取高度确定平移平面。画墙时 `setDrawLength()` 设置定长或传入 `null` 解除，定长预览和提交使用同一终点，`addWall` 的 `precise` 选项保留 0.1 cm 坐标精度并禁用普通的近角吸附。
 - **构建与状态**：`Vite 6 + React 19 + Tailwind CSS v4 + Zustand + Dexie.js`。
 - **内置 AI 双模式**：

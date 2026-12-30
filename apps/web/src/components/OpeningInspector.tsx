@@ -12,6 +12,9 @@ import {
 } from '@traceroom/core'
 import type { ModifyOpeningInput, Opening, SceneDocument, Unit } from '@traceroom/schema'
 import { Trash2 } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import { i18n } from '../i18n/index.js'
+import { roomName } from '../i18n/scene.js'
 import { useStudioStore } from '../store/use-studio-store.js'
 
 import { LengthField } from './DimensionField.js'
@@ -27,8 +30,8 @@ export function openingMeasurements(
   const { x, y } = geom.tangent
   const horizontal = Math.abs(x) >= Math.abs(y)
   const forward = (horizontal ? x : y) > 0
-  const first = horizontal ? '左' : '上'
-  const last = horizontal ? '右' : '下'
+  const first = horizontal ? i18n.t('openingInspector.left') : i18n.t('openingInspector.top')
+  const last = horizontal ? i18n.t('openingInspector.right') : i18n.t('openingInspector.bottom')
   const fromStart = quantize(opening.offsetCm - opening.width / 2)
   const fromEnd = quantize(geom.length - opening.offsetCm - opening.width / 2)
   const d1 = forward ? fromStart : fromEnd
@@ -36,11 +39,17 @@ export function openingMeasurements(
   return {
     start: forward ? first : last,
     end: forward ? last : first,
-    label: `${first}距 ${formatLengthValue(d1, unit)} · ${last}距 ${formatLength(d2, unit)}`,
+    label: i18n.t('openingInspector.distances', {
+      first,
+      size: formatLengthValue(d1, unit),
+      last,
+      size4: formatLength(d2, unit),
+    }),
   }
 }
 
 export function OpeningInspector({ opening }: { opening: Opening }) {
+  const { t } = useTranslation()
   const { engine, doc, showToast } = useStudioStore()
   const def = getCatalogItem(opening.catalogId)
   const measurements = openingMeasurements(doc, opening)
@@ -52,7 +61,7 @@ export function OpeningInspector({ opening }: { opening: Opening }) {
     try {
       engine.modifyOpening({ openingId: opening.id, ...patch })
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '门窗编辑失败')
+      showToast(err instanceof Error ? err.message : t('openingInspector.failed'))
     }
   }
   const field = (
@@ -87,15 +96,18 @@ export function OpeningInspector({ opening }: { opening: Opening }) {
     <div className="space-y-3 text-[#524C44]">
       <div className="flex items-center justify-between">
         <div>
-          <h3 className="text-sm font-semibold text-[#2A2723]">{def.name}</h3>
+          <h3 className="text-sm font-semibold text-[#2A2723]">{t(`catalog.${def.id}.name`)}</h3>
           <p className="mt-1 text-[11px] text-[#787066]">
-            墙体 {wall.id} · 墙高 {formatLength(wall.height, doc.meta.unit)}
+            {t('openingInspector.wall', {
+              id: wall.id,
+              size: formatLength(wall.height, doc.meta.unit),
+            })}
           </p>
         </div>
         <button
           type="button"
-          title="删除门窗 (Delete)"
-          aria-label="删除门窗"
+          title={t('openingInspector.deleteKey')}
+          aria-label={t('openingInspector.delete')}
           onClick={() => engine.removeOpening(opening.id)}
           className="rounded border border-[#E6C5C5] bg-white p-1.5 text-[#A83838] hover:bg-[#FDF2F2]"
         >
@@ -103,28 +115,32 @@ export function OpeningInspector({ opening }: { opening: Opening }) {
         </button>
       </div>
       <div className="space-y-2 rounded-lg border border-[#E2DACB] bg-white p-3">
-        <div className="text-xs font-medium">沿墙位置（{doc.meta.unit}）</div>
+        <div className="text-xs font-medium">
+          {t('openingInspector.offset', { unit: doc.meta.unit })}
+        </div>
         <div className="rounded bg-[#EDF6F2] px-2 py-2 text-center text-xs text-[#2B6251] tabular-nums">
           {measurements.label}
         </div>
-        {field('offsetCm', `中心距${measurements.start}端墙角`, 0)}
+        {field('offsetCm', t('openingInspector.center', { start: measurements.start }), 0)}
         <p className="text-[11px] text-[#787066]">
-          两侧距离从洞口边缘量到墙角，沿墙拖动可调整位置；在 2D/3D
-          中可拖动门窗左右手柄直接调宽度（默认 {formatLength(5, doc.meta.unit)} 步进，按住 Shift{' '}
-          {formatLength(1, doc.meta.unit)} 微调）；3D
-          全高墙下可拖顶部手柄调高度、拖窗户底边或窗体调窗台高度。
+          {t('openingInspector.instructions', {
+            size: formatLength(5, doc.meta.unit),
+            size2: formatLength(1, doc.meta.unit),
+          })}
         </p>
       </div>
       <div className="space-y-2 rounded-lg border border-[#E2DACB] bg-white p-3">
-        <div className="text-xs font-medium">洞口尺寸（{doc.meta.unit}）</div>
+        <div className="text-xs font-medium">
+          {t('openingInspector.dimensions', { unit: doc.meta.unit })}
+        </div>
         <div className="grid grid-cols-2 gap-2">
-          {field('width', '宽度', minWidth, maxWidth)}
-          {field('height', '高度', minHeight, maxHeight)}
+          {field('width', t('openingInspector.width'), minWidth, maxWidth)}
+          {field('height', t('openingInspector.height'), minHeight, maxHeight)}
           {opening.placementType === 'in_wall' &&
-            field('sillHeight', '窗台高度', 0, wall.height - opening.height)}
+            field('sillHeight', t('openingInspector.sill'), 0, wall.height - opening.height)}
           {opening.catalogId === 'window_bay' && (
             <LengthField
-              label="外挑深度"
+              label={t('openingInspector.depth')}
               valueCm={opening.bayDepthCm ?? DEFAULT_BAY_DEPTH_CM}
               minCm={MIN_BAY_DEPTH_CM}
               maxCm={MAX_BAY_DEPTH_CM}
@@ -136,21 +152,32 @@ export function OpeningInspector({ opening }: { opening: Opening }) {
       </div>
       {(opening.catalogId === 'door_single' || opening.catalogId === 'door_double') && (
         <div className="space-y-2 rounded-lg border border-[#E2DACB] bg-white p-3">
-          <div className="text-xs font-medium">开门方向{room && ` · 以${room.name}为准`}</div>
+          <div className="text-xs font-medium">
+            {t('openingInspector.swing')}
+            {room && t('openingInspector.relative', { name: roomName(room.name) })}
+          </div>
           <div className="grid grid-cols-2 gap-2">
-            {choice(inward ? '内开' : '正面开', swing.side === (inward ?? 'front'), () =>
-              update({ swing: { ...swing, side: inward ?? 'front' } }),
+            {choice(
+              inward ? t('openingInspector.in') : t('openingInspector.front'),
+              swing.side === (inward ?? 'front'),
+              () => update({ swing: { ...swing, side: inward ?? 'front' } }),
             )}
-            {choice(inward ? '外开' : '背面开', swing.side !== (inward ?? 'front'), () =>
-              update({ swing: { ...swing, side: inward === 'back' ? 'front' : 'back' } }),
+            {choice(
+              inward ? t('openingInspector.out') : t('openingInspector.back'),
+              swing.side !== (inward ?? 'front'),
+              () => update({ swing: { ...swing, side: inward === 'back' ? 'front' : 'back' } }),
             )}
             {opening.catalogId === 'door_single' && (
               <>
-                {choice(`${measurements.start}侧铰链`, swing.hinge === 'start', () =>
-                  update({ swing: { ...swing, hinge: 'start' } }),
+                {choice(
+                  t('openingInspector.startHinge', { start: measurements.start }),
+                  swing.hinge === 'start',
+                  () => update({ swing: { ...swing, hinge: 'start' } }),
                 )}
-                {choice(`${measurements.end}侧铰链`, swing.hinge === 'end', () =>
-                  update({ swing: { ...swing, hinge: 'end' } }),
+                {choice(
+                  t('openingInspector.endHinge', { end: measurements.end }),
+                  swing.hinge === 'end',
+                  () => update({ swing: { ...swing, hinge: 'end' } }),
                 )}
               </>
             )}
