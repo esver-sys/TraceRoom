@@ -1,7 +1,7 @@
 import { type Vec2, pointInPolygon, polygonSignedArea } from '@traceroom/core'
 import { describe, expect, it } from 'vitest'
-import { sketchifyLineSegments } from '../../src/materials.js'
-import { clipPolygonToConcavePolygon } from '../../src/viewport/floor-layer.js'
+import { clipPolygonToConcavePolygon } from '../../src/layers/floor-layer.js'
+import { sketchifyLineSegments } from '../../src/shared/materials.js'
 
 function totalArea(polys: readonly Vec2[][]): number {
   return polys.reduce((sum, p) => sum + Math.abs(polygonSignedArea(p)), 0)

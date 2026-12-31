@@ -2,8 +2,12 @@ import { getCatalogItem } from '@traceroom/catalog'
 import { type Vec2, type WallGeometry, dist } from '@traceroom/core'
 import type { Opening } from '@traceroom/schema'
 import * as THREE from 'three'
-import { CUTAWAY_HEIGHT } from '../wall-layer.js'
-import type { OpeningResizeHandleId, OpeningResizeHandleProjection, ViewMode } from './types.js'
+import { openingPlaneHeight } from '../../shared/wall-display.js'
+import type {
+  OpeningResizeHandleId,
+  OpeningResizeHandleProjection,
+  ViewMode,
+} from '../../viewport/types.js'
 
 export interface ComputedOpeningResizeHandle extends OpeningResizeHandleProjection {
   planeY: number
@@ -62,8 +66,7 @@ export function computeOpeningResizeHandles(
   const cy = geom.start.y + geom.tangent.y * opening.offsetCm
 
   if (canWidth) {
-    const planeY =
-      mode === '2d' ? 0 : isCutaway ? CUTAWAY_HEIGHT / 2 : opening.sillHeight + opening.height / 2
+    const planeY = mode === '2d' ? 0 : openingPlaneHeight(opening, isCutaway)
     const halfW = opening.width / 2
     const startWorld = new THREE.Vector3(
       cx - geom.tangent.x * halfW,

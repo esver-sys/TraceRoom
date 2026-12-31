@@ -12,10 +12,10 @@ import {
   quantize,
 } from '@traceroom/core'
 import * as THREE from 'three'
-import { normalizeWallAngleDeg, wallCornerHandles } from '../plan-interaction.js'
+import { computeItemResizeHandles } from '../interaction/items/handles.js'
+import { computeOpeningResizeHandles } from '../interaction/openings/handles.js'
+import { normalizeWallAngleDeg, wallCornerHandles } from '../shared/plan-geometry.js'
 import type { ViewportCamera } from './camera.js'
-import { computeItemResizeHandles } from './item-handles.js'
-import { computeOpeningResizeHandles } from './opening-handles.js'
 import type { ViewportScene } from './scene.js'
 import type {
   ClearanceLabelProjection,

@@ -2,8 +2,8 @@ import { getThemePalette } from '@traceroom/catalog'
 import { createBlankRoomDoc, createOpenLPlanDoc, createThreeBedroomDoc } from '@traceroom/core'
 import { Mesh, ShaderMaterial, Vector2 } from 'three'
 import { describe, expect, it, vi } from 'vitest'
-import { disposeObject3D } from '../../src/materials.js'
-import { WallLayer } from '../../src/wall-layer.js'
+import { WallLayer } from '../../src/layers/wall-layer.js'
+import { disposeObject3D } from '../../src/shared/materials.js'
 
 describe('Wall layer', () => {
   it('builds both wall finishes and releases the previous geometry when rebuilding', () => {

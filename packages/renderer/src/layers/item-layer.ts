@@ -2,7 +2,7 @@ import { type ThemePalette, getCatalogItem } from '@traceroom/catalog'
 import { degToRad, localToWorld2D, normalizeAngleDeg, quantize } from '@traceroom/core'
 import type { ColorSlots, Dimensions, SceneDocument, SceneItem } from '@traceroom/schema'
 import * as THREE from 'three'
-import { createThreeToneMaterial, createWideEdges, disposeObject3D } from '../materials.js'
+import { createThreeToneMaterial, createWideEdges, disposeObject3D } from '../shared/materials.js'
 
 interface ItemRenderEntry {
   item: SceneItem

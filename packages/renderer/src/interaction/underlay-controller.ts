@@ -1,8 +1,8 @@
 import { type Vec2, dist, quantize } from '@traceroom/core'
-import type { ViewportCamera } from './camera.js'
-import type { ViewportLabels } from './labels.js'
-import type { ViewportScene } from './scene.js'
-import type { ViewportCallbacks } from './types.js'
+import type { ViewportCamera } from '../viewport/camera.js'
+import type { ViewportLabels } from '../viewport/labels.js'
+import type { ViewportScene } from '../viewport/scene.js'
+import type { ViewportCallbacks } from '../viewport/types.js'
 
 interface UnderlayDragState {
   pointerId: number

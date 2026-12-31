@@ -1,6 +1,6 @@
 import { degToRad } from '@traceroom/core'
 import * as THREE from 'three'
-import type { FloorplanUnderlay, ViewMode } from './types.js'
+import type { FloorplanUnderlay, ViewMode } from '../viewport/types.js'
 
 const UNDERLAY_Y = -0.1
 

@@ -1,8 +1,8 @@
 import { type Vec2, type WallGeometry, localToWorld2D } from '@traceroom/core'
 import type { SceneItem } from '@traceroom/schema'
 import * as THREE from 'three'
-import type { ViewportCamera } from './camera.js'
-import type { ViewportScene } from './scene.js'
+import type { ViewportCamera } from '../viewport/camera.js'
+import type { ViewportScene } from '../viewport/scene.js'
 
 export function worldToItemLocal2D(item: SceneItem, pt: Vec2): Vec2 {
   return localToWorld2D(

@@ -2,7 +2,11 @@ import { getCatalogItem } from '@traceroom/catalog'
 import { type Vec2, dist, localToWorld2D } from '@traceroom/core'
 import type { SceneItem } from '@traceroom/schema'
 import * as THREE from 'three'
-import type { ItemResizeHandleId, ItemResizeHandleProjection, ViewMode } from './types.js'
+import type {
+  ItemResizeHandleId,
+  ItemResizeHandleProjection,
+  ViewMode,
+} from '../../viewport/types.js'
 
 const ITEM_OVERLAY_PAD_CM = 4
 

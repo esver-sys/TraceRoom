@@ -1,11 +1,11 @@
 import type { Vec2 } from '@traceroom/core'
 import type { SceneDocument } from '@traceroom/schema'
 import * as THREE from 'three'
-import { ViewportCamera } from './viewport/camera.js'
-import { ViewportLabels } from './viewport/labels.js'
-import { PlanEditor } from './viewport/plan-editor.js'
-import { ViewportPointer } from './viewport/pointer.js'
-import { ViewportScene } from './viewport/scene.js'
+import { PlanEditor } from '../interaction/plan-editor.js'
+import { ViewportPointer } from '../interaction/pointer.js'
+import { ViewportCamera } from './camera.js'
+import { ViewportLabels } from './labels.js'
+import { ViewportScene } from './scene.js'
 import type {
   FloorplanUnderlay,
   InteractionTool,
@@ -14,14 +14,14 @@ import type {
   ViewMode,
   ViewportCallbacks,
   WallCutawayMode,
-} from './viewport/types.js'
+} from './types.js'
 
 export {
   isItemPlacementTool,
   isOpeningPlacementTool,
   isWallDrawTool,
   wallSideLabel,
-} from './viewport/types.js'
+} from './types.js'
 export type {
   AuditFrame,
   ClearanceLabelProjection,
@@ -51,7 +51,7 @@ export type {
   WallCutawayMode,
   WallSelectOptions,
   WallSelectionProjection,
-} from './viewport/types.js'
+} from './types.js'
 export { getWallRoomSide, pointInPolygon, pointToSegmentDistance } from '@traceroom/core'
 
 export class TraceRoomViewport {
@@ -120,7 +120,7 @@ export class TraceRoomViewport {
     this.pointer.cancelItemInteraction()
     this.cancelWallInteraction()
     this.cancelOpeningInteraction()
-    this.plan.finishDrawChain()
+    this.plan.drawing.finishDrawChain()
     this.camera.setViewMode(mode)
     this.refreshView()
     this.layers.overlay.rebuild(this.layers.doc, mode)
@@ -146,8 +146,8 @@ export class TraceRoomViewport {
 
   public setTool(tool: InteractionTool): void {
     this.pointer.cancelItemInteraction()
-    this.pointer.resetPlacementRotation()
-    this.pointer.clearDynamicOverlays()
+    this.pointer.placement.resetPlacementRotation()
+    this.pointer.placement.clearDynamicOverlays()
     this.plan.setTool(tool)
   }
 
@@ -156,7 +156,7 @@ export class TraceRoomViewport {
   }
 
   public rotatePlacementPreview(deltaDeg = 90): boolean {
-    return this.pointer.rotatePlacementPreview(deltaDeg)
+    return this.pointer.placement.rotatePlacementPreview(deltaDeg)
   }
 
   public clearMeasurement(): void {
@@ -212,13 +212,13 @@ export class TraceRoomViewport {
   }
 
   public cancelWallInteraction(): boolean {
-    const cancelled = this.plan.draggingWall
-    this.plan.cancelWallInteraction()
+    const cancelled = this.plan.walls.draggingWall
+    this.plan.walls.cancelWallInteraction()
     return cancelled
   }
 
   public cancelOpeningInteraction(): boolean {
-    return this.plan.cancelOpeningInteraction()
+    return this.plan.openings.cancelOpeningInteraction()
   }
 
   public cancelItemInteraction(): boolean {
@@ -226,11 +226,11 @@ export class TraceRoomViewport {
   }
 
   public setDrawLength(lengthCm: number | null): void {
-    this.plan.setDrawLength(lengthCm)
+    this.plan.drawing.setDrawLength(lengthCm)
   }
 
   public finishWallDrawing(): void {
-    this.plan.finishDrawChain()
+    this.plan.drawing.finishDrawChain()
   }
 
   public focusAudit(points: readonly Vec2[] | null): void {

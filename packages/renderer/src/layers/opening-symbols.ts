@@ -6,7 +6,8 @@ import {
   createThreeToneMaterial,
   createWideEdges,
   createWideLineFromSegments,
-} from './materials.js'
+} from '../shared/materials.js'
+
 export const PLAN2D_WALL_HEIGHT = 2.4
 
 export class OpeningSymbols {

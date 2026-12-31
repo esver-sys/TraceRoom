@@ -6,7 +6,7 @@ import {
   snapDrawAngle,
   wallDragInput,
   wallDragInputWithMeta,
-} from '../../src/plan-interaction.js'
+} from '../../src/shared/plan-geometry.js'
 
 function plan() {
   const doc = createBlankRoomDoc()

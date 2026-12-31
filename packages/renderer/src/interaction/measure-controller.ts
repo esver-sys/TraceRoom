@@ -1,7 +1,7 @@
 import { type Vec2, dist, snapMeasurePoint } from '@traceroom/core'
-import type { ViewportCamera } from './camera.js'
-import type { ViewportLabels } from './labels.js'
-import type { ViewportScene } from './scene.js'
+import type { ViewportCamera } from '../viewport/camera.js'
+import type { ViewportLabels } from '../viewport/labels.js'
+import type { ViewportScene } from '../viewport/scene.js'
 
 export class MeasureController {
   constructor(

@@ -16,10 +16,11 @@ import {
   createThreeToneMaterial,
   createWideLineFromSegments,
   disposeObject3D,
-} from './materials.js'
+} from '../shared/materials.js'
+import { pickOpening } from '../shared/plan-geometry.js'
+import { CUTAWAY_HEIGHT } from '../shared/wall-display.js'
 import { OpeningSymbols, PLAN2D_WALL_HEIGHT } from './opening-symbols.js'
-import { pickOpening } from './plan-interaction.js'
-export const CUTAWAY_HEIGHT = 18
+
 interface WallRenderEntry {
   geom: WallGeometry
   wallId: string

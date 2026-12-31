@@ -14,9 +14,12 @@ import {
 } from '@traceroom/core'
 import type { Opening, SceneDocument } from '@traceroom/schema'
 import * as THREE from 'three'
-import { createWideEdges, createWideLineFromSegments, disposeObject3D } from '../materials.js'
-import { CUTAWAY_HEIGHT, type WallLayer } from '../wall-layer.js'
-import { type ItemLayer, buildParametricItemGroup } from './item-layer.js'
+import {
+  createWideEdges,
+  createWideLineFromSegments,
+  disposeObject3D,
+} from '../shared/materials.js'
+import { CUTAWAY_HEIGHT, openingPlaneHeight } from '../shared/wall-display.js'
 import {
   type InteractionTool,
   type ItemPlacementPreview,
@@ -27,7 +30,9 @@ import {
   type ViewMode,
   isOpeningPlacementTool,
   isWallDrawTool,
-} from './types.js'
+} from '../viewport/types.js'
+import { type ItemLayer, buildParametricItemGroup } from './item-layer.js'
+import type { WallLayer } from './wall-layer.js'
 
 export class OverlayLayer {
   readonly group = new THREE.Group()
@@ -164,7 +169,7 @@ export class OverlayLayer {
     if (mode === '3d') {
       const isCutaway = this.walls.isWallCutaway(op.wallId)
       const boxH = isCutaway ? CUTAWAY_HEIGHT + 2 : op.height + 4
-      const boxY = isCutaway ? CUTAWAY_HEIGHT / 2 : op.sillHeight + op.height / 2
+      const boxY = openingPlaneHeight(op, isCutaway)
       const fillGeom = new THREE.BoxGeometry(op.width + 2, Math.max(4, boxH - 1), thickness + 4)
       fillGeom.translate(0, boxY, 0)
       group.add(

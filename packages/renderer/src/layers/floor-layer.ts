@@ -9,7 +9,7 @@ import {
 } from '@traceroom/core'
 import type { RoomMeta, SceneDocument } from '@traceroom/schema'
 import * as THREE from 'three'
-import { createWideLineFromSegments, disposeObject3D } from '../materials.js'
+import { createWideLineFromSegments, disposeObject3D } from '../shared/materials.js'
 
 /**
  * Sutherland-Hodgman 2D polygon clip against a convex polygon (CCW or CW).
