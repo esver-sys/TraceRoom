@@ -14,6 +14,21 @@ function fittedCamera() {
 }
 
 describe('Viewport camera', () => {
+  it('centres the audit region and keeps its plan projection aligned after zooming', () => {
+    const camera = fittedCamera()
+    camera.setViewMode('2d')
+    camera.focusPlan([
+      { x: 40, y: 20 },
+      { x: 120, y: 60 },
+    ])
+    for (const factor of [1, 1.2]) {
+      camera.zoomBy(factor)
+      camera.update(true)
+      expect(camera.planOrigin.x + 80 / camera.planCmPerPixel).toBeCloseTo(500)
+      expect(camera.planOrigin.y + 40 / camera.planCmPerPixel).toBeCloseTo(300)
+    }
+  })
+
   it('fits the room, preserves visible height across modes and clamps zoom', () => {
     const camera = fittedCamera()
     const perspective = camera.active

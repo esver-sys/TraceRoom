@@ -80,7 +80,7 @@ function measureBottleneck(
     obstacles.some(({ item }) => item.transform.rotationDeg % 90 !== 0)
   )
     return
-  let best: { gap: number; items: SceneItem[] } | undefined
+  let best: { gap: number; items: SceneItem[]; start: Vec2; end: Vec2 } | undefined
   for (const horizontal of [true, false]) {
     const axis = horizontal ? 'x' : 'y'
     const min = horizontal ? 'minX' : 'minY'
@@ -99,6 +99,7 @@ function measureBottleneck(
       let edge = start
       let previous: SceneItem | undefined
       let gap = 0
+      let from = start
       let items: SceneItem[] = []
       for (const { item, bounds } of sorted) {
         if (cross <= bounds[acrossMin] || cross >= bounds[acrossMax] || bounds[max] <= edge)
@@ -106,6 +107,7 @@ function measureBottleneck(
         if (bounds[min] >= end) break
         if (bounds[min] - edge > gap) {
           gap = bounds[min] - edge
+          from = edge
           items = previous ? [previous, item] : [item]
         }
         edge = bounds[max]
@@ -113,9 +115,14 @@ function measureBottleneck(
       }
       if (previous && end - edge > gap) {
         gap = end - edge
+        from = edge
         items = [previous]
       }
-      if (items.length && gap + EPSILON < (best?.gap ?? PASSAGE_CM)) best = { gap, items }
+      if (items.length && gap + EPSILON < (best?.gap ?? PASSAGE_CM)) {
+        const point = (along: number) =>
+          horizontal ? { x: along, y: cross } : { x: cross, y: along }
+        best = { gap, items, start: point(from), end: point(from + gap) }
+      }
     }
   }
   return best
@@ -292,6 +299,12 @@ export function checkPassage(
       suggestion: `请将通道拓宽至少 ${quantize(PASSAGE_CM - bottleneck.gap)} cm，或留出其他通路`,
       roomId: room.id,
       itemIds: bottleneck.items.map((item) => item.id),
+      passage: {
+        start: bottleneck.start,
+        end: bottleneck.end,
+        gapCm: quantize(bottleneck.gap),
+        requiredCm: PASSAGE_CM,
+      },
     }
   }
   return {

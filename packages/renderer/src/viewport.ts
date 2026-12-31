@@ -1,3 +1,4 @@
+import type { Vec2 } from '@traceroom/core'
 import type { SceneDocument } from '@traceroom/schema'
 import * as THREE from 'three'
 import { ViewportCamera } from './viewport/camera.js'
@@ -22,6 +23,7 @@ export {
   wallSideLabel,
 } from './viewport/types.js'
 export type {
+  AuditFrame,
   ClearanceLabelProjection,
   DrawWallPreview,
   FloorplanUnderlay,
@@ -229,6 +231,15 @@ export class TraceRoomViewport {
 
   public finishWallDrawing(): void {
     this.plan.finishDrawChain()
+  }
+
+  public focusAudit(points: readonly Vec2[] | null): void {
+    this.labels.auditActive = points !== null
+    if (!points) return
+    // Switching from 3D derives a new zoom. Apply the audit framing afterwards.
+    this.setViewMode('2d')
+    this.camera.focusPlan(points)
+    this.labels.emitItemSelection()
   }
 
   public fitToScene(): void {

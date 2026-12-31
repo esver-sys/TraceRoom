@@ -216,6 +216,8 @@ export const ValidationCodeSchema = z.enum([
 ])
 export type ValidationCode = z.infer<typeof ValidationCodeSchema>
 
+const PlanPointSchema = CornerSchema.omit({ id: true })
+
 export const ValidationIssueSchema = z.object({
   code: ValidationCodeSchema,
   severity: z.enum(['error', 'warning']),
@@ -224,6 +226,21 @@ export const ValidationIssueSchema = z.object({
   roomId: z.string().optional(),
   itemIds: z.array(z.string()).default([]),
   openingId: z.string().optional(),
+  clearance: z
+    .object({
+      side: z.enum(['front', 'back', 'left', 'right']),
+      zone: z.array(PlanPointSchema).length(4),
+      requiredCm: z.number().positive(),
+    })
+    .optional(),
+  passage: z
+    .object({
+      start: PlanPointSchema,
+      end: PlanPointSchema,
+      gapCm: z.number().nonnegative(),
+      requiredCm: z.number().positive(),
+    })
+    .optional(),
 })
 export type ValidationIssue = z.infer<typeof ValidationIssueSchema>
 

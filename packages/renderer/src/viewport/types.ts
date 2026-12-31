@@ -165,6 +165,12 @@ export interface ItemResizeHandleProjection {
   active?: boolean | undefined
 }
 
+export interface AuditFrame {
+  origin: Vec2
+  scale: number
+  previews: SceneItem[]
+}
+
 export interface ItemSelectionProjection {
   itemId: string
   mode?: 'elevation' | 'height' | undefined
@@ -274,6 +280,7 @@ export interface ViewportCallbacks {
   onOpeningEditCommit?: (input: ModifyOpeningInput) => void
   onSelectItem?: (itemId: string | null, toggle?: boolean) => void
   onItemSelectionChange?: (selection: ItemSelectionProjection | null) => void
+  onAuditFrame?: (frame: AuditFrame) => void
   onSelectRoom?: (roomId: string | null) => void
   onMoveItemCommit?: (itemId: string, x: number, y: number) => void
   onModifyItemCommit?: (input: ModifyItemInput) => void

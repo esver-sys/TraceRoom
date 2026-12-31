@@ -105,6 +105,7 @@ function checkClearances(solids: SceneItem[]): ValidationIssue[] {
           suggestion: `请在「${item.name}」${label}预留 ${space} cm 净距`,
           roomId: item.roomId,
           itemIds: [other.id, item.id],
+          clearance: { side, zone, requiredCm: space },
         })
       }
     }
@@ -120,7 +121,11 @@ function checkClearances(solids: SceneItem[]): ValidationIssue[] {
  * - WARN_WINDOW_BLOCKED (tall item obstructing window opening)
  * - WARN_PASSAGE_NARROW (60 cm walking clearance) and WARN_CLEARANCE_CONFLICT (catalog zones)
  */
-export function validateLayout(doc: SceneDocument, filterRoomId?: string): ValidationIssue[] {
+export function validateLayout(
+  doc: SceneDocument,
+  filterRoomId?: string,
+  options?: { skipPassage?: boolean },
+): ValidationIssue[] {
   const issues: ValidationIssue[] = []
   const items = filterRoomId ? doc.items.filter((i) => i.roomId === filterRoomId) : doc.items
 
@@ -276,6 +281,7 @@ export function validateLayout(doc: SceneDocument, filterRoomId?: string): Valid
         item.transform.z < 160,
     )
     issues.push(...checkClearances(solids))
+    if (options?.skipPassage) continue
     const passage = checkPassage(doc, room, solids)
     if (passage) issues.push(passage)
   }

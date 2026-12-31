@@ -1,4 +1,4 @@
-import { degToRad, polygonBounds } from '@traceroom/core'
+import { type Vec2, degToRad, polygonBounds } from '@traceroom/core'
 import type { SceneDocument } from '@traceroom/schema'
 import * as THREE from 'three'
 import type { ProjectionMode, ViewMode } from './types.js'
@@ -48,6 +48,22 @@ export class ViewportCamera {
 
   get planCmPerPixel(): number {
     return this.orthoFrustumSize / (this.resolution.y * this.orthoZoom)
+  }
+
+  get planOrigin(): Vec2 {
+    return {
+      x: this.resolution.x / 2 - this.target.x / this.planCmPerPixel,
+      y: this.resolution.y / 2 - this.target.z / this.planCmPerPixel,
+    }
+  }
+
+  focusPlan(points: readonly Vec2[]): void {
+    if (!points.length) return
+    const { minX, maxX, minY, maxY, width, depth } = polygonBounds(points)
+    this.desiredTarget.set((minX + maxX) / 2, 0, (minY + maxY) / 2)
+    const aspect = this.resolution.x / this.resolution.y
+    const span = Math.max(360, (width + 120) / aspect, depth + 160)
+    this.desiredOrthoZoom = this.orthoFrustumSize / span
   }
 
   resize(width: number, height: number): void {

@@ -15,6 +15,26 @@ afterEach(() => {
 })
 
 describe('Studio selection and editing', () => {
+  it('discards a pending repair on any intervening engine edit', () => {
+    const { engine, doc } = state()
+    const plant = doc.items.find((i) => i.catalogId === 'plant_pot')
+    if (!plant) throw new Error('Missing plant')
+    engine.modifyItem({ itemId: plant.id, x: 210, y: -35 })
+    const issue = state().issues.find((i) => i.code === 'ERR_OUT_OF_BOUNDS')
+    if (!issue) throw new Error('Missing boundary issue')
+    const revision = engine.getRevision()
+    state().inspectIssue(issue, true)
+    expect(state().audit?.repair).toMatchObject({ move: { itemId: plant.id, x: 199, y: 30.5 } })
+    expect(engine.getRevision()).toBe(revision)
+    engine.modifyItem({ itemId: plant.id, locked: true })
+    expect(state().audit).toBeNull()
+    state().acceptRepair()
+    expect(engine.getRevision()).toBe(revision + 1)
+    engine.undo()
+    engine.undo()
+    expect(state().doc).toEqual(doc)
+  })
+
   it('toggles mixed selections and restores cascaded deletions with one undo', () => {
     const { doc, engine } = state()
     const child = doc.items.find((i) => i.host.type === 'item')

@@ -92,7 +92,8 @@ export function LeftSidebar({ onCapturePng }: LeftSidebarProps) {
     setUnderlayPanelOpen,
     setPrintPreviewOpen,
     toggleLeftSidebar,
-    setSelectedItemId,
+    audit,
+    inspectIssue,
     setSelectedRoomId,
     refreshProjects,
     showToast,
@@ -556,30 +557,51 @@ export function LeftSidebar({ onCapturePng }: LeftSidebarProps) {
                 <div className="space-y-2">
                   {issues.map((issue, idx) => {
                     const { message, suggestion } = issueText(issue, doc)
+                    const active = audit?.issue === issue
+                    const repair = active ? audit.repair : undefined
                     return (
-                      <button
+                      <div
                         key={`${issue.code}-${idx}`}
-                        title={[issue.message, issue.suggestion].join('\n')}
-                        type="button"
-                        onClick={() => {
-                          if (issue.itemIds[0]) setSelectedItemId(issue.itemIds[0])
-                        }}
-                        className={`w-full text-left rounded-lg border p-2.5 text-xs space-y-1 cursor-pointer transition ${
+                        className={`rounded-lg border p-2.5 text-xs space-y-1 ${active ? 'ring-1 ring-current' : ''} ${
                           issue.severity === 'error'
                             ? 'border-[#E6B8B8] bg-[#FDF2F2] text-[#8E2B2B]'
                             : 'border-[#E9D3A3] bg-[#FDF9EC] text-[#7C5310]'
                         }`}
                       >
-                        <div className="flex items-start gap-1.5 font-medium">
-                          {issue.severity === 'error' ? (
-                            <AlertCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
-                          ) : (
-                            <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                        <button
+                          className="w-full cursor-pointer text-left space-y-1 hover:underline"
+                          title={t('audit.locate')}
+                          aria-pressed={active}
+                          type="button"
+                          onClick={() => inspectIssue(issue)}
+                        >
+                          <div className="flex items-start gap-1.5 font-medium">
+                            {issue.severity === 'error' ? (
+                              <AlertCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                            ) : (
+                              <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                            )}
+                            <span>{message}</span>
+                          </div>
+                          {suggestion && (
+                            <p className="text-[11px] opacity-85 pl-5">{suggestion}</p>
                           )}
-                          <span>{message}</span>
-                        </div>
-                        {suggestion && <p className="text-[11px] opacity-85 pl-5">{suggestion}</p>}
-                      </button>
+                        </button>
+                        {issue.severity === 'error' && (
+                          <button
+                            type="button"
+                            onClick={() => inspectIssue(issue, true)}
+                            className="ml-5 mt-1.5 rounded-md border border-current px-2 py-1 text-[11px] font-medium hover:bg-white"
+                          >
+                            {t('audit.preview')}
+                          </button>
+                        )}
+                        {repair && 'reason' in repair && (
+                          <output className="block pl-5 pt-1 text-[11px]">
+                            {t(`audit.${repair.reason}`)}
+                          </output>
+                        )}
+                      </div>
                     )
                   })}
                 </div>

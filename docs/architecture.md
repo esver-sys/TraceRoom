@@ -70,6 +70,8 @@ flowchart TD
   - `WARN_WINDOW_BLOCKED`：高度超过窗台的家具遮挡窗户沿墙投影区间检查。
   - `WARN_PASSAGE_NARROW`（`passage.ts`）。以半径 30 cm 的圆检查距墙内缘和旋转家具轮廓的净距。常规采样间距约 10 cm，每轴最多 120 点，另补最多 120 个边界相切位置，以覆盖正好 60 cm 的水平或垂直通道。按四邻域判断连通性，检查平开门和推拉门内侧是否存在可通行落点。忽略不连通任何门口且常规采样点不足 6 个的小块，保留拥挤度提示。四墙矩形房间与家具均沿坐标轴时，若某个截面上最宽的缝隙也不足 60 cm，按实际轮廓报告该处净距。大场景、斜向与极窄路径仅作近似判断。
   - `WARN_CLEARANCE_CONFLICT`。根据素材的 `clearance` 和局部朝向生成使用区域，检查其他家具是否侵入。排除垂向分离和素材建议的配套摆放，实体重叠独立检测。
+  - `ValidationIssue` 通过可选的 `clearance` 和 `passage` 提供使用区四角、实测截面端点和目标净距。Web 的 `AuditOverlay` 结合门扇扫掠区和家具轮廓绘制 2D 标注。视口仅在体检定位时发送平面投影和拖动预览，标注不写入场景。
+  - `audit.ts` 的 `suggestRepair()` 根据分离轴、墙内缘和使用区边缘生成平移候选，复用家具命令在副本中计算宿主联动，按位移从小到大最多复查 32 个候选。用问题类型、房间、洞口、关联物品和使用区方向比对修复前后的体检记录。采纳时复核版本并提交一次 `modifyItem()`。
 - **语义摘要与 BOM 导出（`digest.ts`、`bom-export.ts`）**：
   - 编译低 Token、信息完备的 `SceneDigest`（房间尺寸、可用墙段、物品真实长宽高、当前体检问题）。
   - 精确核算房间地面净面积、扣除门窗洞口后的墙面净面积及家具采购清单（BOM），并通过 `exportBomToCsv()`（含 UTF-8 BOM 头）与 `exportBomToMarkdown()` 输出工程量与采购明细表。
@@ -213,6 +215,7 @@ flowchart TD
 | 主题契约、素材文件与几何生成 | catalog 的 `themes/`、`items/`、`geometry/` | `tests/integration/catalog.test.ts`、`tests/property/geometry.test.ts` |
 | 墙体几何、分段和房间识别 | core 的 `walls.ts`、`topology.ts` | `tests/unit/wall-joints.test.ts`、`tests/integration/{walls,engine}.test.ts` |
 | 洞口约束与开门干涉 | core 的 `openings.ts`、`validator.ts` | `tests/integration/{openings,validator}.test.ts` |
+| 体检定位与修复 | core 的 `audit.ts`、`passage.ts`、Web 的 `AuditOverlay.tsx` 和 `use-studio-store.ts` | core 的 `tests/integration/{audit,validator}.test.ts`、根目录 `tests/e2e/audit.spec.ts` |
 | 提交、嵌套批次、历史时间线与通知 | core 的 `engine.ts`、`engine/history.ts` | `tests/integration/history.test.ts`、`tests/property/undo-redo.test.ts` |
 | 导入、样式与日光设置 | core 的 `engine/document.ts` | `tests/integration/document.test.ts` |
 | 家具摆放、锁定、吸附净距与台面联动 | core 的 `engine/items.ts`、`walls.ts`、`snapping.ts` | `tests/unit/snapping.test.ts`、`tests/integration/{items,engine}.test.ts` |

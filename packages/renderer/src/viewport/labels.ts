@@ -27,6 +27,7 @@ import type {
 } from './types.js'
 
 export class ViewportLabels {
+  auditActive = false
   constructor(
     private readonly scene: ViewportScene,
     private readonly camera: ViewportCamera,
@@ -526,6 +527,17 @@ export class ViewportLabels {
   }
 
   emitItemSelection(): void {
+    if (this.auditActive && this.camera.mode === '2d' && this.callbacks.onAuditFrame) {
+      const previews = []
+      for (const { item, original } of this.scene.items.entries.values()) {
+        if (item !== original) previews.push(item)
+      }
+      this.callbacks.onAuditFrame({
+        origin: this.camera.planOrigin,
+        scale: 1 / this.camera.planCmPerPixel,
+        previews,
+      })
+    }
     const selection = this.projectItem()
     this.emitMeasurements(selection)
     this.callbacks.onItemSelectionChange?.(selection)

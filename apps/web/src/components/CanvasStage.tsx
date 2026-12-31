@@ -1,5 +1,6 @@
 import { cmToUnit, formatLength, formatLengthValue, getUnitStep, unitToCm } from '@traceroom/core'
 import {
+  type AuditFrame,
   type ClearanceLabelProjection,
   type DrawWallPreview,
   type ItemPlacementPreview,
@@ -32,6 +33,7 @@ import { i18n } from '../i18n/index.js'
 import { domainMessage, itemName, roomName } from '../i18n/scene.js'
 import { useStudioStore } from '../store/use-studio-store.js'
 
+import { AuditOverlay } from './AuditOverlay.js'
 import { openingMeasurements } from './OpeningInspector.js'
 import { MeasurementLabels, useMeasurements } from './SelectionMeasurements.js'
 import { UnderlayPanel } from './UnderlayPanel.js'
@@ -52,6 +54,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
   const { t } = useTranslation()
   const containerRef = useRef<HTMLDivElement | null>(null)
   const viewportRef = useRef<TraceRoomViewport | null>(null)
+  const [auditFrame, setAuditFrame] = useState<AuditFrame | null>(null)
   const [selectionBox, setSelectionBox] = useState<SelectionBox | null>(null)
   const [roomLabels, setRoomLabels] = useState<RoomLabelProjection[]>([])
   const [wallSelection, setWallSelection] = useState<WallSelectionProjection | null>(null)
@@ -71,6 +74,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
   const [drawPreview, setDrawPreview] = useState<DrawWallPreview | null>(null)
 
   const {
+    audit,
     doc,
     viewMode,
     projectionMode,
@@ -125,6 +129,7 @@ export function CanvasStage({ ref }: CanvasStageProps) {
     const el = containerRef.current
     if (!el) return
     const vp = new TraceRoomViewport(el, {
+      onAuditFrame: setAuditFrame,
       onSelectionBoxChange: setSelectionBox,
       onSelectBox: (ids, additive) => useStudioStore.getState().selectBox(ids, additive),
       onSelectWall: (id, options) => useStudioStore.getState().selectWall(id, options),
@@ -418,6 +423,9 @@ export function CanvasStage({ ref }: CanvasStageProps) {
   return (
     <div className="relative flex-1 h-full overflow-hidden">
       <div ref={containerRef} className="w-full h-full" />
+      {audit && viewMode === '2d' && (
+        <AuditOverlay viewport={viewportRef} frame={auditFrame} audit={audit} doc={doc} />
+      )}
 
       {selectionBox && (
         <div

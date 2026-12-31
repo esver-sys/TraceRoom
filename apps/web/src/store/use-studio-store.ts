@@ -1,5 +1,6 @@
 import {
   type HistoryTimelineEntry,
+  type RepairResult,
   STARTER_TEMPLATES,
   type StarterTemplateId,
   TraceRoomEngine,
@@ -14,6 +15,7 @@ import {
   previewSelectionMove,
   previewWallEditResult,
   previewWallGroupEditResult,
+  suggestRepair,
   surfaceOffset,
 } from '@traceroom/core'
 import {
@@ -57,6 +59,9 @@ interface StudioState extends ObjectSelection {
   doc: SceneDocument
   revision: number
   issues: ValidationIssue[]
+  audit: { issue: ValidationIssue; repair?: RepairResult } | null
+  inspectIssue: (issue: ValidationIssue | null, preview?: boolean) => void
+  acceptRepair: () => void
   bom: BomSummary
   historyTimeline: HistoryTimelineEntry[]
   canUndo: boolean
@@ -236,6 +241,7 @@ function selection(
 ) {
   const count = selectedWallIds.length + selectedOpeningIds.length + selectedItemIds.length
   return {
+    audit: null,
     selectedWallIds,
     selectedOpeningIds,
     selectedItemIds,
@@ -469,6 +475,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
     syncFromEngine: () => {
       const history = engine.getHistoryMeta()
       set({
+        audit: null,
         doc: engine.getDocument(),
         revision: engine.getRevision(),
         issues: engine.validate(),
@@ -484,6 +491,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
       set((s) =>
         viewMode === '3d'
           ? {
+              audit: null,
               viewMode,
               tool: isItemPlacementTool(s.tool) ? s.tool : 'select',
               measureProjection: null,
@@ -587,7 +595,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
     setTool: (tool) =>
       set((s) => {
         if (tool === 'select') {
-          return { tool, measureProjection: null, underlayCalibration: null }
+          return { tool, audit: null, measureProjection: null, underlayCalibration: null }
         }
         if (isItemPlacementTool(tool)) {
           return {
@@ -850,6 +858,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
         ...(id && toggle
           ? selection(s.selectedWallIds, s.selectedOpeningIds, toggleId(s.selectedItemIds, id))
           : selection([], [], id ? [id] : [])),
+        audit: id && !toggle && s.audit?.issue.itemIds.includes(id) ? s.audit : null,
         tool: typeof s.tool === 'object' ? 'select' : s.tool,
         rightTab: id ? 'inspector' : s.rightTab,
       })),
@@ -869,7 +878,36 @@ export const useStudioStore = create<StudioState>((set, get) => {
       })
     },
     setHighlightedAddedIds: (highlightedAddedIds) => set({ highlightedAddedIds }),
-    setLeftTab: (leftTab) => set({ leftTab, leftSidebarCollapsed: false }),
+    setLeftTab: (leftTab) => set({ leftTab, leftSidebarCollapsed: false, audit: null }),
+    inspectIssue: (issue, preview) => {
+      if (!issue) return set({ audit: null })
+      const { doc, issues } = get()
+      if (!issues.includes(issue)) return
+      const repair = preview ? suggestRepair(doc, issue) : undefined
+      const id = repair && 'move' in repair ? repair.move.itemId : issue.itemIds[0]
+      set({
+        ...selection([], !id && issue.openingId ? [issue.openingId] : [], id ? [id] : []),
+        selectedRoomId: !id && !issue.openingId ? (issue.roomId ?? null) : null,
+        tool: 'select',
+        viewMode: '2d',
+        rightTab: 'inspector',
+        underlayCalibration: null,
+        measureProjection: null,
+        audit: repair ? { issue, repair } : { issue },
+      })
+    },
+    acceptRepair: () => {
+      // Every engine revision clears the inspection via selection(), including remote edits.
+      const { audit, revision, showToast } = get()
+      const repair = audit?.repair
+      if (!repair || !('move' in repair) || engine.getRevision() !== revision) return
+      try {
+        engine.modifyItem(repair.move)
+        showToast(i18n.t('audit.applied'))
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : String(error))
+      }
+    },
     setRightTab: (rightTab) => set({ rightTab, rightSidebarCollapsed: false }),
 
     showToast: (msg) => {
