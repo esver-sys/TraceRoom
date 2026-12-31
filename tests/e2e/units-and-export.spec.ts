@@ -78,6 +78,11 @@ test('全局单位制切换同步更新墙体、家具与测距显示并保持�
   // 5. 在左侧「体检」面板校验 BOM 导出按钮并打开建筑图纸打印 / PDF 预览弹窗
   await page.getByRole('button', { name: '体检', exact: true }).click()
   await expect(page.getByText('单位 mm')).toBeVisible()
+  const sidebarDownload = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出 CSV', exact: true }).click()
+  const sidebarCsv = await sidebarDownload
+  expect(sidebarCsv.suggestedFilename()).toBe(csvFile.suggestedFilename())
+  expect(await readFile(await sidebarCsv.path(), 'utf8')).toBe(csvText)
   await page.getByRole('button', { name: '打印 / PDF' }).click()
 
   const printDialog = page.getByRole('dialog', { name: '建筑图纸与 BOM 打印预览' })
@@ -86,6 +91,12 @@ test('全局单位制切换同步更新墙体、家具与测距显示并保持�
   await expect(printDialog).toContainText('一、房间面积明细')
   await expect(printDialog).toContainText('二、门窗洞口明细')
   await expect(printDialog).toContainText('三、家具与构件采购清单')
+
+  const printDownload = page.waitForEvent('download')
+  await printDialog.getByRole('button', { name: '导出 CSV', exact: true }).click()
+  const printCsv = await printDownload
+  expect(printCsv.suggestedFilename()).toBe(csvFile.suggestedFilename())
+  expect(await readFile(await printCsv.path(), 'utf8')).toBe(csvText)
 
   // 取消勾选 BOM 表可仅打印纯图纸，按 Esc 关闭预览
   await printDialog.getByLabel('附带 BOM 算量表').uncheck()

@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { TraceRoomEngine, createStarterStudioDoc } from '@traceroom/core'
-import { LocalCanvasBridge } from './bridge.js'
+import { LocalCanvasBridge } from './local/bridge.js'
 import { createTraceRoomMcpServer } from './server.js'
 
 function parseArg(flag: string): string | undefined {

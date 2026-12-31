@@ -2,8 +2,8 @@ import { CATALOG_ITEMS, getThemePalette } from '@traceroom/catalog'
 import { createBlankRoomDoc, createStarterStudioDoc } from '@traceroom/core'
 import { Mesh, Vector2, Vector3 } from 'three'
 import { describe, expect, it, vi } from 'vitest'
-import { disposeObject3D } from '../../src/materials.js'
-import { buildParametricItemGroup } from '../../src/viewport/item-layer.js'
+import { buildParametricItemGroup } from '../../src/layers/item-layer.js'
+import { disposeObject3D } from '../../src/shared/materials.js'
 import { ViewportScene } from '../../src/viewport/scene.js'
 
 describe('Viewport layers', () => {

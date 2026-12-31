@@ -1,5 +1,5 @@
 import { createServer } from 'node:http'
-import { createRemoteHandler, localPairingStore } from '@traceroom/mcp'
+import { createRemoteHandler, localPairingStore } from '@traceroom/mcp/remote'
 
 // Vite proxies the same two paths as Vercel, retaining the browser's Host.
 const handle = createRemoteHandler(localPairingStore())

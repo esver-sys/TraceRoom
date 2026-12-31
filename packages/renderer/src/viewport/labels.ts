@@ -12,10 +12,10 @@ import {
   quantize,
 } from '@traceroom/core'
 import * as THREE from 'three'
-import { normalizeWallAngleDeg, wallCornerHandles } from '../plan-interaction.js'
+import { computeItemResizeHandles } from '../interaction/items/handles.js'
+import { computeOpeningResizeHandles } from '../interaction/openings/handles.js'
+import { normalizeWallAngleDeg, wallCornerHandles } from '../shared/plan-geometry.js'
 import type { ViewportCamera } from './camera.js'
-import { computeItemResizeHandles } from './item-handles.js'
-import { computeOpeningResizeHandles } from './opening-handles.js'
 import type { ViewportScene } from './scene.js'
 import type {
   ClearanceLabelProjection,
@@ -27,6 +27,7 @@ import type {
 } from './types.js'
 
 export class ViewportLabels {
+  auditActive = false
   constructor(
     private readonly scene: ViewportScene,
     private readonly camera: ViewportCamera,
@@ -526,6 +527,17 @@ export class ViewportLabels {
   }
 
   emitItemSelection(): void {
+    if (this.auditActive && this.camera.mode === '2d' && this.callbacks.onAuditFrame) {
+      const previews = []
+      for (const { item, original } of this.scene.items.entries.values()) {
+        if (item !== original) previews.push(item)
+      }
+      this.callbacks.onAuditFrame({
+        origin: this.camera.planOrigin,
+        scale: 1 / this.camera.planCmPerPixel,
+        previews,
+      })
+    }
     const selection = this.projectItem()
     this.emitMeasurements(selection)
     this.callbacks.onItemSelectionChange?.(selection)

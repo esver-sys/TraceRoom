@@ -1,7 +1,7 @@
 import { TraceRoomEngine, createBlankRoomDoc } from '@traceroom/core'
 import { describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
-import { LocalCanvasBridge } from '../../src/bridge.js'
+import { LocalCanvasBridge } from '../../src/local/bridge.js'
 
 describe('Local canvas bridge', () => {
   it('rejects bad tokens/origins and syncs real-time mutations on valid localhost connection', async () => {

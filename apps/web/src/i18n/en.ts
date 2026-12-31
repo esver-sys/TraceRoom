@@ -1,6 +1,29 @@
 import type { zh } from './zh.js'
 
 export const en = {
+  audit: {
+    locate: 'Locate on plan',
+    overlay: 'Layout check overlay',
+    preview: 'Preview fix',
+    accept: 'Apply fix',
+    cancel: 'Cancel preview',
+    close: 'Close overlay',
+    applied: 'Fix applied. Undo in one step.',
+    move: 'Move {{name}} by {{distance}}',
+    gap: '{{gap}} clear · {{missing}} short',
+    clearance: 'Allow {{size}} of clearance',
+    resolved: 'Conflict cleared. Release to finish.',
+    conflict: 'Conflict remains',
+    locked: 'Unlock the item or its tabletop objects first.',
+    fixed: 'This item requires manual adjustment.',
+    noSpace: 'No position found that clears this issue without adding another. Adjust manually.',
+    ERR_OVERLAP: 'Overlapping items',
+    ERR_OUT_OF_BOUNDS: 'Outside the room',
+    ERR_DOOR_BLOCKED: 'Blocked door swing',
+    WARN_WINDOW_BLOCKED: 'Blocked window',
+    WARN_PASSAGE_NARROW: 'Limited walking space',
+    WARN_CLEARANCE_CONFLICT: 'Insufficient clearance',
+  },
   rooms: {
     living: 'Living room',
     quiet: 'Main bedroom',

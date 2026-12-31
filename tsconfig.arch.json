@@ -2,6 +2,7 @@
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "paths": {
+      "@traceroom/mcp/remote": ["./packages/mcp/src/remote-entry.ts"],
       "@traceroom/*": ["./packages/*/src/index.ts"]
     }
   }

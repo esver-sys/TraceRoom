@@ -7,8 +7,8 @@ import {
   RemoteSnapshotSchema,
 } from '@traceroom/schema'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createRemoteHandler } from '../../src/remote/http.js'
-import { localPairingStore } from '../../src/remote/store.js'
+import rootManifest from '../../../../package.json' with { type: 'json' }
+import { createRemoteHandler, localPairingStore } from '../../src/remote-entry.js'
 
 const origin = 'https://studio.example'
 const doc = createBlankRoomDoc()
@@ -47,6 +47,7 @@ function workspace() {
         fetch: (url, init) => createRemoteHandler(store)(new Request(url, init)),
       }),
     )
+    expect(client.getServerVersion()?.version).toBe(rootManifest.version)
     return client
   }
   return { send, pair, snapshot, connect, store }

@@ -22,7 +22,8 @@ flowchart TD
     CORE["@traceroom/core (Headless Spatial Kernel)"]
     REN["@traceroom/renderer (Three.js 2.5D Line-Art)"]
     MCP["@traceroom/mcp (stdio + Streamable HTTP)"]
-    API["Vercel Functions"] --> MCP
+    API["Vercel Functions + scripts/remote-mcp.ts"] --> REMOTE["@traceroom/mcp/remote"]
+    REMOTE --> MCP
     WEB["@traceroom/web (Vite + React 19 Workbench)"]
 
     CAT --> S
@@ -53,39 +54,44 @@ flowchart TD
 ## 3. 核心模块架构说明
 
 ### 3.1 无头空间内核（`@traceroom/core`）
-- **数学、容差与单位制（`math.ts`、`units.ts`）**：内部物理几何与持久化统一使用 `cm`、`EPSILON = 1e-4` 与 `quantize()`；`units.ts` 提供无损展示/输入换算（`cmToUnit`、`unitToCm`、`formatLength`、`getUnitStep`），配合 `TraceRoomEngine.setUnit()` 支持 `mm / cm / m` 全局切换。
-- **半边拓扑引擎（`topology.ts`）**：
+- **数学、容差与单位制（`geometry/math.ts`、`geometry/units.ts`）**：内部物理几何与持久化统一使用 `cm`、`EPSILON = 1e-4` 与 `quantize()`；`geometry/units.ts` 提供无损展示/输入换算（`cmToUnit`、`unitToCm`、`formatLength`、`getUnitStep`），配合 `TraceRoomEngine.setUnit()` 支持 `mm / cm / m` 全局切换。
+- **半边拓扑引擎（`floorplan/topology/`）**：
   - 维护 `Corner → Wall → HalfEdge` 平面图。
   - 采用最小内角右转（Minimal Cycle）平面图找环算法，自动识别所有闭合房间多边形并剔除最外围负面积外边界。
   - 计算每面内墙的朝向、净长，并结合门窗洞口与靠墙家具自动派生**可用空白墙段（Free Wall Segments）**。
-- **门窗编辑（`openings.ts`）**：视口预览与 `TraceRoomEngine.addOpening`、`modifyOpening` 复用 `resolveOpening`。根据墙角退让、墙厚、洞口尺寸、墙高和同墙占用区间判定是否可放置。拖动仅更新渲染层预览，松手时提交一次，保留原门窗 ID 和所属墙。精确输入超界时拒绝修改。
-- **墙体编辑（`walls.ts`）**。视口预览和 `TraceRoomEngine.modifyWall` / `modifyWalls` 共用 `previewWallEditResult` 与 `previewWallGroupEditResult`。通过 `getCollinearWallIds` 与 `getCollinearChainGeometry` 识别连续共线墙链，支持单段与整条共线墙的平移、外侧总长调整以及跨多段墙体的高度、厚度、承重与按统一朝向对齐的正背面墙色批量修改。拖动角点时保留洞口到固定端的距离，整墙平移时保持沿墙偏移。靠墙家具按墙体局部坐标移动，台面物品跟随宿主。`reconcileFloorplan()` 与 `reconcileWallChange()` 支持 T 型、X 型交叉与共线重合自动分段去重，并拦截切出不足 10 cm 的短墙段、极近角点的未切交叉以及穿过门窗的分割；预览与提交同步映射分段后的有序墙段 ID，确保画布标注、手柄和选中状态一致。`detachWallEnd()` 支持原位断开指定墙端，`snapWallEnd()` 与 `joinMovedEnds()` 支持自由端靠近墙身吸附成 T 或重连既有角点。
-- **吸附、实时净距与测距（`snapping.ts`）**。提供无头纯几何算法：`snapItemPlacement()` 计算靠墙贴合、墙角双面吸附、邻近家具边缘/中心对齐与台面吸附夹紧；`checkPlacementIssues()` 提供单件预览时的即时重叠、挡门与越界校验；`measureItemClearances()` 沿家具四向局部轴计算到墙体内缘、相邻实体或宿主桌沿的真实净距；`snapMeasurePoint()` 基于墙角、墙内缘、门窗边界、家具角点与正交射线提供标尺测距吸附。
-- **选择测量（`measurements.ts`）**。`measureRoomClearances()` 按预览中心查找房间，计算旋转家具轮廓到有限墙面线段的最短距离。`measureWalls()` 根据每间房的内法线判断墙体方位，计算相对平行墙内面之间的净距和共用角点的两条出射边夹角。两者都使用平面投影，忽略门窗洞口和其他家具。
-- **场景命令（`engine.ts`）**。Web、MCP 和模板通过 `TraceRoomEngine` 修改场景。引擎持有当前文档、版本号和订阅者，负责提交命令和协调同步批次。
-- **确定性空间校验器（`validator.ts`）**：
+- **门窗编辑（`floorplan/openings.ts`）**：视口预览与 `TraceRoomEngine.addOpening`、`modifyOpening` 复用 `resolveOpening`。根据墙角退让、墙厚、洞口尺寸、墙高和同墙占用区间判定是否可放置。拖动仅更新渲染层预览，松手时提交一次，保留原门窗 ID 和所属墙。精确输入超界时拒绝修改。
+- **墙体编辑（`floorplan/walls.ts`）**。视口预览和 `TraceRoomEngine.modifyWall` / `modifyWalls` 共用 `previewWallEditResult` 与 `previewWallGroupEditResult`。通过 `getCollinearWallIds` 与 `getCollinearChainGeometry` 识别连续共线墙链，支持单段与整条共线墙的平移、外侧总长调整以及跨多段墙体的高度、厚度、承重与按统一朝向对齐的正背面墙色批量修改。拖动角点时保留洞口到固定端的距离，整墙平移时保持沿墙偏移。靠墙家具按墙体局部坐标移动，台面物品跟随宿主。`reconcileFloorplan()` 与 `reconcileWallChange()` 支持 T 型、X 型交叉与共线重合自动分段去重，并拦截切出不足 10 cm 的短墙段、极近角点的未切交叉以及穿过门窗的分割；预览与提交同步映射分段后的有序墙段 ID，确保画布标注、手柄和选中状态一致。`detachWallEnd()` 支持原位断开指定墙端，`snapWallEnd()` 与 `joinMovedEnds()` 支持自由端靠近墙身吸附成 T 或重连既有角点。
+- **吸附、实时净距与测距（`placement/`、`measurement/measure-snap.ts`）**。提供无头纯几何算法：`snapItemPlacement()` 计算靠墙贴合、墙角双面吸附、邻近家具边缘/中心对齐与台面吸附夹紧；`checkPlacementIssues()` 提供单件预览时的即时重叠、挡门与越界校验；`measureItemClearances()` 沿家具四向局部轴计算到墙体内缘、相邻实体或宿主桌沿的真实净距；`snapMeasurePoint()` 基于墙角、墙内缘、门窗边界、家具角点与正交射线提供标尺测距吸附。
+- **选择测量（`measurement/selection.ts`）**。`measureRoomClearances()` 按预览中心查找房间，计算旋转家具轮廓到有限墙面线段的最短距离。`measureWalls()` 根据每间房的内法线判断墙体方位，计算相对平行墙内面之间的净距和共用角点的两条出射边夹角。两者都使用平面投影，忽略门窗洞口和其他家具。
+- **场景命令（`engine/engine.ts`）**。Web、MCP 和模板通过 `TraceRoomEngine` 修改场景。引擎持有当前文档、版本号和订阅者，负责提交命令和协调同步批次。
+- **确定性空间校验器（`audit/validator.ts`）**：
   - `ERR_OVERLAP`：3D 包围盒冲突检查（自动豁免 `floor_mat` 地面层，及 `zMin/zMax` 垂直不交叠的 `wall_mounted` / `surface`）。
   - `ERR_OUT_OF_BOUNDS`：检查落地物品的四角是否位于对应闭合房间内。存在闭合房间时，全局检查也报告缺失房间归属的落地物品。
   - `ERR_DOOR_BLOCKED`：平开门 `90°` 扫掠扇形近似包络与室内家具的干涉检查。
   - `WARN_WINDOW_BLOCKED`：高度超过窗台的家具遮挡窗户沿墙投影区间检查。
-  - `WARN_PASSAGE_NARROW`（`passage.ts`）。以半径 30 cm 的圆检查距墙内缘和旋转家具轮廓的净距。常规采样间距约 10 cm，每轴最多 120 点，另补最多 120 个边界相切位置，以覆盖正好 60 cm 的水平或垂直通道。按四邻域判断连通性，检查平开门和推拉门内侧是否存在可通行落点。忽略不连通任何门口且常规采样点不足 6 个的小块，保留拥挤度提示。四墙矩形房间与家具均沿坐标轴时，若某个截面上最宽的缝隙也不足 60 cm，按实际轮廓报告该处净距。大场景、斜向与极窄路径仅作近似判断。
+  - `WARN_PASSAGE_NARROW`（`audit/passage.ts`）。以半径 30 cm 的圆检查距墙内缘和旋转家具轮廓的净距。常规采样间距约 10 cm，每轴最多 120 点，另补最多 120 个边界相切位置，以覆盖正好 60 cm 的水平或垂直通道。按四邻域判断连通性，检查平开门和推拉门内侧是否存在可通行落点。忽略不连通任何门口且常规采样点不足 6 个的小块，保留拥挤度提示。四墙矩形房间与家具均沿坐标轴时，若某个截面上最宽的缝隙也不足 60 cm，按实际轮廓报告该处净距。大场景、斜向与极窄路径仅作近似判断。
   - `WARN_CLEARANCE_CONFLICT`。根据素材的 `clearance` 和局部朝向生成使用区域，检查其他家具是否侵入。排除垂向分离和素材建议的配套摆放，实体重叠独立检测。
-- **语义摘要与 BOM 导出（`digest.ts`、`bom-export.ts`）**：
+  - `ValidationIssue` 通过可选的 `clearance` 和 `passage` 提供使用区四角、实测截面端点和目标净距。Web 的 `AuditOverlay` 结合门扇扫掠区和家具轮廓绘制 2D 标注。视口仅在体检定位时发送平面投影和拖动预览，标注不写入场景。
+  - `audit/repair.ts` 的 `suggestRepair()` 根据分离轴、墙内缘和使用区边缘生成平移候选，复用家具命令在副本中计算宿主联动，按位移从小到大最多复查 32 个候选。用问题类型、房间、洞口、关联物品和使用区方向比对修复前后的体检记录。采纳时复核版本并提交一次 `modifyItem()`。
+- **语义摘要与 BOM 导出（`output/scene-digest.ts`、`output/bom-summary.ts`、`output/bom-export.ts`）**：
   - 编译低 Token、信息完备的 `SceneDigest`（房间尺寸、可用墙段、物品真实长宽高、当前体检问题）。
   - 精确核算房间地面净面积、扣除门窗洞口后的墙面净面积及家具采购清单（BOM），并通过 `exportBomToCsv()`（含 UTF-8 BOM 头）与 `exportBomToMarkdown()` 输出工程量与采购明细表。
-- **建筑级无头矢量投影（`svg.ts`）**：无浏览器环境下基于 `@traceroom/catalog` `buildParts()` 俯视投影生成参数化家具线稿与门窗建筑符号；支持 `blueprint`（含外墙尺寸标注链、指北针、比例尺与工程图签，跟随 `doc.meta.unit`）与 `compact`（精简平面，用于 AI 草稿预览）两种预设。
+- **建筑级无头矢量投影（`output/svg.ts`）**：无浏览器环境下基于 `@traceroom/catalog` `buildParts()` 俯视投影生成参数化家具线稿与门窗建筑符号；支持 `blueprint`（含外墙尺寸标注链、指北针、比例尺与工程图签，跟随 `doc.meta.unit`）与 `compact`（精简平面，用于 AI 草稿预览）两种预设。
+
+墙体编辑复用 `floorplan/wall-chains.ts` 的墙链方向和 `floorplan/topology/` 的查询、分段与房间识别。家具命令和户型编辑共同使用 `placement/surface.ts` 同步台面物品。该模块只依赖几何与数据契约。模板与自动布局分别位于 `templates/` 和 `layout/smart-layout.ts`。
 
 #### 命令执行与历史记录
 
-以移动书桌为例，`TraceRoomEngine.modifyItem()` 调用 `engine/items.ts`，校验参数、锁定状态和尺寸，在草稿上调整书桌并同步台面物品。引擎收到草稿后一次提交，撤销时书桌和台灯一起还原。命令返回的家具对象可能指向当前文档内的物品，调用方应通过命令继续编辑。需要独立快照时调用 `getDocument()`。
+以移动书桌为例，`TraceRoomEngine.modifyItem()` 调用 `engine/commands/items.ts`，校验参数、锁定状态和尺寸，在草稿上调整书桌并同步台面物品。引擎收到草稿后一次提交，撤销时书桌和台灯一起还原。命令返回的家具对象可能指向当前文档内的物品，调用方应通过命令继续编辑。需要独立快照时调用 `getDocument()`。
 
 | 内部模块（相对 `packages/core/src/`） | 职责 |
 | --- | --- |
 | `engine/command.ts` | 定义 `CommandResult<T>` 和短 ID 分配规则。返回 `{ next, label, value }` 表示有草稿要提交，只有 `{ value }` 时直接返回结果 |
 | `engine/document.ts` | 创建文档、导入校验、房间识别、房间样式、标题、主题、单位制和日光设置 |
-| `engine/floorplan.ts` | 创建矩形房间、绘制和编辑墙体、删除墙体及处理附着关系，复用 `walls.ts` 和 `topology.ts` |
-| `engine/openings.ts` | 增删改门窗，复用上一级 `openings.ts` 的洞口约束和吸附规则 |
-| `engine/items.ts` | 靠墙、相对与定点摆放，合并颜色和尺寸，处理锁定、房间归属及台面联动。台面物品通过 `on_top_of` 或 `surfaceHostId` 绑定，修改时校验完整轮廓并同步局部偏移。宿主移动时按旋转增量联动子物品 |
+| `engine/commands/floorplan.ts` | 创建矩形房间、绘制和编辑墙体、删除墙体及处理附着关系，复用 `floorplan/walls.ts` 和 `floorplan/topology/` |
+| `engine/commands/openings.ts` | 增删改门窗，复用 `floorplan/openings.ts` 的洞口约束和吸附规则 |
+| `engine/commands/items.ts` | 靠墙、相对与定点摆放，合并颜色和尺寸，处理锁定、房间归属及台面联动。台面物品通过 `on_top_of` 或 `surfaceHostId` 绑定，修改时校验完整轮廓并同步局部偏移。宿主移动时按旋转增量联动子物品 |
+| `engine/commands/selection.ts` | 为混合选区计算平移预览，保留墙体、洞口与家具的附着关系 |
 | `engine/history.ts` | 维护撤销与重做栈、历史标签、时间线摘要（`getTimeline()` / `jumpHistory()`）和家具差异。最多保留 100 条撤销记录 |
 
 **事务行为**
@@ -113,24 +119,26 @@ flowchart TD
 
 ### 3.3 2D/3D 白描渲染引擎（`@traceroom/renderer`）
 
-工作台在 `CanvasStage.tsx` 挂载一个 `TraceRoomViewport`，通过公开方法同步场景文档、视图、工具和选中状态。包入口保持原有导出，内部实现按下表分工。路径相对 `packages/renderer/src/`。
+工作台在 `features/canvas/CanvasStage.tsx` 通过 `useViewport.ts` 挂载一个 `TraceRoomViewport`，通过公开方法同步场景文档、视图、工具和选中状态。包入口保持原有导出，内部实现按下表分工。路径相对 `packages/renderer/src/`。
 
 | 模块 | 职责 |
 | --- | --- |
-| `viewport.ts`、`viewport/types.ts` | 公开方法与回调类型、WebGL 画布、帧循环、尺寸监听和销毁 |
-| `viewport/camera.ts`、`viewport/labels.ts`、`viewport/item-handles.ts`、`viewport/opening-handles.ts` | 双相机取景、平移、缩放、环绕和插值，将房间名称、面积、墙端点、门窗与家具缩放手柄投影到屏幕 |
-| `viewport/pointer.ts`、`viewport/raycast.ts`、`viewport/measure-controller.ts`、`viewport/underlay-controller.ts` | 绑定与解绑事件，封装拾取射线与投影平面，分发家具、标尺测距、底图两点标定/平移、房间点选与视角手势 |
-| `viewport/plan-editor.ts`、`plan-interaction.ts` | 画墙（实体墙与虚拟分区线）吸附、角点与墙身拖动、门窗放置和移动。拾取与拖动投影保留为独立几何函数 |
+| `viewport/viewport.ts`、`viewport/types.ts` | 公开方法与回调类型、WebGL 画布、帧循环、尺寸监听和销毁 |
+| `viewport/camera.ts`、`viewport/labels.ts`、`interaction/items/handles.ts`、`interaction/openings/handles.ts` | 双相机取景、平移、缩放、环绕和插值，将房间名称、面积、墙端点、门窗与家具缩放手柄投影到屏幕 |
+| `interaction/pointer.ts`、`interaction/raycast.ts`、`interaction/measure-controller.ts`、`interaction/underlay-controller.ts` | 绑定与解绑事件，封装拾取射线与投影平面，分发家具、标尺测距、底图两点标定/平移、房间点选与视角手势 |
+| `interaction/plan-editor.ts`、`shared/plan-geometry.ts` | 画墙（实体墙与虚拟分区线）吸附、角点与墙身拖动、门窗放置和移动。拾取与拖动投影保留为独立几何函数 |
 | `viewport/scene.ts` | 组合图层，按相机方向联动墙身、角柱、壁挂物品、底图和日光可见性，更新宽线分辨率 |
-| `viewport/floor-layer.ts`、`viewport/underlay-layer.ts`、`viewport/item-layer.ts` | 构建网格、地板、2D/3D 户型底图纹理层、日光和家具，维护房间拾取映射与家具渲染副本 |
-| `wall-layer.ts`、`opening-symbols.ts`、`materials.ts` | 构建墙体与洞口、绘制门窗符号、创建材质和宽线、释放几何体与材质 |
-| `viewport/overlay.ts` | 绘制选中轮廓、增量高亮、编辑预览、家具放置幽灵预览、对齐辅助线、实时净距标尺与测量标尺。同墙移动门窗且错误状态不变时复用符号，只更新位置 |
+| `layers/floor-layer.ts`、`layers/underlay-layer.ts`、`layers/item-layer.ts` | 构建网格、地板、2D/3D 户型底图纹理层、日光和家具，维护房间拾取映射与家具渲染副本 |
+| `layers/wall-layer.ts`、`layers/opening-symbols.ts`、`shared/materials.ts` | 构建墙体与洞口、绘制门窗符号、创建材质和宽线、释放几何体与材质 |
+| `layers/overlay.ts` | 绘制选中轮廓、增量高亮、编辑预览、家具放置幽灵预览、对齐辅助线、实时净距标尺与测量标尺。同墙移动门窗且错误状态不变时复用符号，只更新位置 |
 
 **交互与提交**
 
-工作台用 `setObjectSelection()` 同步墙体、门窗和家具 ID 列表。Shift 点击增减单个对象。2D 从地面或空白处拖动时，`pointer.ts` 发送屏幕矩形供界面预览，松手由 `box-selection.ts` 按墙厚、门窗洞口和旋转后的家具轮廓判断是否完全框入。按住 Shift 起拖时合并去重。混选时仅绘制轮廓，隐藏单对象手柄。工作台通过一次同步 `runBatch()` 删除所选对象，跳过已随墙或宿主删除的对象。
+`interaction/pointer.ts` 统一管理指针捕获、分发顺序和取消。家具、墙体和门窗的手势分别在 `interaction/items/`、`interaction/walls/` 和 `interaction/openings/` 保存起点、预览和提交条件。图层只负责显示与拾取，剖切后的墙高、手柄和拖动平面共用 `shared/wall-display.ts` 的换算。
 
-在 2D 选择模式下，依次检查已选家具缩放手柄、已选门窗宽度手柄、已选墙端点、门窗、家具、墙身和房间；在 3D 选择模式下，优先检查已选墙体、门窗与家具的投影高度手柄（`↕`）、已选门窗的左右宽/窗底手柄、已选家具的边/角/挂件缩放手柄以及墙体端点 `A/B` 和已选门窗，未拖动的点击按深度依次拾取家具、门窗、墙体和房间，拖动未选墙体或地面仍触发 3D 环绕视角。点击家具库进入家具放置预览模式（2D/3D 均可使用），实时渲染半透明参数化白描幽灵模型与正面朝向箭头，支持 `R` 旋转 90°、右键或 `Esc` 取消；放置预览、拖动家具与拖动缩放手柄期间复用内核 `snapItemPlacement()` 与 `measureItemClearances()` 提供靠墙/墙角/邻近家具自动吸附、辅助线与四向实时净距标尺（可通过左下角「吸附」按钮或按住 `Shift` 关闭，松手一次提交、`Esc` 还原）。测量模式（`M`）在 2D 平面基于 `snapMeasurePoint()` 吸附内墙角、墙面与家具边角，绘制带正交分量的标尺并输出实时读数。墙体支持单击选中单段、双击选中整条共线墙链及 `Shift+点击` 增减多选，工作台属性栏也提供单段与共线整选切换。门窗缩放复用 `opening-handles.ts` 与 `resolveOpening()` 实时校验，在 2D/3D 拖动左右手柄固定对侧边调宽，在 3D 全高墙拖动顶/底手柄调高与固定窗顶调窗台，冲突或超界时以红框提示不提交。家具缩放统一复用 `item-handles.ts` 投影控制点与 `ItemLayer.previewResize()` 实时预览（落地与靠墙家具固定对边/对角，台面物品居中并限制在宿主台面内，挂件支持左右拉宽与 3D 底边固定顶边调高），松手通过 `onModifyItemCommit` 一次提交并重建精确参数化几何体。3D 垂直调高基于过手柄的竖直平面（窗户本体支持在墙体竖直平面内同时平移与调窗台高度），拖动期间仅更新预览，松手提交一次，Esc 恢复原状。画墙支持连续折线绘制与回到起点/接入已有墙体时自动闭合，画墙与角点拖动均提供 0°/45°/90° 角度吸附（按住 Shift 解除吸附）。以拖动墙身为例，`pointer.ts` 将屏幕坐标投到对应编辑高度平面，`plan-editor.ts` 调用内核的 `previewWallEdit()` 或 `previewWallGroupEdit()`。预览期间保留原场景，只在叠加层绘制受影响的墙段与门窗，并同步尺寸和面积。松开时按最终位置校验，通过后触发 `onWallEditCommit` 或 `onWallGroupEditCommit`。工作台调用 `TraceRoomEngine.modifyWall()` / `modifyWalls()`，再用 `setDocument()` 同步结果。取消或校验失败时清除预览，不写入历史。
+工作台用 `setObjectSelection()` 同步墙体、门窗和家具 ID 列表。Shift 点击增减单个对象。2D 从地面或空白处拖动时，`interaction/pointer.ts` 发送屏幕矩形供界面预览，松手由 `interaction/box-selection.ts` 按墙厚、门窗洞口和旋转后的家具轮廓判断是否完全框入。按住 Shift 起拖时合并去重。混选时仅绘制轮廓，隐藏单对象手柄。工作台通过一次同步 `runBatch()` 删除所选对象，跳过已随墙或宿主删除的对象。
+
+在 2D 选择模式下，依次检查已选家具缩放手柄、已选门窗宽度手柄、已选墙端点、门窗、家具、墙身和房间；在 3D 选择模式下，优先检查已选墙体、门窗与家具的投影高度手柄（`↕`）、已选门窗的左右宽/窗底手柄、已选家具的边/角/挂件缩放手柄以及墙体端点 `A/B` 和已选门窗，未拖动的点击按深度依次拾取家具、门窗、墙体和房间，拖动未选墙体或地面仍触发 3D 环绕视角。点击家具库进入家具放置预览模式（2D/3D 均可使用），实时渲染半透明参数化白描幽灵模型与正面朝向箭头，支持 `R` 旋转 90°、右键或 `Esc` 取消；放置预览、拖动家具与拖动缩放手柄期间复用内核 `snapItemPlacement()` 与 `measureItemClearances()` 提供靠墙/墙角/邻近家具自动吸附、辅助线与四向实时净距标尺（可通过左下角「吸附」按钮或按住 `Shift` 关闭，松手一次提交、`Esc` 还原）。测量模式（`M`）在 2D 平面基于 `snapMeasurePoint()` 吸附内墙角、墙面与家具边角，绘制带正交分量的标尺并输出实时读数。墙体支持单击选中单段、双击选中整条共线墙链及 `Shift+点击` 增减多选，工作台属性栏也提供单段与共线整选切换。门窗缩放复用 `interaction/openings/handles.ts` 与 `resolveOpening()` 实时校验，在 2D/3D 拖动左右手柄固定对侧边调宽，在 3D 全高墙拖动顶/底手柄调高与固定窗顶调窗台，冲突或超界时以红框提示不提交。家具缩放统一复用 `interaction/items/handles.ts` 投影控制点与 `ItemLayer.previewResize()` 实时预览（落地与靠墙家具固定对边/对角，台面物品居中并限制在宿主台面内，挂件支持左右拉宽与 3D 底边固定顶边调高），松手通过 `onModifyItemCommit` 一次提交并重建精确参数化几何体。3D 垂直调高基于过手柄的竖直平面（窗户本体支持在墙体竖直平面内同时平移与调窗台高度），拖动期间仅更新预览，松手提交一次，Esc 恢复原状。画墙支持连续折线绘制与回到起点/接入已有墙体时自动闭合，画墙与角点拖动均提供 0°/45°/90° 角度吸附（按住 Shift 解除吸附）。以拖动墙身为例，`interaction/pointer.ts` 将屏幕坐标投到对应编辑高度平面，`interaction/walls/drag.ts` 调用内核的 `previewWallEditResult()` 或 `previewWallGroupEditResult()`。预览期间保留原场景，只在叠加层绘制受影响的墙段与门窗，并同步尺寸和面积。松开时按最终位置校验，通过后触发 `onWallEditCommit` 或 `onWallGroupEditCommit`。工作台调用 `TraceRoomEngine.modifyWall()` / `modifyWalls()`，再用 `setDocument()` 同步结果。取消或校验失败时清除预览，不写入历史。
 
 **渲染与资源管理**
 
@@ -145,6 +153,10 @@ flowchart TD
 - **凹多边形日光色块（Sun Patch）**：根据窗户几何与时间参数投影淡暖黄色平行四边形光斑，通过 `THREE.ShapeUtils.triangulateShape()` 剖分任意凸/凹房间多边形（如 L 型、U 型空间）并逐片裁剪合并输出单一缓冲几何体，避免凹角越界泄漏与半透明接缝重叠。
 
 ### 3.4 外部 MCP 与本地桥接
+
+`packages/schema/src/tool-inputs.ts` 定义 Zod 输入，`tools.ts` 将名称、描述、适用端和输入规则关联起来。MCP 注册 22 个工具，Web 使用其中 20 个。`export_svg` 和 `undo_last_action` 仅供 MCP 调用。两端在执行 `modify_wall` 前都校验互斥字段。
+
+`api/mcp.ts`、`api/pairing.ts` 和 `scripts/remote-mcp.ts` 通过 `@traceroom/mcp/remote` 加载远程服务，避免引入 `local/bridge.ts` 和 `ws`。包根入口保留原有导出。
 
 #### 远程配对与部署
 
@@ -181,17 +193,22 @@ flowchart TD
 
 ### 3.5 Web 工作台与内置 AI（`@traceroom/web`）
 
+**代码组织**。在 `apps/web/src/` 下，`app/` 组合顶栏、侧栏和画布。`features/` 按画布、素材、房间、属性、测量、体检、导出、项目、底图、AI 和桥接划分。三个文本下载入口复用 `shared/download-text.ts`。项目偏好和 ID 在 `features/projects/project-metadata.ts` 管理，数据库模块 `storage.ts` 按需加载。
+
+**状态与同步**。`store/use-studio-store.ts` 创建主引擎，向各功能的动作传入 `store/studio-state.ts` 定义的上下文。面板读取 Store，Store 不导入组件。`store/engine-sync.ts` 订阅主引擎，按修订更新选区、体检、算量与历史，再协调自动保存、桥接和远程通知。相机移动只更新测量投影，不产生场景修订。
+
 **界面语言**。工作台通过 `apps/web/src/i18n/index.ts` 初始化 `i18next` 和 `react-i18next`。组件用 `useTranslation()` 响应切换，Store、视口回调和内置 AI 在执行时调用同一实例的 `i18n.t()`。手动选择保存在浏览器的 `traceroom:language`，优先于浏览器语言列表，未匹配时回退到中文。语言偏好独立于场景、撤销记录和 MCP 同步。
 
 新增文案时，在 `zh.ts` 和 `en.ts` 中使用相同的键和插值参数。素材和模板按稳定 ID 查找。增加语言时，按 `typeof zh` 定义资源，并在入口的 `resources` 和 `languages` 中登记资源与语言自称。运行 `pnpm --filter @traceroom/web test` 和 `pnpm test:e2e i18n.spec.ts` 验证翻译和切换行为。
 
 选中家具或墙体时，`OverlayLayer` 用当前预览几何生成标尺，`ViewportLabels` 通过 `onMeasurementsChange` 同步属性读数和屏幕标注。相机移动只重新投影。标注携带编辑对象 ID 和数值，点击后由 `resolveItemGapEdit()`、`resolveWallGapEdit()` 或 `resolveWallAngleEdit()` 根据当前文档计算编辑参数，经过内核校验后提交。多选时，按下已选对象后延迟到松手时判断单击。整组拖动通过 `previewSelectionMove()` 同步预览家具、门窗和所选墙，松手调用 `TraceRoomEngine.moveSelection()` 一次提交。独立墙和纯墙体多选沿用 `previewWallGroupEdit()`，按角点 ID 去重后应用平移向量。单墙两端都不与其他墙共用时可以自由平移，否则单墙拖动只取法向位移。画布的墙长标注传递对应墙段 ID 列表，单段和共线总长均调用 `modifyWalls({ wallIds, lengthCm })`，固定起点调整末端。多选相连墙时，`wallCornerHandles()` 按角点 ID 去重，拖动共用端点复用单个 `modifyWall` 命令。3D 拖动已选墙身时，按拾取高度确定平移平面。画墙时 `setDrawLength()` 设置定长或传入 `null` 解除，定长预览和提交使用同一终点，`addWall` 的 `precise` 选项保留 0.1 cm 坐标精度并禁用普通的近角吸附。
 - **构建与状态**：`Vite 6 + React 19 + Tailwind CSS v4 + Zustand + Dexie.js`。
+- **内置 AI 工具**。`features/ai/ai-tools.ts` 从共享契约生成请求参数并校验调用。`create_rect_room` 支持 `role`、`floorColor` 和 `floorPattern`，`place_against_wall` 支持 `colors`，`place_relative_to` 支持 `colors` 和 `name`。无效的素材分类或非正的尺寸上限会返回工具错误。
 - **内置 AI 双模式**：
   - **标准 API 模式**。兼容 OpenAI 的模型在独立引擎上调用工具，最多六轮。请求期间用模态对话框阻止手动编辑和全局快捷键。只有在后续轮次用同一工具成功重试同一对象的失败属性，才能消除对应的编辑错误。取消、请求失败、返回中断、仍有工具错误、未取得最终回复或主场景版本变化时，不生成可采纳的草稿。
   - Web 与 MCP 的 `get_scene_digest` 在每面墙中返回 `start` 和 `end`，包含端点 `id` 和厘米坐标 `x`、`y`。移动端点时将对应 ID 和目标坐标传给 `modify_wall.corner`。
   - **本地预设**。在独立引擎上调用 `runLocalSmartLayout` 完成房间重排或配色，无需外部 API Key。
-  - **草稿确认**。`apps/web/src/lib/ai-draft.ts` 对两种模式统一执行体检，生成 SVG 平面图、家具差异和户型变更摘要。家具短 ID 复用且素材改变时，按移除旧物品和新增物品展示。仅修改房间、墙体、门窗或主题也可预览。采纳时复核 `revision` 并通过 `loadDocument()` 提交一次，丢弃时不触碰主引擎历史。
+  - **草稿确认**。`apps/web/src/features/ai/ai-draft.ts` 对两种模式统一执行体检，生成 SVG 平面图、家具差异和户型变更摘要。家具短 ID 复用且素材改变时，按移除旧物品和新增物品展示。仅修改房间、墙体、门窗或主题也可预览。采纳时复核 `revision` 并通过 `loadDocument()` 提交一次，丢弃时不触碰主引擎历史。
 
 ---
 
@@ -211,25 +228,26 @@ flowchart TD
 | --- | --- | --- |
 | 素材登记、查询和尺寸约束 | catalog 的 `items/`、`registry.ts`、`constraints.ts` | `tests/unit/{registry,constraints}.test.ts` |
 | 主题契约、素材文件与几何生成 | catalog 的 `themes/`、`items/`、`geometry/` | `tests/integration/catalog.test.ts`、`tests/property/geometry.test.ts` |
-| 墙体几何、分段和房间识别 | core 的 `walls.ts`、`topology.ts` | `tests/unit/wall-joints.test.ts`、`tests/integration/{walls,engine}.test.ts` |
-| 洞口约束与开门干涉 | core 的 `openings.ts`、`validator.ts` | `tests/integration/{openings,validator}.test.ts` |
-| 提交、嵌套批次、历史时间线与通知 | core 的 `engine.ts`、`engine/history.ts` | `tests/integration/history.test.ts`、`tests/property/undo-redo.test.ts` |
+| 墙体几何、分段和房间识别 | core 的 `floorplan/walls.ts`、`floorplan/topology/` | `tests/unit/wall-joints.test.ts`、`tests/integration/{walls,engine}.test.ts` |
+| 洞口约束与开门干涉 | core 的 `floorplan/openings.ts`、`audit/validator.ts` | `tests/integration/{openings,validator}.test.ts` |
+| 体检定位与修复 | core 的 `audit/repair.ts`、`audit/passage.ts`、Web 的 `features/audit/AuditOverlay.tsx` 和 `store/use-studio-store.ts` | core 的 `tests/integration/{audit,validator}.test.ts`、根目录 `tests/e2e/audit.spec.ts` |
+| 提交、嵌套批次、历史时间线与通知 | core 的 `engine/engine.ts`、`engine/history.ts` | `tests/integration/history.test.ts`、`tests/property/undo-redo.test.ts` |
 | 导入、样式与日光设置 | core 的 `engine/document.ts` | `tests/integration/document.test.ts` |
-| 家具摆放、锁定、吸附净距与台面联动 | core 的 `engine/items.ts`、`walls.ts`、`snapping.ts` | `tests/unit/snapping.test.ts`、`tests/integration/{items,engine}.test.ts` |
-| 2D 拾取和拖动投影 | renderer 的 `plan-interaction.ts` | `tests/unit/plan-interaction.test.ts` |
+| 家具摆放、锁定、吸附净距与台面联动 | core 的 `engine/commands/items.ts`、`floorplan/walls.ts`、`placement/`、`measurement/measure-snap.ts` | `tests/unit/snapping.test.ts`、`tests/integration/{items,engine}.test.ts` |
+| 2D 拾取和拖动投影 | renderer 的 `shared/plan-geometry.ts` | `tests/unit/plan-interaction.test.ts` |
 | 取景、缩放、俯仰和插值 | renderer 的 `viewport/camera.ts` | `tests/unit/camera.test.ts` |
-| 视口交互、回调、尺寸与销毁 | renderer 的 `viewport.ts`、`viewport/{pointer,plan-editor,labels}.ts` | `tests/integration/viewport.test.ts` |
-| 剖切联动与预览资源复用 | renderer 的 `viewport/{scene,overlay}.ts` | `tests/integration/viewport-scene.test.ts` |
-| 墙体材质与资源释放 | renderer 的 `wall-layer.ts` | `tests/integration/wall-layer.test.ts` |
-| 2D 户型底图渲染、纹理释放与标定交互 | renderer 的 `viewport/{underlay-layer,underlay-controller}.ts`、Web 的 `lib/{underlay-image,storage}.ts`、`UnderlayPanel.tsx` | renderer 的 `tests/integration/underlay.test.ts`、Web 的 `use-studio-store.test.ts`、根目录 `tests/e2e/underlay.spec.ts` |
-| 工具状态、复制、自动保存、导入新方案与跨类型选择 | Web 的 `use-studio-store.ts`、`lib/storage.ts`、`ProjectsPanel.tsx` | `tests/integration/store/use-studio-store.test.ts`、根目录 `tests/e2e/studio.spec.ts` |
-| 内置 AI 工具执行与原子事务 | Web 的 `lib/ai-client.ts` | `tests/integration/lib/ai-client.test.ts` |
-| 外部协议与本地桥接 | mcp 的 `server.ts`、`bridge.ts` | `tests/integration/server.test.ts`、`tests/security/bridge.test.ts` |
-| 远程配对与双向同步 | mcp 的 `remote/`、Web 的 `lib/remote-canvas.ts` | mcp 的 `tests/integration/remote.test.ts`、Web 的 `tests/integration/lib/remote-canvas.test.ts`、根目录 `tests/e2e/remote-mcp.spec.ts` |
+| 视口交互、回调、尺寸与销毁 | renderer 的 `viewport/viewport.ts`、`interaction/{pointer,plan-editor}.ts`、`viewport/labels.ts` | `tests/integration/viewport.test.ts` |
+| 剖切联动与预览资源复用 | renderer 的 `viewport/scene.ts`、`layers/overlay.ts` | `tests/integration/viewport-scene.test.ts` |
+| 墙体材质与资源释放 | renderer 的 `layers/wall-layer.ts` | `tests/integration/wall-layer.test.ts` |
+| 2D 户型底图渲染、纹理释放与标定交互 | renderer 的 `layers/underlay-layer.ts`、`interaction/underlay-controller.ts`、Web 的 `features/underlay/underlay-image.ts`、`features/projects/storage.ts`、`features/underlay/UnderlayPanel.tsx` | renderer 的 `tests/integration/underlay.test.ts`、Web 的 `use-studio-store.test.ts`、根目录 `tests/e2e/underlay.spec.ts` |
+| 工具状态、复制、自动保存、导入新方案与跨类型选择 | Web 的 `store/use-studio-store.ts`、`features/projects/storage.ts`、`features/projects/ProjectsPanel.tsx` | `tests/integration/store/use-studio-store.test.ts`、根目录 `tests/e2e/studio.spec.ts` |
+| 内置 AI 工具执行与原子事务 | Web 的 `features/ai/{ai-client,ai-tools,ai-draft}.ts` | `tests/integration/lib/ai-client.test.ts` |
+| 外部协议与本地桥接 | mcp 的 `server.ts`、`local/bridge.ts` | `tests/integration/server.test.ts`、`tests/security/bridge.test.ts` |
+| 远程配对与双向同步 | mcp 的 `remote/`、Web 的 `features/bridge/remote-canvas.ts` | mcp 的 `tests/integration/remote.test.ts`、Web 的 `tests/integration/lib/remote-canvas.test.ts`、根目录 `tests/e2e/remote-mcp.spec.ts` |
 
 渲染器包内测试使用真实的 Three.js 相机、射线和场景对象，模拟画布事件、帧调度、尺寸监听和 WebGL 渲染器。根目录 Playwright 用例验证浏览器事件、工作台与内核联动，以及最终 WebGL 画面。
 
-`pnpm check:arch` 检查测试目录，并使用 `tsconfig.arch.json` 将仓内导入直接指向源码。生产代码不得依赖测试、测试数据、模拟实现或测试框架。排除构建产物时只匹配工作区输出目录，保留第三方依赖的 `dist/` 入口供依赖分析。
+`pnpm test:tools` 通过 `tests/tools/import-boundaries.test.ts` 检查跨包导入是否走公共入口。`pnpm check:arch` 覆盖 `packages/`、`apps/`、`api/` 和 `scripts/`，检查测试目录，并使用 `tsconfig.arch.json` 将仓内导入直接指向源码。生产代码不得依赖测试、测试数据、模拟实现或测试框架。排除构建产物时只匹配工作区输出目录，保留第三方依赖的 `dist/` 入口供依赖分析。
 
 ### 4.2 Playwright 浏览器回归
 

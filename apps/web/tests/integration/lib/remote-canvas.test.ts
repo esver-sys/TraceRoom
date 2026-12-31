@@ -1,6 +1,6 @@
 import { TraceRoomEngine, createBlankRoomDoc } from '@traceroom/core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { type RemoteState, createRemoteCanvas } from '../../../src/lib/remote-canvas.js'
+import { type RemoteState, createRemoteCanvas } from '../../../src/features/bridge/remote-canvas.js'
 
 function setup() {
   vi.useFakeTimers()

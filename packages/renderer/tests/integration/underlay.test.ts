@@ -6,7 +6,7 @@ import {
   TraceRoomViewport,
   type ViewportCallbacks,
 } from '../../src/index.js'
-import { UnderlayLayer } from '../../src/viewport/underlay-layer.js'
+import { UnderlayLayer } from '../../src/layers/underlay-layer.js'
 
 vi.mock('three', async (importOriginal) => ({
   ...(await importOriginal<typeof import('three')>()),
