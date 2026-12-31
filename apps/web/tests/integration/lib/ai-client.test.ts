@@ -1,8 +1,10 @@
 import { TraceRoomEngine, createBlankRoomDoc, createStarterStudioDoc } from '@traceroom/core'
+import { semanticTools } from '@traceroom/schema'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { runBuiltInAiPrompt } from '../../../src/features/ai/ai-client.js'
+import { acceptAiDraft, planPreset, startAiDraft } from '../../../src/features/ai/ai-draft.js'
+import { executeLocalTool } from '../../../src/features/ai/ai-tools.js'
 import { i18n } from '../../../src/i18n/index.js'
-import { runBuiltInAiPrompt } from '../../../src/lib/ai-client.js'
-import { acceptAiDraft, planPreset, startAiDraft } from '../../../src/lib/ai-draft.js'
 
 const config = {
   baseUrl: 'https://example.test/v1',
@@ -24,6 +26,53 @@ afterEach(() => {
 })
 
 describe('Built-in AI prompt runner', () => {
+  it('rejects invalid catalog filters instead of returning unrelated items', () => {
+    const engine = new TraceRoomEngine(createBlankRoomDoc())
+    expect(executeLocalTool(engine, 'list_catalog', { maxWidth: -1 }).isError).toBe(true)
+    expect(executeLocalTool(engine, 'list_catalog', { category: 'unknown' }).isError).toBe(true)
+  })
+
+  it('advertises the shared inputs, keeping undo and SVG exclusive to MCP', async () => {
+    const engine = new TraceRoomEngine(createBlankRoomDoc())
+    const request = vi
+      .fn()
+      .mockResolvedValue(mockJsonResponse({ choices: [{ message: { content: 'OK' } }] }))
+    vi.stubGlobal('fetch', request)
+    await runBuiltInAiPrompt(engine, config, 'Check')
+    const tools: Array<{
+      function: {
+        name: string
+        parameters: { properties: Record<string, unknown>; required?: string[] }
+      }
+    }> = JSON.parse(request.mock.calls[0]?.[1].body).tools
+    const inputs = Object.fromEntries(tools.map((t) => [t.function.name, t.function.parameters]))
+    expect(tools).toHaveLength(20)
+    expect(inputs.get_bom_summary).toEqual({ type: 'object', properties: {} })
+    for (const [name, tool] of Object.entries(semanticTools)) {
+      if (name === 'export_svg' || name === 'undo_last_action') {
+        expect(inputs[name]).toBeUndefined()
+        expect(executeLocalTool(engine, name, {}).isError).toBe(true)
+        continue
+      }
+      expect(Object.keys(inputs[name]?.properties ?? {}).sort()).toEqual(
+        Object.keys(tool.input.shape).sort(),
+      )
+    }
+    expect(inputs.create_rect_room).toMatchObject({
+      required: ['name', 'widthCm', 'depthCm'],
+      properties: {
+        role: { default: 'living_room' },
+        floorColor: { type: 'string' },
+        floorPattern: { type: 'string' },
+        widthCm: { minimum: 120, maximum: 2000 },
+      },
+    })
+    expect(inputs.place_against_wall?.properties.colors).toBeDefined()
+    expect(inputs.place_relative_to?.properties).toMatchObject({
+      colors: { type: 'object' },
+      name: { type: 'string' },
+    })
+  })
   it('uses the current language for new requests and preset summaries without changing scene data', async () => {
     const engine = new TraceRoomEngine(createStarterStudioDoc())
     const before = engine.getDocument()
