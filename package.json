@@ -32,7 +32,7 @@
     "check:ci": "pnpm check && pnpm test:browser",
     "lint": "biome check packages apps api scripts tests vitest.config.ts playwright.config.ts",
     "format": "biome format --write packages apps api scripts tests vitest.config.ts playwright.config.ts",
-    "check:arch": "pnpm check:tests && depcruise packages apps --config .dependency-cruiser.cjs"
+    "check:arch": "pnpm check:tests && depcruise packages apps api scripts --config .dependency-cruiser.cjs"
   },
   "dependencies": {
     "@traceroom/mcp": "workspace:*"

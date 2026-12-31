@@ -2,6 +2,36 @@
 module.exports = {
   forbidden: [
     {
+      name: 'web-does-not-load-mcp',
+      severity: 'error',
+      from: { path: '^apps/web/' },
+      to: { path: '^packages/mcp/' }
+    },
+    {
+      name: 'layers-do-not-control-interaction',
+      severity: 'error',
+      from: { path: '^packages/renderer/src/layers/' },
+      to: { path: '^packages/renderer/src/interaction/' }
+    },
+    {
+      name: 'remote-does-not-load-local-bridge',
+      severity: 'error',
+      from: { path: '^packages/mcp/src/(remote/|remote-entry|server)' },
+      to: { path: '^packages/mcp/src/(index|cli|local/)|node_modules/ws/' }
+    },
+    {
+      name: 'web-store-does-not-import-ui',
+      severity: 'error',
+      from: { path: '^apps/web/src/store/' },
+      to: { path: '^apps/web/src/.*[.]tsx$' }
+    },
+    {
+      name: 'surface-is-independent-of-floorplan',
+      severity: 'error',
+      from: { path: '^packages/core/src/placement/surface[.]ts$' },
+      to: { path: '^packages/core/src/(floorplan|engine)/' }
+    },
+    {
       name: 'no-circular',
       severity: 'error',
       comment: 'Forbid circular dependencies across workspace packages.',
