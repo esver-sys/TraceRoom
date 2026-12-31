@@ -1,3 +1,3 @@
-import { productionRemoteHandler } from '@traceroom/mcp'
+import { productionRemoteHandler } from '@traceroom/mcp/remote'
 
 export default { fetch: productionRemoteHandler() }

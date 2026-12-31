@@ -6,6 +6,10 @@
     "traceroom-mcp": "./dist/cli.js"
   },
   "exports": {
+    "./remote": {
+      "types": "./dist/remote-entry.d.ts",
+      "import": "./dist/remote-entry.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"

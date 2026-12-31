@@ -1,6 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { TraceRoomEngine, createBlankRoomDoc } from '@traceroom/core'
+import { semanticTools } from '@traceroom/schema'
 import { describe, expect, it } from 'vitest'
 import rootManifest from '../../../../package.json' with { type: 'json' }
 import { createTraceRoomMcpServer } from '../../src/server.js'
@@ -17,6 +18,10 @@ describe('TraceRoom MCP server', () => {
 
     const listed = await client.listTools()
     const toolNames = listed.tools.map((t) => t.name)
+    expect(toolNames.sort()).toEqual(Object.keys(semanticTools).sort())
+    expect(
+      listed.tools.find((t) => t.name === 'create_rect_room')?.inputSchema.properties,
+    ).toMatchObject({ role: { default: 'living_room' }, widthCm: { minimum: 120, maximum: 2000 } })
     expect(toolNames).toContain('get_scene_digest')
     expect(toolNames).toContain('place_against_wall')
     expect(toolNames).toContain('validate_layout')

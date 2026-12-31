@@ -6,7 +6,10 @@ const packages = fileURLToPath(new URL('./packages/', import.meta.url)).replaceA
 export default defineConfig({
   resolve: {
     // 同一份配置从仓库根目录或包内启动时，都测试当前源码。
-    alias: [{ find: /^@traceroom\/([^/]+)$/, replacement: `${packages}$1/src/index.ts` }],
+    alias: [
+      { find: '@traceroom/mcp/remote', replacement: `${packages}mcp/src/remote-entry.ts` },
+      { find: /^@traceroom\/([^/]+)$/, replacement: `${packages}$1/src/index.ts` },
+    ],
   },
   test: {
     include: ['**/tests/**/*.test.{ts,tsx}'],
