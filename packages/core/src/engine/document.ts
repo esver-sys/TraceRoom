@@ -8,8 +8,9 @@ import {
   type UpdateRoomStyleInput,
   UpdateRoomStyleInputSchema,
 } from '@traceroom/schema'
-import { quantize } from '../math.js'
-import { detectRoomsAndReconcile, getRoomWalls, getWallRoomSide } from '../topology.js'
+import { getRoomWalls, getWallRoomSide } from '../floorplan/topology/queries.js'
+import { detectRoomsAndReconcile } from '../floorplan/topology/reconcile.js'
+import { quantize } from '../geometry/math.js'
 import type { CommandResult } from './command.js'
 
 export function createEmptyDocument(title = '未命名方案'): SceneDocument {

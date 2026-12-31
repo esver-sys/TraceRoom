@@ -1,7 +1,8 @@
 import { getCatalogItem } from '@traceroom/catalog'
 import type { AddOpeningInput, Opening, SceneDocument } from '@traceroom/schema'
-import { EPSILON, type Vec2, quantize } from './math.js'
-import { computeWallJoints, getWallGeometry, isWallDivider } from './topology.js'
+import { EPSILON, type Vec2, quantize } from '../geometry/math.js'
+import { getWallGeometry, isWallDivider } from './topology/queries.js'
+import { computeWallJoints } from './wall-joints.js'
 
 export const DEFAULT_BAY_DEPTH_CM = 55
 export const MIN_BAY_DEPTH_CM = 30

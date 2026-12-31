@@ -5,7 +5,16 @@ import {
   getThemePalette,
 } from '@traceroom/catalog'
 import type { SceneDocument, SceneItem, Unit } from '@traceroom/schema'
-import { buildBomSummary } from './digest.js'
+import { DEFAULT_BAY_DEPTH_CM } from '../floorplan/openings.js'
+import {
+  findRoomContainingPoint,
+  getRoomPolygon,
+  getRoomWalls,
+  getWallGeometry,
+  getWallRoomSide,
+  isWallDivider,
+} from '../floorplan/topology/queries.js'
+import { computeWallJoints } from '../floorplan/wall-joints.js'
 import {
   type Vec2,
   degToRad,
@@ -15,18 +24,9 @@ import {
   polygonCentroid,
   polygonSignedArea,
   quantize,
-} from './math.js'
-import { DEFAULT_BAY_DEPTH_CM } from './openings.js'
-import {
-  computeWallJoints,
-  findRoomContainingPoint,
-  getRoomPolygon,
-  getRoomWalls,
-  getWallGeometry,
-  getWallRoomSide,
-  isWallDivider,
-} from './topology.js'
-import { formatLength, formatLengthValue } from './units.js'
+} from '../geometry/math.js'
+import { formatLength, formatLengthValue } from '../geometry/units.js'
+import { buildBomSummary } from './bom-summary.js'
 
 export interface SvgExportOptions {
   /**

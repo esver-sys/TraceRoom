@@ -1,6 +1,13 @@
 import { getCatalogItem } from '@traceroom/catalog'
 import type { SceneDocument, SceneItem, ValidationIssue } from '@traceroom/schema'
-import { modifyItem } from './engine/items.js'
+import { modifyItem } from '../engine/commands/items.js'
+import { getDoorSwingPolygons } from '../floorplan/openings.js'
+import {
+  getRoomWalls,
+  getWallGeometry,
+  getWallRoomSide,
+  isWallDivider,
+} from '../floorplan/topology/queries.js'
 import {
   EPSILON,
   type Vec2,
@@ -9,9 +16,7 @@ import {
   getOrientedBoxCorners,
   quantize,
   radToDeg,
-} from './math.js'
-import { getDoorSwingPolygons } from './openings.js'
-import { getRoomWalls, getWallGeometry, getWallRoomSide, isWallDivider } from './topology.js'
+} from '../geometry/math.js'
 import { validateLayout } from './validator.js'
 
 export function itemFootprint(item: SceneItem, center: Vec2 = item.transform) {

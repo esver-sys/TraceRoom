@@ -10,10 +10,14 @@ import {
   type SceneDocument,
   type WallKind,
 } from '@traceroom/schema'
-import { dist, quantize } from '../math.js'
-import { findRoomContainingPoint, getWallGeometry } from '../topology.js'
-import { previewWallEdit, previewWallGroupEdit, reconcileWallChange } from '../walls.js'
-import { type CommandResult, nextShortId } from './command.js'
+import { findRoomContainingPoint, getWallGeometry } from '../../floorplan/topology/queries.js'
+import {
+  previewWallEdit,
+  previewWallGroupEdit,
+  reconcileWallChange,
+} from '../../floorplan/walls.js'
+import { dist, quantize } from '../../geometry/math.js'
+import { type CommandResult, nextShortId } from '../command.js'
 
 export function createRectRoom(
   doc: SceneDocument,

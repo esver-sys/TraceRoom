@@ -13,20 +13,20 @@ import {
   type SceneItem,
 } from '@traceroom/schema'
 import {
+  findRoomContainingPoint,
+  getWallGeometry,
+  getWallRoomSide,
+  isWallDivider,
+} from '../../floorplan/topology/queries.js'
+import {
   EPSILON,
   frontVectorToRotationDeg,
   localToWorld2D,
   normalizeAngleDeg,
   quantize,
-} from '../math.js'
-import {
-  findRoomContainingPoint,
-  getWallGeometry,
-  getWallRoomSide,
-  isWallDivider,
-} from '../topology.js'
-import { surfaceOffset, syncSurfaceChildren } from '../walls.js'
-import { type CommandResult, nextShortId } from './command.js'
+} from '../../geometry/math.js'
+import { surfaceOffset, syncSurfaceChildren } from '../../placement/surface.js'
+import { type CommandResult, nextShortId } from '../command.js'
 
 function mergeColors(base: ColorSlots, patch: ModifyItemInput['colors']): ColorSlots {
   if (!patch) return { ...base }

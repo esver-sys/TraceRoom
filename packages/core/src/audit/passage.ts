@@ -1,5 +1,13 @@
 import type { RoomMeta, SceneDocument, SceneItem, ValidationIssue } from '@traceroom/schema'
 import {
+  type WallGeometry,
+  getRoomPolygon,
+  getRoomWalls,
+  getWallGeometry,
+  getWallRoomSide,
+  isWallDivider,
+} from '../floorplan/topology/queries.js'
+import {
   EPSILON,
   type Vec2,
   degToRad,
@@ -8,15 +16,7 @@ import {
   pointToSegmentDistance,
   polygonBounds,
   quantize,
-} from './math.js'
-import {
-  type WallGeometry,
-  getRoomPolygon,
-  getRoomWalls,
-  getWallGeometry,
-  getWallRoomSide,
-  isWallDivider,
-} from './topology.js'
+} from '../geometry/math.js'
 
 const PASSAGE_CM = 60
 const RADIUS = PASSAGE_CM / 2

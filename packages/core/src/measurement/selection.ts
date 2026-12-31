@@ -7,6 +7,18 @@ import type {
   SceneItem,
 } from '@traceroom/schema'
 import {
+  type WallGeometry,
+  classifyWallDirection,
+  findRoomContainingPoint,
+  getRoomPolygon,
+  getRoomWalls,
+  getWallGeometry,
+  getWallRoomSide,
+  isWallDivider,
+} from '../floorplan/topology/queries.js'
+import { getCollinearChainGeometry } from '../floorplan/wall-chains.js'
+import { previewWallGroupEdit } from '../floorplan/walls.js'
+import {
   EPSILON,
   type Vec2,
   convexPolygonsOverlap,
@@ -17,18 +29,7 @@ import {
   pointToSegmentDistance,
   quantize,
   radToDeg,
-} from './math.js'
-import {
-  type WallGeometry,
-  classifyWallDirection,
-  findRoomContainingPoint,
-  getRoomPolygon,
-  getRoomWalls,
-  getWallGeometry,
-  getWallRoomSide,
-  isWallDivider,
-} from './topology.js'
-import { getCollinearChainGeometry, previewWallGroupEdit } from './walls.js'
+} from '../geometry/math.js'
 
 function dot(a: Vec2, b: Vec2) {
   return a.x * b.x + a.y * b.y

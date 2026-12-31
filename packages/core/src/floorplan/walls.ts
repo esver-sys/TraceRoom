@@ -3,73 +3,29 @@ import type {
   ModifyWallGroupInput,
   ModifyWallInput,
   SceneDocument,
-  SceneItem,
 } from '@traceroom/schema'
 import {
   EPSILON,
   type Vec2,
   dist,
-  getOrientedBoxCorners,
-  localToWorld2D,
   normalizeAngleDeg,
   polygonSignedArea,
   quantize,
   radToDeg,
-} from './math.js'
+} from '../geometry/math.js'
+import { syncSurfaceChildren } from '../placement/surface.js'
 import { resolveOpening } from './openings.js'
 import {
   type WallGeometry,
-  computeWallJoints,
   findRoomContainingPoint,
   getCornerMap,
   getRoomPolygon,
   getWallGeometry,
-  reconcileFloorplan,
-} from './topology.js'
-
-// Test the entire footprint in the host's local frame, including rotated desks.
-export function surfaceOffset(
-  host: SceneItem,
-  center: Vec2,
-  dimensions: SceneItem['dimensions'],
-  rotationDeg: number,
-) {
-  const { x, y, rotationDeg: angle } = host.transform
-  const local = localToWorld2D({ x: 0, y: 0 }, -angle, center.x - x, center.y - y)
-  const corners = getOrientedBoxCorners(
-    { x: quantize(local.x), y: quantize(local.y) },
-    dimensions.width,
-    dimensions.depth,
-    rotationDeg - angle,
-  )
-  if (
-    corners.some(
-      (p) =>
-        Math.abs(p.x) > host.dimensions.width / 2 + EPSILON ||
-        Math.abs(p.y) > host.dimensions.depth / 2 + EPSILON,
-    )
-  )
-    return null
-  return { localX: quantize(local.x), localY: quantize(local.y) }
-}
-
-export function syncSurfaceChildren(doc: SceneDocument, item: SceneItem, rotationDelta = 0): void {
-  for (const child of doc.items) {
-    if (child.host.type !== 'item' || child.host.itemId !== item.id) continue
-    const p = localToWorld2D(
-      item.transform,
-      item.transform.rotationDeg,
-      child.host.localX,
-      child.host.localY,
-    )
-    child.transform.x = quantize(p.x)
-    child.transform.y = quantize(p.y)
-    child.transform.z = quantize(item.transform.z + item.dimensions.height)
-    // Preserve the child's own orientation relative to the tabletop.
-    child.transform.rotationDeg = normalizeAngleDeg(child.transform.rotationDeg + rotationDelta)
-    child.roomId = item.roomId
-  }
-}
+  sideOf,
+} from './topology/queries.js'
+import { reconcileFloorplan } from './topology/reconcile.js'
+import { getCollinearChainGeometry } from './wall-chains.js'
+import { computeWallJoints } from './wall-joints.js'
 
 export interface WallEditPreview {
   doc: SceneDocument
@@ -160,10 +116,6 @@ function reconcileWallChangeWithMap(
 
 export function reconcileWallChange(draft: SceneDocument, previous?: SceneDocument): SceneDocument {
   return reconcileWallChangeWithMap(draft, previous).doc
-}
-
-function sideOf(g: WallGeometry, p: Vec2) {
-  return (p.x - g.start.x) * g.frontNormal.x + (p.y - g.start.y) * g.frontNormal.y
 }
 
 // A T may already have split the host into two walls. When a free end
@@ -325,147 +277,6 @@ export function previewWallEditResult(
 
 export function previewWallEdit(doc: SceneDocument, input: ModifyWallInput): SceneDocument {
   return previewWallEditResult(doc, input).doc
-}
-
-const COLLINEAR_CROSS_TOL = 0.015
-const COLLINEAR_LINE_TOL_CM = 1.5
-
-export interface CollinearWallChain {
-  wallIds: string[]
-  start: Corner
-  end: Corner
-  startWallId: string
-  endWallId: string
-  length: number
-  tangent: Vec2
-  frontNormal: Vec2
-  backNormal: Vec2
-  maxThickness: number
-  maxHeight: number
-}
-
-function areCollinearWalls(a: WallGeometry, b: WallGeometry): boolean {
-  const cross = Math.abs(b.tangent.x * a.frontNormal.x + b.tangent.y * a.frontNormal.y)
-  if (cross > COLLINEAR_CROSS_TOL) return false
-  return (
-    Math.abs(sideOf(a, b.start)) <= COLLINEAR_LINE_TOL_CM &&
-    Math.abs(sideOf(a, b.end)) <= COLLINEAR_LINE_TOL_CM
-  )
-}
-
-/**
- * Returns all wall IDs connected to `wallId` that lie along the same continuous straight line,
- * ordered from one outer end to the other.
- */
-export function getCollinearWallIds(doc: SceneDocument, wallId: string): string[] {
-  const seed = getWallGeometry(doc, wallId)
-  if (!seed) return []
-  const all = doc.floorplan.walls
-    .map((w) => getWallGeometry(doc, w.id))
-    .filter((g): g is WallGeometry => g !== undefined)
-  const visited = new Set<string>([seed.wall.id])
-  const queue: WallGeometry[] = [seed]
-
-  while (queue.length > 0) {
-    const cur = queue.pop()
-    if (!cur) break
-    for (const candidate of all) {
-      if (visited.has(candidate.wall.id)) continue
-      const sharesCorner =
-        candidate.start.id === cur.start.id ||
-        candidate.start.id === cur.end.id ||
-        candidate.end.id === cur.start.id ||
-        candidate.end.id === cur.end.id
-      if (
-        sharesCorner &&
-        candidate.wall.kind === seed.wall.kind &&
-        areCollinearWalls(seed, candidate)
-      ) {
-        visited.add(candidate.wall.id)
-        queue.push(candidate)
-      }
-    }
-  }
-
-  const ordered = Array.from(visited)
-    .map((id) => getWallGeometry(doc, id))
-    .filter((g): g is WallGeometry => g !== undefined)
-    .map((g) => {
-      const pStart =
-        (g.start.x - seed.start.x) * seed.tangent.x + (g.start.y - seed.start.y) * seed.tangent.y
-      const pEnd =
-        (g.end.x - seed.start.x) * seed.tangent.x + (g.end.y - seed.start.y) * seed.tangent.y
-      return { id: g.wall.id, mid: (pStart + pEnd) / 2 }
-    })
-    .sort((u, v) => u.mid - v.mid)
-  return ordered.map((item) => item.id)
-}
-
-/**
- * Computes combined outer-endpoint geometry when `wallIds` form a single continuous collinear chain.
- */
-export function getCollinearChainGeometry(
-  doc: SceneDocument,
-  wallIds: readonly string[],
-): CollinearWallChain | undefined {
-  const uniqueIds = Array.from(new Set(wallIds))
-  if (uniqueIds.length === 0) return undefined
-  const geoms = uniqueIds
-    .map((id) => getWallGeometry(doc, id))
-    .filter((g): g is WallGeometry => g !== undefined)
-  if (geoms.length !== uniqueIds.length) return undefined
-  const seed = geoms[0]
-  if (!seed) return undefined
-
-  for (const g of geoms) {
-    if (!areCollinearWalls(seed, g)) return undefined
-  }
-
-  const proj = (c: Corner) =>
-    (c.x - seed.start.x) * seed.tangent.x + (c.y - seed.start.y) * seed.tangent.y
-
-  const segments = geoms
-    .map((g) => {
-      const ps = proj(g.start)
-      const pe = proj(g.end)
-      return ps <= pe
-        ? { geom: g, low: g.start, high: g.end, pLow: ps, pHigh: pe }
-        : { geom: g, low: g.end, high: g.start, pLow: pe, pHigh: ps }
-    })
-    .sort((a, b) => a.pLow - b.pLow)
-
-  for (let i = 1; i < segments.length; i++) {
-    const prev = segments[i - 1]
-    const curr = segments[i]
-    if (!prev || !curr || prev.high.id !== curr.low.id) return undefined
-  }
-
-  const first = segments[0]
-  const last = segments[segments.length - 1]
-  if (!first || !last) return undefined
-  const start = first.low
-  const end = last.high
-  const length = dist(start, end)
-  if (length < EPSILON) return undefined
-  const tx = (end.x - start.x) / length
-  const ty = (end.y - start.y) / length
-  return {
-    wallIds: segments.map((s) => s.geom.wall.id),
-    start,
-    end,
-    startWallId: first.geom.wall.id,
-    endWallId: last.geom.wall.id,
-    length,
-    tangent: { x: tx, y: ty },
-    frontNormal: { x: -ty, y: tx },
-    backNormal: { x: ty, y: -tx },
-    maxThickness: Math.max(...segments.map((s) => s.geom.wall.thickness)),
-    maxHeight: Math.max(...segments.map((s) => s.geom.wall.height)),
-  }
-}
-
-export function isCollinearWallGroup(doc: SceneDocument, wallIds: readonly string[]): boolean {
-  return getCollinearChainGeometry(doc, wallIds) !== undefined
 }
 
 /**

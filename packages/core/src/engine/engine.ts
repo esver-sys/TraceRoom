@@ -22,26 +22,27 @@ import type {
   ValidationIssue,
   WallKind,
 } from '@traceroom/schema'
-import { exportBomToCsv, exportBomToMarkdown } from './bom-export.js'
-import { buildBomSummary, buildSceneDigest } from './digest.js'
-import type { CommandResult } from './engine/command.js'
-import * as scene from './engine/document.js'
-import * as floorplan from './engine/floorplan.js'
+import { validateLayout } from '../audit/validator.js'
+import { exportBomToCsv, exportBomToMarkdown } from '../output/bom-export.js'
+import { buildBomSummary } from '../output/bom-summary.js'
+import { buildSceneDigest } from '../output/scene-digest.js'
+import { type SvgExportOptions, exportSceneToSvg } from '../output/svg.js'
+import type { CommandResult } from './command.js'
+import * as floorplan from './commands/floorplan.js'
+import * as items from './commands/items.js'
+import * as openings from './commands/openings.js'
+import { previewSelectionMove } from './commands/selection.js'
+import * as scene from './document.js'
 import {
   type BatchDiff,
   EngineHistory,
   type HistoryTimelineEntry,
   computeItemDiff,
-} from './engine/history.js'
-import * as items from './engine/items.js'
-import * as openings from './engine/openings.js'
-import { previewSelectionMove } from './engine/selection.js'
-import { type SvgExportOptions, exportSceneToSvg } from './svg.js'
-import { validateLayout } from './validator.js'
+} from './history.js'
 
-export { createEmptyDocument } from './engine/document.js'
-export { computeItemDiff } from './engine/history.js'
-export type { BatchDiff, HistoryEntry, HistoryTimelineEntry } from './engine/history.js'
+export { createEmptyDocument } from './document.js'
+export { computeItemDiff } from './history.js'
+export type { BatchDiff, HistoryEntry, HistoryTimelineEntry } from './history.js'
 export type EngineListener = (doc: SceneDocument, revision: number, lastLabel?: string) => void
 
 export class TraceRoomEngine {

@@ -7,8 +7,8 @@ import {
   type Opening,
   type SceneDocument,
 } from '@traceroom/schema'
-import { createOpeningDraft, resolveOpening } from '../openings.js'
-import { type CommandResult, nextShortId } from './command.js'
+import { createOpeningDraft, resolveOpening } from '../../floorplan/openings.js'
+import { type CommandResult, nextShortId } from '../command.js'
 
 export function addOpening(doc: SceneDocument, rawInput: AddOpeningInput): CommandResult<Opening> {
   const input = AddOpeningInputSchema.parse(rawInput)

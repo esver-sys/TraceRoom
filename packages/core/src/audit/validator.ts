@@ -1,5 +1,7 @@
 import { getCatalogItem } from '@traceroom/catalog'
 import type { SceneDocument, SceneItem, ValidationIssue } from '@traceroom/schema'
+import { getDoorSwingPolygons } from '../floorplan/openings.js'
+import { getWallGeometry, isFootprintWithinOpenZone } from '../floorplan/topology/queries.js'
 import {
   EPSILON,
   type Vec2,
@@ -7,10 +9,8 @@ import {
   getOrientedBoxCorners,
   localToWorld2D,
   pointToSegmentDistance,
-} from './math.js'
-import { getDoorSwingPolygons } from './openings.js'
+} from '../geometry/math.js'
 import { checkPassage } from './passage.js'
-import { getWallGeometry, isFootprintWithinOpenZone } from './topology.js'
 
 function zRangesOverlap(a: SceneItem, b: SceneItem, tol = 1): boolean {
   const aMin = a.transform.z

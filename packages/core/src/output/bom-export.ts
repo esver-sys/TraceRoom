@@ -1,8 +1,8 @@
 import { getCatalogItem, getThemePalette } from '@traceroom/catalog'
 import type { RoomRole, SceneDocument, Unit } from '@traceroom/schema'
-import { buildBomSummary } from './digest.js'
-import { DEFAULT_BAY_DEPTH_CM } from './openings.js'
-import { formatDimensionsTriple, formatLength, formatLengthValue } from './units.js'
+import { DEFAULT_BAY_DEPTH_CM } from '../floorplan/openings.js'
+import { formatDimensionsTriple, formatLength, formatLengthValue } from '../geometry/units.js'
+import { buildBomSummary } from './bom-summary.js'
 
 export const ROOM_ROLE_LABELS: Record<RoomRole, string> = {
   living_room: '起居客厅',

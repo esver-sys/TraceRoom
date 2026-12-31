@@ -3,10 +3,10 @@ import {
   MoveSelectionInputSchema,
   type SceneDocument,
 } from '@traceroom/schema'
-import { EPSILON, quantize } from '../math.js'
-import { resolveOpening } from '../openings.js'
-import { getWallGeometry } from '../topology.js'
-import { previewWallGroupEditResult } from '../walls.js'
+import { resolveOpening } from '../../floorplan/openings.js'
+import { getWallGeometry } from '../../floorplan/topology/queries.js'
+import { previewWallGroupEditResult } from '../../floorplan/walls.js'
+import { EPSILON, quantize } from '../../geometry/math.js'
 import { editItemDraft } from './items.js'
 
 export function previewSelectionMove(doc: SceneDocument, raw: MoveSelectionInput) {
