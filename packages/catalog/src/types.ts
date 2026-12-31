@@ -1,14 +1,12 @@
-import type { ColorSlots, Dimensions, PlacementType, ThemeId } from '@traceroom/schema'
+import type {
+  CatalogCategory,
+  ColorSlots,
+  Dimensions,
+  PlacementType,
+  ThemeId,
+} from '@traceroom/schema'
 
-export type CatalogCategory =
-  | 'openings'
-  | 'structure'
-  | 'living'
-  | 'bedroom'
-  | 'dining'
-  | 'study'
-  | 'kitchen_bath'
-  | 'decor'
+export type { CatalogCategory }
 
 export type ColorSlotKey = 'primary' | 'secondary' | 'accent' | 'frame'
 
